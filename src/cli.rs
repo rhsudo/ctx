@@ -343,6 +343,80 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
+
+    /// Index and search external documentation
+    Docs {
+        #[command(subcommand)]
+        action: DocsAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum DocsAction {
+    /// Index documentation from a local path or URL
+    Index {
+        /// Local directory path or documentation URL to index
+        source: String,
+
+        /// Name for this documentation collection
+        #[arg(short, long)]
+        name: Option<String>,
+
+        /// Force re-index even if already indexed
+        #[arg(short, long)]
+        force: bool,
+
+        /// Maximum pages to crawl (URL mode only)
+        #[arg(long)]
+        max_pages: Option<usize>,
+
+        /// Generate summary and save to file after indexing
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Search indexed documentation
+    Search {
+        /// Search query
+        query: String,
+
+        /// Maximum number of results to return
+        #[arg(short, long, default_value = "10")]
+        limit: usize,
+
+        /// Documentation collection to search (searches all if not specified)
+        #[arg(short, long)]
+        collection: Option<String>,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// List indexed documentation collections
+    List {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Generate a summary of indexed documentation
+    Summarize {
+        /// Documentation collection to summarize
+        collection: String,
+
+        /// Output summary to a file
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

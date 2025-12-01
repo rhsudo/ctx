@@ -2,15 +2,17 @@ use anyhow::Result;
 use clap::Parser;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use indexer::cli::{Cli, Commands, ConfigAction, PipelineType};
+use indexer::cli::{Cli, Commands, ConfigAction, DocsAction, PipelineType};
 use indexer::config::{Config, InitOptions};
 use indexer::debug::DebugEngine;
+use indexer::docs::{DocsCrawler, DocsIndexingPipeline, DocsSearchEngine, DocsSummarizer, format_docs_results};
 use indexer::eval::{EvalSample, EvalSet, RagasEvaluator};
 use indexer::indexer::{FileWatcher, IndexingPipeline, SwiftidePipeline, WatchEvent};
 use indexer::logs::LogAnalysisEngine;
 use indexer::mcp::McpServer;
 use indexer::search::{format_results, ReasoningPipeline, SearchEngine};
 use std::io::{self, Read};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -839,6 +841,229 @@ async fn main() -> Result<()> {
                 eprintln!("\n✓ Research report saved to {}", output_path.display());
             }
         }
+
+        Commands::Docs { action } => {
+            match action {
+                DocsAction::Index {
+                    source,
+                    name,
+                    force,
+                    max_pages,
+                    output,
+                    json,
+                } => {
+                    ensure_embeddings_configured(&mut config).await?;
+
+                    let is_url = DocsCrawler::is_url(&source);
+                    let collection_name = name.unwrap_or_else(|| {
+                        if is_url {
+                            extract_domain_name(&source)
+                        } else {
+                            Path::new(&source)
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("docs")
+                                .to_string()
+                        }
+                    });
+
+                    if !json {
+                        let mode = if is_url { "URL" } else { "local" };
+                        eprintln!("📚 Indexing documentation ({} mode): {}", mode, source);
+                        eprintln!("   Collection: {}\n", collection_name);
+                    }
+
+                    // Create crawler with appropriate settings
+                    let mut docs_config = config.docs.clone();
+                    if let Some(max) = max_pages {
+                        docs_config.max_pages = max;
+                    }
+
+                    let crawler = if is_url {
+                        DocsCrawler::new(
+                            docs_config,
+                            &config.web.crawl4ai_url,
+                            config.web.crawl_timeout_secs,
+                        )?
+                    } else {
+                        DocsCrawler::new_local_only(docs_config)?
+                    };
+
+                    // Progress callback
+                    let progress_json = json;
+                    let progress_callback: Option<indexer::docs::ProgressCallback> = if !json {
+                        Some(Box::new(move |progress: &indexer::docs::CrawlProgress| {
+                            if !progress_json {
+                                eprint!(
+                                    "\r   Progress: {}/{} ({} failed) - {}",
+                                    progress.completed,
+                                    progress.total,
+                                    progress.failed,
+                                    progress.current.as_deref().unwrap_or("...").chars().take(50).collect::<String>()
+                                );
+                            }
+                        }))
+                    } else {
+                        None
+                    };
+
+                    // Crawl documentation
+                    let pages = if is_url {
+                        crawler
+                            .crawl_url(
+                                &source,
+                                &collection_name,
+                                config.web.max_concurrent_crawls,
+                                progress_callback,
+                            )
+                            .await?
+                    } else {
+                        crawler
+                            .crawl_local(Path::new(&source), &collection_name, progress_callback)
+                            .await?
+                    };
+
+                    if !json {
+                        eprintln!("\n\n   Crawled {} pages, indexing...", pages.len());
+                    }
+
+                    // Index the pages
+                    let pipeline = DocsIndexingPipeline::new(config.clone());
+                    let summary = pipeline.index(pages, &collection_name, force).await?;
+
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                            "collection": collection_name,
+                            "pages_processed": summary.pages_processed,
+                            "chunks_created": summary.chunks_created,
+                            "duration_secs": summary.duration_secs,
+                            "errors": summary.errors
+                        }))?);
+                    } else {
+                        println!("\n✓ Documentation indexed!");
+                        println!("  Collection:      {}", collection_name);
+                        println!("  Pages processed: {}", summary.pages_processed);
+                        println!("  Chunks created:  {}", summary.chunks_created);
+                        println!("  Duration:        {:.2}s", summary.duration_secs);
+
+                        if !summary.errors.is_empty() {
+                            println!("\n⚠ Errors ({}):", summary.errors.len());
+                            for error in summary.errors.iter().take(5) {
+                                println!("  - {}", error);
+                            }
+                            if summary.errors.len() > 5 {
+                                println!("  ... and {} more", summary.errors.len() - 5);
+                            }
+                        }
+                    }
+
+                    // Generate summary if requested
+                    if let Some(output_path) = output {
+                        if config.is_chat_configured() {
+                            if !json {
+                                eprintln!("\n📝 Generating summary...");
+                            }
+                            let summarizer = DocsSummarizer::new(config.clone()).await?;
+                            let summary = summarizer.summarize(&collection_name).await?;
+
+                            let content = summary.to_markdown();
+                            std::fs::write(&output_path, content)?;
+
+                            if !json {
+                                eprintln!("✓ Summary saved to {}", output_path.display());
+                            }
+                        } else {
+                            eprintln!("⚠ Summary generation requires chat configuration. Skipping.");
+                        }
+                    }
+                }
+
+                DocsAction::Search {
+                    query,
+                    limit,
+                    collection,
+                    json,
+                } => {
+                    ensure_embeddings_configured(&mut config).await?;
+
+                    let search_engine = DocsSearchEngine::new(config.clone()).await?;
+
+                    let results = if let Some(ref coll) = collection {
+                        if !json {
+                            eprintln!("🔍 Searching '{}' in collection '{}'...\n", query, coll);
+                        }
+                        search_engine.search(coll, &query, limit).await?
+                    } else {
+                        if !json {
+                            eprintln!("🔍 Searching '{}' across all documentation...\n", query);
+                        }
+                        search_engine.search_all(&query, limit).await?
+                    };
+
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&results)?);
+                    } else if results.is_empty() {
+                        println!("No results found for: {}", query);
+                    } else {
+                        println!("Found {} results:\n", results.len());
+                        print!("{}", format_docs_results(&results));
+                    }
+                }
+
+                DocsAction::List { json } => {
+                    ensure_embeddings_configured(&mut config).await?;
+
+                    let search_engine = DocsSearchEngine::new(config.clone()).await?;
+                    let collections = search_engine.list_collections().await?;
+
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&collections)?);
+                    } else if collections.is_empty() {
+                        println!("No documentation collections found.");
+                        println!("\nUse 'indexer docs index <source>' to index documentation.");
+                    } else {
+                        println!("Documentation Collections:\n");
+                        for coll in &collections {
+                            println!("  • {}", coll.display_name);
+                        }
+                        println!("\nTotal: {} collection(s)", collections.len());
+                    }
+                }
+
+                DocsAction::Summarize {
+                    collection,
+                    output,
+                    json,
+                } => {
+                    if !config.is_chat_configured() {
+                        anyhow::bail!(
+                            "Summarize command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                        );
+                    }
+
+                    if !json {
+                        eprintln!("📝 Generating summary for '{}'...\n", collection);
+                    }
+
+                    let summarizer = DocsSummarizer::new(config.clone()).await?;
+                    let summary = summarizer.summarize(&collection).await?;
+
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&summary)?);
+                    } else {
+                        print_docs_summary(&summary);
+                    }
+
+                    if let Some(output_path) = output {
+                        let content = summary.to_markdown();
+                        std::fs::write(&output_path, content)?;
+                        if !json {
+                            eprintln!("\n✓ Summary saved to {}", output_path.display());
+                        }
+                    }
+                }
+            }
+        }
     }
 
     Ok(())
@@ -1315,4 +1540,63 @@ fn format_research_markdown(report: &indexer::web::ResearchReport) -> String {
     }
 
     output
+}
+
+/// Extract domain name from URL for use as collection name
+fn extract_domain_name(url: &str) -> String {
+    url.trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .split('/')
+        .next()
+        .unwrap_or("docs")
+        .replace('.', "-")
+        .to_string()
+}
+
+/// Print documentation summary in a human-readable format
+fn print_docs_summary(summary: &indexer::docs::DocsSummary) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!(
+        "{}",
+        format!(" {} Documentation Summary ", summary.name)
+            .bright_blue()
+            .bold()
+    );
+    println!("{}", "═".repeat(60).bright_blue());
+
+    // Overview
+    println!("\n{}", "Overview".bold().underline());
+    println!("{}", summary.overview);
+
+    // Table of Contents
+    if !summary.toc.is_empty() {
+        println!("\n{}", "Contents".bold().underline());
+        for entry in &summary.toc {
+            let indent = "  ".repeat((entry.level - 1) as usize);
+            println!("{}• {}", indent, entry.title);
+        }
+    }
+
+    // Sections
+    if !summary.sections.is_empty() {
+        println!("\n{}", "Sections".bold().underline());
+        for section in &summary.sections {
+            println!("\n{}", section.title.cyan().bold());
+            if let Some(ref path) = section.path {
+                println!("  {}", path.dimmed());
+            }
+            println!("  {}", section.summary);
+
+            if !section.key_points.is_empty() {
+                println!("  {}:", "Key points".italic());
+                for point in &section.key_points {
+                    println!("    • {}", point);
+                }
+            }
+        }
+    }
+
+    println!("\n{}", "═".repeat(60).bright_blue());
 }

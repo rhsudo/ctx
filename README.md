@@ -469,6 +469,131 @@ indexer research "machine learning pipelines" --persist
 - Code references from local index (if specified)
 - Coverage score indicating research completeness
 
+### Docs Command
+
+Index and search external documentation to build a knowledge base for quick reference during development.
+
+```bash
+indexer docs <SUBCOMMAND>
+
+Subcommands:
+  index      Index documentation from a local path or URL
+  search     Search indexed documentation
+  list       List indexed documentation collections
+  summarize  Generate a summary of indexed documentation
+```
+
+#### Index Documentation
+
+```bash
+indexer docs index <SOURCE> [OPTIONS]
+
+Arguments:
+  <SOURCE>             Local directory path or documentation URL
+
+Options:
+  -n, --name <NAME>    Name for this documentation collection
+  -f, --force          Force re-index even if already indexed
+      --max-pages <N>  Maximum pages to crawl (URL mode only)
+  -o, --output <FILE>  Generate summary and save to file after indexing
+      --json           Output as JSON
+  -c, --config <FILE>  Path to configuration file
+  -v, --verbose        Enable verbose output
+```
+
+**Examples:**
+
+```bash
+# Index local documentation
+indexer docs index ./my-project/docs --name my-project
+
+# Index from a documentation URL (uses llms.txt, sitemap.xml, or direct crawl)
+indexer docs index https://docs.rs/tokio --name tokio
+
+# Index with page limit for large documentation sites
+indexer docs index https://docs.python.org --max-pages 100 --name python
+
+# Generate summary after indexing
+indexer docs index ./docs --output summary.md
+```
+
+**Discovery order for URLs:**
+1. `{base_url}/llms-full.txt` - Comprehensive LLM-optimized content
+2. `{base_url}/llms.txt` - Summary LLM-optimized content
+3. `{base_url}/sitemap.xml` - Standard sitemap
+4. Direct crawl of provided URL
+
+#### Search Documentation
+
+```bash
+indexer docs search <QUERY> [OPTIONS]
+
+Arguments:
+  <QUERY>              Search query
+
+Options:
+  -l, --limit <N>      Maximum results to return (default: 10)
+  -c, --collection <N> Documentation collection to search (searches all if not specified)
+      --json           Output as JSON
+```
+
+**Examples:**
+
+```bash
+# Search all indexed documentation
+indexer docs search "async error handling"
+
+# Search a specific collection
+indexer docs search "tokio runtime" --collection tokio
+
+# Get more results
+indexer docs search "authentication patterns" --limit 20
+```
+
+#### List Collections
+
+```bash
+indexer docs list [OPTIONS]
+
+Options:
+      --json           Output as JSON
+```
+
+**Examples:**
+
+```bash
+# List all indexed documentation collections
+indexer docs list
+```
+
+#### Generate Summary
+
+```bash
+indexer docs summarize <COLLECTION> [OPTIONS]
+
+Arguments:
+  <COLLECTION>         Documentation collection to summarize
+
+Options:
+  -o, --output <FILE>  Save summary to file
+      --json           Output as JSON
+```
+
+**Examples:**
+
+```bash
+# Generate summary of indexed docs
+indexer docs summarize tokio
+
+# Save summary to markdown file
+indexer docs summarize tokio --output tokio-summary.md
+```
+
+**Output includes:**
+- Overview of the documentation
+- Table of contents
+- Section-by-section summaries with key points
+
 ## Configuration
 
 Create an `indexer.toml` file or run `make config`:
@@ -552,6 +677,16 @@ crawl_timeout_secs = 30                   # Per-page crawl timeout
 max_queries = 5                           # Max queries per research session
 max_iterations = 3                        # Max research iterations
 coverage_threshold = 0.8                  # Target coverage score
+
+# Documentation knowledge base configuration
+[docs]
+chunk_size = 3000                         # Larger chunks for documentation (vs 1000 for code)
+chunk_overlap = 500                       # Overlap between chunks
+max_pages = 500                           # Maximum pages to crawl for URL mode
+file_patterns = ["*.md", "*.mdx", "*.txt", "*.rst", "*.html"]  # File patterns for local discovery
+collection_prefix = "indexer_docs"        # Collection prefix for documentation indexes
+# include_paths = ["/docs/", "/api/", "/guide/"]  # URL path patterns to include
+# exclude_paths = ["/blog/", "/changelog/"]        # URL path patterns to exclude
 ```
 
 ### Embedding Providers
@@ -773,6 +908,48 @@ Conduct comprehensive research on a topic with agentic multi-iteration investiga
 - `code_references`: Code references if included
 - `coverage_score`: Research completeness score (0.0-1.0)
 - `session_id`: Session identifier
+
+### index_docs
+
+Crawl and index documentation from a URL or local directory.
+
+**Parameters:**
+- `source` (required): URL or local path to documentation (e.g., `https://docs.example.com` or `/path/to/docs`)
+- `name` (optional): Collection name (auto-generated from domain if not provided)
+- `force` (optional): Force re-indexing even if collection exists (default: false)
+- `max_pages` (optional): Maximum pages to crawl (default: 100)
+
+**Returns:**
+- `success`: Whether indexing completed successfully
+- `collection`: The collection name used
+- `pages_processed`: Number of pages crawled and indexed
+- `chunks_created`: Number of searchable chunks created
+
+### search_docs
+
+Search indexed documentation collections.
+
+**Parameters:**
+- `query` (required): The search query
+- `collection` (optional): Specific collection to search (searches all if not provided)
+- `limit` (optional): Maximum results to return (default: 10)
+
+**Returns:** Array of results with:
+- `source`: Original URL or file path
+- `title`: Page or section title
+- `content`: Matching content excerpt
+- `header_hierarchy`: Section hierarchy (e.g., `["Getting Started", "Installation"]`)
+- `score`: Relevance score
+
+### list_docs
+
+List all indexed documentation collections.
+
+**Parameters:** None
+
+**Returns:** Array of collections with:
+- `name`: Internal collection name
+- `display_name`: Human-readable name
 
 ## MCP Integration
 

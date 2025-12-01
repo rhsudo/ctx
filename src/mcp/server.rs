@@ -413,6 +413,87 @@ impl McpHandler {
             });
         }
 
+        // Add documentation tools (always available)
+        tools.push(Tool {
+            name: Cow::Borrowed("index_docs"),
+            title: Some("Index Documentation".to_string()),
+            description: Some(Cow::Borrowed(
+                "Index documentation from a local directory path or URL. Supports llms.txt, sitemap.xml, and direct crawling for URLs.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "source": {
+                        "type": "string",
+                        "description": "Local directory path or URL to documentation (e.g., '/path/to/docs' or 'https://docs.example.com')"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Name for the documentation collection (defaults to domain name for URLs or directory name for local paths)"
+                    },
+                    "force": {
+                        "type": "boolean",
+                        "description": "Force re-index even if collection already exists (default: false)"
+                    },
+                    "max_pages": {
+                        "type": "integer",
+                        "description": "Maximum pages to crawl for URL mode (default: 500)"
+                    }
+                },
+                "required": ["source"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        tools.push(Tool {
+            name: Cow::Borrowed("search_docs"),
+            title: Some("Search Documentation".to_string()),
+            description: Some(Cow::Borrowed(
+                "Search indexed documentation using semantic similarity. Can search a specific collection or all documentation.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The search query"
+                    },
+                    "collection": {
+                        "type": "string",
+                        "description": "Documentation collection to search (searches all if not specified)"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of results to return (default: 10)"
+                    }
+                },
+                "required": ["query"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        tools.push(Tool {
+            name: Cow::Borrowed("list_docs"),
+            title: Some("List Documentation Collections".to_string()),
+            description: Some(Cow::Borrowed(
+                "List all indexed documentation collections.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {}
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
         tools
     }
 
@@ -869,6 +950,151 @@ impl McpHandler {
             "session_id": report.session_id
         }))
     }
+
+    async fn handle_index_docs(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::docs::{DocsCrawler, DocsIndexingPipeline};
+        use std::path::Path;
+
+        let source = args
+            .get("source")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: source", None))?;
+
+        let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+        let max_pages = args.get("max_pages").and_then(|v| v.as_u64()).map(|v| v as usize);
+
+        let is_url = DocsCrawler::is_url(source);
+
+        let collection_name = args
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| {
+                if is_url {
+                    extract_domain_name(source)
+                } else {
+                    Path::new(source)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("docs")
+                        .to_string()
+                }
+            });
+
+        let mut docs_config = self.config.docs.clone();
+        if let Some(max) = max_pages {
+            docs_config.max_pages = max;
+        }
+
+        let crawler = if is_url {
+            DocsCrawler::new(
+                docs_config,
+                &self.config.web.crawl4ai_url,
+                self.config.web.crawl_timeout_secs,
+            )
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        } else {
+            DocsCrawler::new_local_only(docs_config)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        };
+
+        let pages = if is_url {
+            crawler
+                .crawl_url(
+                    source,
+                    &collection_name,
+                    self.config.web.max_concurrent_crawls,
+                    None,
+                )
+                .await
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        } else {
+            crawler
+                .crawl_local(Path::new(source), &collection_name, None)
+                .await
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        };
+
+        let pipeline = DocsIndexingPipeline::new(self.config.clone());
+        let summary = pipeline
+            .index(pages, &collection_name, force)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "success": true,
+            "collection": collection_name,
+            "mode": if is_url { "url" } else { "local" },
+            "pages_processed": summary.pages_processed,
+            "chunks_created": summary.chunks_created,
+            "duration_secs": summary.duration_secs,
+            "errors": summary.errors
+        }))
+    }
+
+    async fn handle_search_docs(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::docs::DocsSearchEngine;
+
+        let query = args
+            .get("query")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: query", None))?;
+
+        let collection = args.get("collection").and_then(|v| v.as_str());
+        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+
+        let search_engine = DocsSearchEngine::new(self.config.clone())
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let results = if let Some(coll) = collection {
+            search_engine
+                .search(coll, query, limit)
+                .await
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        } else {
+            search_engine
+                .search_all(query, limit)
+                .await
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        };
+
+        Ok(json!({
+            "results": results.iter().map(|r| json!({
+                "source": r.source,
+                "title": r.title,
+                "content": r.content,
+                "header_hierarchy": r.header_hierarchy,
+                "current_section": r.current_section,
+                "library_name": r.library_name,
+                "score": r.score,
+                "collection": r.collection
+            })).collect::<Vec<_>>(),
+            "count": results.len()
+        }))
+    }
+
+    async fn handle_list_docs(&self, _args: &Value) -> Result<Value, McpError> {
+        use crate::docs::DocsSearchEngine;
+
+        let search_engine = DocsSearchEngine::new(self.config.clone())
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let collections = search_engine
+            .list_collections()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "collections": collections.iter().map(|c| json!({
+                "name": c.name,
+                "display_name": c.display_name,
+                "chunk_count": c.chunk_count
+            })).collect::<Vec<_>>(),
+            "count": collections.len()
+        }))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -935,6 +1161,9 @@ impl ServerHandler for McpHandler {
                 "search_logs" => self.handle_search_logs(&args_value).await,
                 "web_search" => self.handle_web_search(&args_value).await,
                 "web_research" => self.handle_web_research(&args_value).await,
+                "index_docs" => self.handle_index_docs(&args_value).await,
+                "search_docs" => self.handle_search_docs(&args_value).await,
+                "list_docs" => self.handle_list_docs(&args_value).await,
                 _ => Err(McpError::invalid_params(
                     format!("Unknown tool: {}", request.name),
                     None,
@@ -957,5 +1186,16 @@ impl ServerHandler for McpHandler {
 /// Helper to create a JSON schema object from a serde_json Value
 fn create_schema(schema: Value) -> Map<String, Value> {
     schema.as_object().cloned().unwrap_or_default()
+}
+
+/// Extract domain name from URL for use as collection name
+fn extract_domain_name(url: &str) -> String {
+    url.trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .split('/')
+        .next()
+        .unwrap_or("docs")
+        .replace('.', "-")
+        .to_string()
 }
 

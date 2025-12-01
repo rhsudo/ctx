@@ -6,16 +6,16 @@
 //! - Searching indexed documentation
 //! - Generating comprehensive summaries
 
-mod crawler;
+pub mod crawler;
 mod discovery;
 mod indexer;
 mod models;
 mod search;
 mod summarizer;
 
-pub use crawler::DocsCrawler;
+pub use crawler::{DocsCrawler, ProgressCallback};
 pub use discovery::{DocsDiscovery, DiscoveryResult, DiscoverySource};
 pub use indexer::{DocsIndexingPipeline, DocsIndexingSummary};
 pub use models::{DocPage, DocsMetadata, CrawlProgress};
-pub use search::{DocsSearchEngine, DocsSearchResult, format_docs_results};
+pub use search::{DocsSearchEngine, DocsSearchResult, DocsCollectionInfo, format_docs_results};
 pub use summarizer::{DocsSummarizer, DocsSummary};
