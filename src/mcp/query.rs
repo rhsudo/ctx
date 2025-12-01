@@ -12,6 +12,7 @@ use async_openai::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::config::ChatConfig;
 use crate::search::{SearchEngine, SearchResult};
@@ -93,7 +94,12 @@ impl QueryEngine {
             openai_config = openai_config.with_api_key(api_key);
         }
 
-        let client = Client::with_config(openai_config);
+        // Create HTTP client with longer timeout for LLM calls (5 minutes)
+        let http_client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(300))
+            .build()?;
+
+        let client = Client::with_config(openai_config).with_http_client(http_client);
 
         Ok(Self {
             client,

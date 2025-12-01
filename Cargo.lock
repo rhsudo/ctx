@@ -1211,6 +1211,7 @@ dependencies = [
  "notify-debouncer-mini",
  "predicates",
  "qdrant-client",
+ "reqwest",
  "rmcp",
  "serde",
  "serde_json",

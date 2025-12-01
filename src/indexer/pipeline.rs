@@ -213,10 +213,10 @@ impl IndexingPipeline {
             points.push(point);
         }
 
-        // Upsert points
+        // Upsert points (wait for completion)
         if !points.is_empty() {
             qdrant
-                .upsert_points(UpsertPointsBuilder::new(collection_name, points.clone()))
+                .upsert_points(UpsertPointsBuilder::new(collection_name, points.clone()).wait(true))
                 .await?;
         }
 
