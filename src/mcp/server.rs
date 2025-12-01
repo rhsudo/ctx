@@ -17,7 +17,7 @@ use std::sync::Arc;
 use crate::config::Config;
 use crate::debug::DebugEngine;
 use crate::logs::{LogAnalysisEngine, LogParser};
-use crate::search::{CollectionType, SearchEngine};
+use crate::search::{CollectionType, QueryContext, SearchEngine};
 
 use super::query::QueryEngine;
 
@@ -336,9 +336,11 @@ impl McpHandler {
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
 
+        // Use code search context for automatic query transformation
+        let context = QueryContext::for_code_search();
         let results = self
             .search_engine
-            .search(&self.index_name, query, limit)
+            .search_with_context(&self.index_name, query, limit, &context)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 

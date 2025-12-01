@@ -138,9 +138,24 @@ Arguments:
 Options:
   -l, --limit <N>      Maximum results (default: 10)
   -i, --index <NAME>   Index name to search
+      --fastembed      Use FastEmbed for local embedding generation
   -c, --config <FILE>  Path to configuration file
   -v, --verbose        Enable verbose output
 ```
+
+**Automatic Query Transformation:**
+
+The search engine automatically selects the best query strategy based on query context:
+- **Questions** (e.g., "how does authentication work?"): Uses HyDE transformation for better recall
+- **Error text** (stack traces, error codes): Uses query expansion to find related error handling code
+- **Search terms** (e.g., "AuthService login"): Direct semantic search for fast results
+
+The `--fastembed` flag enables local embedding generation using FastEmbed, useful when you want to:
+- Query without an API key
+- Work offline
+- Reduce API costs
+
+> **Note:** Using `--fastembed` with an index created using a different embedding provider (e.g., OpenAI) will result in degraded search quality due to embedding space mismatch.
 
 ### Serve Command
 
@@ -172,6 +187,7 @@ Options:
   -f, --file <FILE>    Read error/stack trace from a file
       --stdin          Read error/stack trace from stdin
   -i, --index <NAME>   Index name to analyze
+      --fastembed      Use FastEmbed for local embedding generation
       --json           Output as JSON
   -c, --config <FILE>  Path to configuration file
   -v, --verbose        Enable verbose output
@@ -220,6 +236,7 @@ Options:
       --all-indexes     Auto-discover and search all available indexes
       --ephemeral       Perform analysis without indexing logs (faster)
   -l, --limit <N>       Max results per collection (default: 10)
+      --fastembed       Use FastEmbed for local embedding generation
       --json            Output as JSON
   -c, --config <FILE>   Path to configuration file
   -v, --verbose         Enable verbose output

@@ -20,7 +20,7 @@ use std::time::Duration;
 use crate::config::ChatConfig;
 use crate::debug::{InvestigationStep, LikelyCause};
 use crate::mcp::CodeReference;
-use crate::search::{SearchEngine, SearchResult};
+use crate::search::{QueryContext, SearchEngine, SearchResult};
 
 use super::models::{Correlation, LogAnalysis, LogEntry, LogLevel, LogReference, TimelineEvent};
 use super::parser::LogParser;
@@ -376,9 +376,11 @@ impl LogAnalysisEngine {
             self.index_names.clone()
         };
 
+        // Use log analysis context for log-to-code correlation
+        let context = QueryContext::for_log_analysis();
         let mut all_results = Vec::new();
         for index_name in &indexes {
-            match self.search_engine.search(index_name, query, limit).await {
+            match self.search_engine.search_with_context(index_name, query, limit, &context).await {
                 Ok(results) => all_results.extend(results),
                 Err(e) => tracing::warn!("Search in {} failed: {}", index_name, e),
             }

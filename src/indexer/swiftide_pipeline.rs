@@ -8,7 +8,7 @@ use swiftide::indexing;
 use swiftide::indexing::loaders::FileLoader;
 use swiftide::indexing::transformers::{ChunkText, Embed};
 use swiftide::integrations::fastembed::FastEmbed;
-use async_openai_swiftide::config::OpenAIConfig;
+use async_openai::config::OpenAIConfig;
 use swiftide::integrations::openai::OpenAI;
 use swiftide::integrations::qdrant::Qdrant;
 
@@ -134,7 +134,7 @@ impl SwiftidePipeline {
 
         // Build Swiftide OpenAI integration with configured client
         let openai = OpenAI::builder()
-            .client(async_openai_swiftide::Client::with_config(openai_config))
+            .client(async_openai::Client::with_config(openai_config))
             .default_embed_model(&self.config.embedding.model)
             .build()?;
 

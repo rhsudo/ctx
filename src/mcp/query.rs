@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::config::ChatConfig;
-use crate::search::{SearchEngine, SearchResult};
+use crate::search::{QueryContext, SearchEngine, SearchResult};
 
 /// Response from ask_codebase query
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,10 +175,11 @@ impl QueryEngine {
 
                         reasoning_steps.push(format!("Searching for: \"{}\"", query));
 
-                        // Execute the search
+                        // Execute the search with ask_codebase context
+                        let context = QueryContext::for_ask_codebase();
                         let results = self
                             .search_engine
-                            .search(&self.index_name, query, limit)
+                            .search_with_context(&self.index_name, query, limit, &context)
                             .await?;
 
                         // Collect references

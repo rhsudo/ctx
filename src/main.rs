@@ -91,9 +91,11 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Search { query, limit, index } => {
-            // Check if embeddings are configured
-            ensure_embeddings_configured(&mut config).await?;
+        Commands::Search { query, limit, index, fastembed } => {
+            // Check if embeddings are configured (unless using fastembed override)
+            if !fastembed {
+                ensure_embeddings_configured(&mut config).await?;
+            }
 
             let index_name = index.unwrap_or_else(|| {
                 std::env::current_dir()
@@ -104,7 +106,11 @@ async fn main() -> Result<()> {
 
             tracing::info!("Searching '{}' in index '{}'", query, index_name);
 
-            let engine = SearchEngine::new(config).await?;
+            let engine = if fastembed {
+                SearchEngine::new_with_fastembed_override(config).await?
+            } else {
+                SearchEngine::new(config).await?
+            };
             let results = engine.search(&index_name, &query, limit).await?;
 
             if results.is_empty() {
@@ -344,6 +350,7 @@ async fn main() -> Result<()> {
             stdin,
             index,
             json,
+            fastembed,
         } => {
             // Check if chat is configured
             if !config.is_chat_configured() {
@@ -379,7 +386,11 @@ async fn main() -> Result<()> {
                 eprintln!("🔍 Analyzing issue in index '{}'...\n", index_name);
             }
 
-            let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
+            let search_engine = Arc::new(if fastembed {
+                SearchEngine::new_with_fastembed_override(config.clone()).await?
+            } else {
+                SearchEngine::new(config.clone()).await?
+            });
             let debug_engine = DebugEngine::new(
                 config.chat.clone().unwrap(),
                 search_engine,
@@ -405,6 +416,7 @@ async fn main() -> Result<()> {
             ephemeral: _,  // TODO: implement ephemeral mode
             limit: _,
             json,
+            fastembed,
         } => {
             // Check if chat is configured
             if !config.is_chat_configured() {
@@ -414,7 +426,11 @@ async fn main() -> Result<()> {
             }
 
             // Determine which indexes to search
-            let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
+            let search_engine = Arc::new(if fastembed {
+                SearchEngine::new_with_fastembed_override(config.clone()).await?
+            } else {
+                SearchEngine::new(config.clone()).await?
+            });
             let index_names = if all_indexes {
                 search_engine.discover_indexes().await?
             } else if let Some(idx_list) = indexes {

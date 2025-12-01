@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use crate::config::ChatConfig;
 use crate::mcp::CodeReference;
-use crate::search::{SearchEngine, SearchResult};
+use crate::search::{QueryContext, SearchEngine, SearchResult, classify_query_type};
 
 use super::error_parser::{ErrorParser, ParsedError};
 
@@ -208,9 +208,12 @@ impl DebugEngine {
 
                             tracing::debug!("Debug search: \"{}\"", query);
 
+                            // Use debug context with appropriate query type
+                            let mut context = QueryContext::for_debug();
+                            context.query_type = classify_query_type(query);
                             let results = self
                                 .search_engine
-                                .search(&self.index_name, query, limit)
+                                .search_with_context(&self.index_name, query, limit, &context)
                                 .await?;
 
                             // Collect references

@@ -60,6 +60,10 @@ pub enum Commands {
         /// Index name to search (defaults to current directory)
         #[arg(short, long)]
         index: Option<String>,
+
+        /// Use FastEmbed for local embedding generation (opt-in)
+        #[arg(long)]
+        fastembed: bool,
     },
 
     /// Start the MCP server
@@ -177,6 +181,10 @@ pub enum Commands {
         /// Output as JSON
         #[arg(long)]
         json: bool,
+
+        /// Use FastEmbed for local embedding generation (opt-in)
+        #[arg(long)]
+        fastembed: bool,
     },
 
     /// Analyze logs to identify root causes across services
@@ -208,6 +216,10 @@ pub enum Commands {
         /// Output as JSON
         #[arg(long)]
         json: bool,
+
+        /// Use FastEmbed for local embedding generation (opt-in)
+        #[arg(long)]
+        fastembed: bool,
     },
 }
 

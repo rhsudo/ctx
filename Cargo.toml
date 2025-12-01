@@ -12,11 +12,8 @@ clap = { version = "4", features = ["derive", "env"] }
 # Async runtime
 tokio = { version = "1", features = ["full"] }
 
-# OpenAI for embeddings (primitive pipeline uses 0.27)
-async-openai = "0.27"
-
-# OpenAI for Swiftide pipeline (must match swiftide's async-openai version)
-async-openai-swiftide = { package = "async-openai", version = "0.29" }
+# OpenAI (using Swiftide's version for consistency)
+async-openai = "0.29"
 
 # HTTP client (for custom timeouts)
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
