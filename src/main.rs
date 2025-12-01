@@ -1064,6 +1064,142 @@ async fn main() -> Result<()> {
                 }
             }
         }
+
+        Commands::Docgen {
+            output,
+            index,
+            sections,
+            dry_run,
+            force,
+            verbose,
+            autoaccept,
+        } => {
+            use indexer::docgen::{DocgenEngine, GitReview, GitStatus};
+
+            if !config.is_chat_configured() {
+                anyhow::bail!(
+                    "Docgen command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                );
+            }
+
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            let output_path = output.to_string_lossy().to_string();
+            let current_dir = std::env::current_dir()?;
+
+            // Determine if we should use git review workflow
+            let use_git_review = !autoaccept && !dry_run;
+            let git_review = if use_git_review {
+                match GitReview::check_status(&current_dir) {
+                    GitStatus::Clean => {
+                        match GitReview::new(&current_dir, &output_path) {
+                            Ok(gr) => {
+                                if verbose {
+                                    eprintln!("📌 Using git review workflow on branch '{}'", gr.original_branch_name());
+                                }
+                                Some(gr)
+                            }
+                            Err(e) => {
+                                eprintln!("⚠ Could not initialize git review: {}. Proceeding with direct changes.", e);
+                                None
+                            }
+                        }
+                    }
+                    GitStatus::Dirty(files) => {
+                        anyhow::bail!(
+                            "Working directory has uncommitted changes:\n  {}\n\nCommit or stash changes first, or use --autoaccept to skip git review.",
+                            files.iter().take(5).cloned().collect::<Vec<_>>().join("\n  ")
+                        );
+                    }
+                    GitStatus::NotARepo => {
+                        if verbose {
+                            eprintln!("📌 Not a git repository. Proceeding with direct changes.");
+                        }
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+
+            // Create preview branch if using git review
+            if let Some(ref gr) = git_review {
+                gr.create_preview_branch()?;
+                if verbose {
+                    eprintln!("📌 Created preview branch: {}", gr.preview_branch_name());
+                }
+            }
+
+            eprintln!("📚 Generating documentation for index '{}'\n", index_name);
+
+            let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
+            let chat_config = config.chat.clone().unwrap();
+
+            let mut engine = DocgenEngine::new(
+                chat_config,
+                search_engine,
+                index_name,
+                verbose,
+                force,
+                dry_run,
+            )?;
+
+            let result = match engine.generate(&output_path, sections).await {
+                Ok(r) => r,
+                Err(e) => {
+                    // On error, cleanup git state
+                    if let Some(ref gr) = git_review {
+                        let _ = gr.reject();
+                    }
+                    return Err(e);
+                }
+            };
+
+            if dry_run {
+                println!("\n📋 Dry run - Documentation plan:");
+                println!("   Output directory: {}", result.output_path);
+                println!("   Sections to generate: {}", result.sections_generated.len());
+                for section in &result.sections_generated {
+                    println!("     • {} ({})", section.name, section.path);
+                }
+                println!("   Sections to enhance: {}", result.sections_enhanced.len());
+                for section in &result.sections_enhanced {
+                    println!("     • {} ({})", section.name, section.path);
+                }
+            } else if let Some(ref gr) = git_review {
+                // Commit changes and run approval flow
+                gr.commit_changes("docgen: preview generated documentation")?;
+
+                let summary = gr.get_change_summary()?;
+
+                if summary.is_empty() {
+                    println!("\n📝 No documentation changes generated.");
+                    gr.reject()?;
+                } else {
+                    let approved = gr.prompt_approval(&summary)?;
+
+                    if approved {
+                        gr.approve()?;
+                    } else {
+                        gr.reject()?;
+                    }
+                }
+            } else {
+                // Direct mode (autoaccept or non-git)
+                println!("\n✓ Documentation generated!");
+                println!("  Output directory: {}", result.output_path);
+                println!("  Sections generated: {}", result.sections_generated.len());
+                println!("  Sections enhanced: {}", result.sections_enhanced.len());
+                println!("  Total words: {}", result.total_word_count);
+            }
+        }
     }
 
     Ok(())

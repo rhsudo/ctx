@@ -349,6 +349,39 @@ pub enum Commands {
         #[command(subcommand)]
         action: DocsAction,
     },
+
+    /// Generate documentation from indexed codebase using AI
+    Docgen {
+        /// Output directory for generated documentation (default: ./docs)
+        #[arg(short, long, default_value = "./docs")]
+        output: std::path::PathBuf,
+
+        /// Index name to generate documentation from (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Comma-separated list of sections to generate (e.g., "overview,api")
+        /// If not specified, generates all standard sections
+        #[arg(short, long, value_delimiter = ',')]
+        sections: Option<Vec<String>>,
+
+        /// Show documentation plan without generating files
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Regenerate all sections even if they already exist
+        #[arg(short, long)]
+        force: bool,
+
+        /// Enable verbose output showing agent reasoning
+        #[arg(short, long)]
+        verbose: bool,
+
+        /// Skip git review workflow and apply changes directly
+        /// By default, docgen creates a preview branch and prompts for approval
+        #[arg(long)]
+        autoaccept: bool,
+    },
 }
 
 #[derive(Subcommand)]
