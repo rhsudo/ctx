@@ -54,6 +54,19 @@ pub struct CollectionInfo {
     pub collection_type: CollectionType,
 }
 
+/// File content with line range metadata
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileContent {
+    /// The file content (full or partial based on line range)
+    pub content: String,
+    /// Total number of lines in the file
+    pub total_lines: u32,
+    /// Start line of returned content (1-based, inclusive)
+    pub start_line: u32,
+    /// End line of returned content (1-based, inclusive)
+    pub end_line: u32,
+}
+
 /// Format search results for display
 pub fn format_results(results: &[SearchResult]) -> String {
     let mut output = String::new();

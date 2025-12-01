@@ -157,13 +157,23 @@ impl McpHandler {
             Tool {
                 name: Cow::Borrowed("get_file"),
                 title: Some("Get File".to_string()),
-                description: Some(Cow::Borrowed("Get the full content of a file by its path.")),
+                description: Some(Cow::Borrowed(
+                    "Get file content by path. Supports optional line range for reading specific portions of large files."
+                )),
                 input_schema: Arc::new(create_schema(json!({
                     "type": "object",
                     "properties": {
                         "path": {
                             "type": "string",
                             "description": "The file path to read"
+                        },
+                        "start_line": {
+                            "type": "integer",
+                            "description": "Optional 1-based start line (inclusive). Omit to start from beginning."
+                        },
+                        "end_line": {
+                            "type": "integer",
+                            "description": "Optional 1-based end line (inclusive). Omit to read to end of file."
                         }
                     },
                     "required": ["path"]
@@ -383,15 +393,21 @@ impl McpHandler {
             McpError::invalid_params("Missing required parameter: path", None)
         })?;
 
-        let content = self
+        let start_line = args.get("start_line").and_then(|v| v.as_u64()).map(|v| v as u32);
+        let end_line = args.get("end_line").and_then(|v| v.as_u64()).map(|v| v as u32);
+
+        let file_content = self
             .search_engine
-            .get_file(path)
+            .get_file(path, start_line, end_line)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         Ok(json!({
             "path": path,
-            "content": content
+            "content": file_content.content,
+            "total_lines": file_content.total_lines,
+            "start_line": file_content.start_line,
+            "end_line": file_content.end_line
         }))
     }
 

@@ -200,8 +200,8 @@ impl LogAnalysisEngine {
 
                             tracing::debug!("Log analysis get_file: \"{}\"", path);
 
-                            match self.search_engine.get_file(path).await {
-                                Ok(content) => format!("File: {}\n\n{}", path, content),
+                            match self.search_engine.get_file(path, None, None).await {
+                                Ok(file_content) => format!("File: {}\n\n{}", path, file_content.content),
                                 Err(e) => format!("Error reading file: {}", e),
                             }
                         }

@@ -16,7 +16,7 @@ use swiftide::traits::EmbeddingModel;
 use crate::config::{Config, EmbeddingProvider};
 
 use super::strategy::{CollectionTarget, QueryContext, QuerySource, QueryStrategy, determine_strategy};
-use super::{CollectionInfo, CollectionType, MultiSearchResult, SearchResult};
+use super::{CollectionInfo, CollectionType, FileContent, MultiSearchResult, SearchResult};
 
 /// Search engine using Swiftide's query pipeline
 pub struct SwiftideSearchEngine {
@@ -248,10 +248,37 @@ impl SwiftideSearchEngine {
         Ok(all_results)
     }
 
-    /// Get full file content by path
-    pub async fn get_file(&self, path: &str) -> Result<String> {
+    /// Get file content by path, optionally limited to a line range
+    ///
+    /// # Arguments
+    /// * `path` - File path to read
+    /// * `start_line` - Optional 1-based start line (inclusive)
+    /// * `end_line` - Optional 1-based end line (inclusive)
+    ///
+    /// # Returns
+    /// A tuple of (content, total_lines, start_line, end_line) where start/end are the actual lines returned
+    pub async fn get_file(&self, path: &str, start_line: Option<u32>, end_line: Option<u32>) -> Result<FileContent> {
         let content = tokio::fs::read_to_string(path).await?;
-        Ok(content)
+        let lines: Vec<&str> = content.lines().collect();
+        let total_lines = lines.len() as u32;
+
+        // Convert to 0-based indices, defaulting to full file
+        let start = start_line.map(|l| (l.saturating_sub(1)) as usize).unwrap_or(0);
+        let end = end_line.map(|l| l as usize).unwrap_or(lines.len());
+
+        // Clamp to valid range
+        let start = start.min(lines.len());
+        let end = end.min(lines.len()).max(start);
+
+        let selected_lines = &lines[start..end];
+        let selected_content = selected_lines.join("\n");
+
+        Ok(FileContent {
+            content: selected_content,
+            total_lines,
+            start_line: (start + 1) as u32,  // Back to 1-based
+            end_line: end as u32,            // 1-based inclusive
+        })
     }
 
     /// List all available collections (indexes)
