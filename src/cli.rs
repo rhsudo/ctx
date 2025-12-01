@@ -197,6 +197,10 @@ pub enum Commands {
         /// Use FastEmbed for local embedding generation (opt-in)
         #[arg(long)]
         fastembed: bool,
+
+        /// Session ID for maintaining context across multiple questions
+        #[arg(long)]
+        session: Option<String>,
     },
 
     /// Debug an issue by analyzing error messages or symptoms
@@ -224,6 +228,10 @@ pub enum Commands {
         /// Use FastEmbed for local embedding generation (opt-in)
         #[arg(long)]
         fastembed: bool,
+
+        /// Session ID for maintaining context across debug sessions
+        #[arg(long)]
+        session: Option<String>,
     },
 
     /// Evaluate RAG quality using RAGAS metrics
@@ -639,6 +647,61 @@ pub enum Commands {
         /// Output as JSON
         #[arg(long)]
         json: bool,
+    },
+
+    /// Manage debugging sessions for maintaining context across queries
+    Session {
+        #[command(subcommand)]
+        action: SessionAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum SessionAction {
+    /// List all active sessions
+    List {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Show details of a specific session
+    Show {
+        /// Session ID to show
+        id: String,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Clear a session's context
+    Clear {
+        /// Session ID to clear
+        id: String,
+    },
+
+    /// Create a new session with a problem statement
+    Create {
+        /// Problem or question being investigated
+        problem: String,
+
+        /// Optional custom session ID (auto-generated if not provided)
+        #[arg(short, long)]
+        id: Option<String>,
+
+        /// Initial hypothesis about the root cause
+        #[arg(long)]
+        hypothesis: Option<String>,
+    },
+
+    /// Add an insight or finding to a session
+    Insight {
+        /// Session ID
+        id: String,
+
+        /// Insight to add
+        insight: String,
     },
 }
 

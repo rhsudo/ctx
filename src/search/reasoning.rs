@@ -250,6 +250,16 @@ impl ReasoningPipeline {
 
     /// Generate an answer from retrieved context
     pub async fn generate_answer(&self, query: &str, context: &[SearchResult]) -> Result<String> {
+        self.generate_answer_with_session(query, context, None).await
+    }
+
+    /// Generate an answer from retrieved context with optional session context
+    pub async fn generate_answer_with_session(
+        &self,
+        query: &str,
+        context: &[SearchResult],
+        session_context: Option<&str>,
+    ) -> Result<String> {
         let system_prompt = self
             .reasoning_config
             .system_prompt
@@ -259,16 +269,26 @@ impl ReasoningPipeline {
         // Format context for the LLM
         let context_str = self.format_context(context);
 
+        // Build user prompt with optional session context
+        let user_prompt = if let Some(session_ctx) = session_context {
+            format!(
+                "## Session Context\n\nThe following is context from the current debugging/exploration session. Use it to understand what has already been searched, discovered, and tried.\n\n{}\n\n## Code Context\n\n{}\n\n## Question\n\n{}",
+                session_ctx, context_str, query
+            )
+        } else {
+            format!(
+                "## Code Context\n\n{}\n\n## Question\n\n{}",
+                context_str, query
+            )
+        };
+
         let messages: Vec<ChatCompletionRequestMessage> = vec![
             ChatCompletionRequestSystemMessageArgs::default()
                 .content(system_prompt)
                 .build()?
                 .into(),
             ChatCompletionRequestUserMessageArgs::default()
-                .content(format!(
-                    "## Code Context\n\n{}\n\n## Question\n\n{}",
-                    context_str, query
-                ))
+                .content(user_prompt)
                 .build()?
                 .into(),
         ];
@@ -348,6 +368,22 @@ impl ReasoningPipeline {
         use_subquestions: bool,
         limit: usize,
     ) -> Result<ReasoningAnswer> {
+        self.reason_with_session(query, use_hyde, use_subquestions, limit, None)
+            .await
+    }
+
+    /// Full reasoning pipeline with optional session context
+    ///
+    /// The session_context parameter should be a formatted string containing
+    /// relevant session history (use Session::format_for_prompt()).
+    pub async fn reason_with_session(
+        &self,
+        query: &str,
+        use_hyde: bool,
+        use_subquestions: bool,
+        limit: usize,
+        session_context: Option<&str>,
+    ) -> Result<ReasoningAnswer> {
         // Transform the query
         let transformed = self.transform_query(query, use_hyde, use_subquestions).await?;
 
@@ -373,8 +409,10 @@ impl ReasoningPipeline {
         all_results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
         all_results.truncate(self.reasoning_config.max_context_chunks);
 
-        // Generate answer
-        let answer = self.generate_answer(query, &all_results).await?;
+        // Generate answer with session context
+        let answer = self
+            .generate_answer_with_session(query, &all_results, session_context)
+            .await?;
 
         Ok(ReasoningAnswer {
             answer,

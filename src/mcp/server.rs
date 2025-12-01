@@ -18,10 +18,11 @@ use crate::config::Config;
 use crate::debug::DebugEngine;
 use crate::docgen::DocgenEngine;
 use crate::logs::{LogAnalysisEngine, LogParser};
-use crate::search::{CollectionType, QueryContext, ReasoningPipeline, SearchEngine};
+use crate::search::{CollectionType, QueryContext, ReasoningPipeline, SearchEngine, SearchResult};
 use crate::symbols::{SymbolIndex, SymbolKind, SymbolQuery};
 
 use super::query::QueryEngine;
+use super::session::{SessionAction, SessionManager};
 
 /// MCP Server for the indexer
 pub struct McpServer {
@@ -79,6 +80,7 @@ struct McpHandler {
     debug_engine: Option<Arc<DebugEngine>>,
     log_analysis_engine: Option<Arc<LogAnalysisEngine>>,
     log_parser: Arc<LogParser>,
+    session_manager: SessionManager,
     index_name: String,
     config: Config,
 }
@@ -87,6 +89,12 @@ impl McpHandler {
     async fn new(config: Config, index_name: String) -> Result<Self> {
         let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
         let log_parser = Arc::new(LogParser::default());
+
+        // Create session manager
+        let session_manager = SessionManager::new(
+            config.sessions.ttl_minutes,
+            config.sessions.max_history,
+        );
 
         // Create QueryEngine, ReasoningPipeline, DebugEngine, and LogAnalysisEngine if chat is configured
         let (query_engine, reasoning_pipeline, debug_engine, log_analysis_engine) = if config.is_chat_configured() {
@@ -124,6 +132,7 @@ impl McpHandler {
             debug_engine,
             log_analysis_engine,
             log_parser,
+            session_manager,
             index_name,
             config,
         })
@@ -135,7 +144,7 @@ impl McpHandler {
                 name: Cow::Borrowed("search_code"),
                 title: Some("Search Code".to_string()),
                 description: Some(Cow::Borrowed(
-                    "Search the indexed codebase using semantic similarity. Returns relevant code chunks with file paths and line numbers.",
+                    "Search the indexed codebase using semantic similarity. Returns relevant code chunks with file paths and line numbers. Supports session tracking for multi-turn debugging workflows.",
                 )),
                 input_schema: Arc::new(create_schema(json!({
                     "type": "object",
@@ -147,6 +156,14 @@ impl McpHandler {
                         "limit": {
                             "type": "number",
                             "description": "Maximum number of results to return (default: 10)"
+                        },
+                        "session_id": {
+                            "type": "string",
+                            "description": "Optional session ID for tracking context across multiple tool calls. Enables remembering what was searched and found."
+                        },
+                        "focus_session_files": {
+                            "type": "boolean",
+                            "description": "When true, prioritize results from files previously found relevant in this session. Falls back to all files if no matches. Requires session_id."
                         }
                     },
                     "required": ["query"]
@@ -176,6 +193,10 @@ impl McpHandler {
                         "end_line": {
                             "type": "integer",
                             "description": "Optional 1-based end line (inclusive). Omit to read to end of file."
+                        },
+                        "session_id": {
+                            "type": "string",
+                            "description": "Optional session ID for tracking context across multiple tool calls."
                         }
                     },
                     "required": ["path"]
@@ -253,6 +274,10 @@ impl McpHandler {
                         "use_reasoning_pipeline": {
                             "type": "boolean",
                             "description": "Use the direct reasoning pipeline instead of tool-based search (default: false)"
+                        },
+                        "session_id": {
+                            "type": "string",
+                            "description": "Optional session ID for tracking context across multiple tool calls. Session history influences search and provides context to the LLM."
                         }
                     },
                     "required": ["question"]
@@ -281,6 +306,10 @@ impl McpHandler {
                         "error_text": {
                             "type": "string",
                             "description": "Optional raw error message, stack trace, or compiler output to analyze"
+                        },
+                        "session_id": {
+                            "type": "string",
+                            "description": "Optional session ID for tracking debugging context. Maintains history of what was tried, failures encountered, and insights gathered."
                         }
                     },
                     "required": ["description"]
@@ -542,7 +571,7 @@ impl McpHandler {
             name: Cow::Borrowed("find_symbol"),
             title: Some("Find Symbol".to_string()),
             description: Some(Cow::Borrowed(
-                "Search for code symbols (functions, methods, classes, structs, traits, etc.) by name. Returns symbol definitions with file paths, line numbers, and signatures.",
+                "Search for code symbols (functions, methods, classes, structs, traits, etc.) by name. Returns symbol definitions with file paths, line numbers, and signatures. Supports session tracking.",
             )),
             input_schema: Arc::new(create_schema(json!({
                 "type": "object",
@@ -563,6 +592,10 @@ impl McpHandler {
                     "limit": {
                         "type": "integer",
                         "description": "Maximum number of results to return (default: 20)"
+                    },
+                    "session_id": {
+                        "type": "string",
+                        "description": "Optional session ID for tracking discovered symbols across multiple tool calls."
                     }
                 },
                 "required": ["name"]
@@ -578,7 +611,7 @@ impl McpHandler {
             name: Cow::Borrowed("call_graph"),
             title: Some("Call Graph".to_string()),
             description: Some(Cow::Borrowed(
-                "Analyze call relationships for a function or method. Find what calls it (callers) or what it calls (callees), with configurable depth for call chain traversal.",
+                "Analyze call relationships for a function or method. Find what calls it (callers) or what it calls (callees), with configurable depth for call chain traversal. Supports session tracking.",
             )),
             input_schema: Arc::new(create_schema(json!({
                 "type": "object",
@@ -595,6 +628,10 @@ impl McpHandler {
                     "depth": {
                         "type": "integer",
                         "description": "Maximum depth to traverse in the call chain (default: 1)"
+                    },
+                    "session_id": {
+                        "type": "string",
+                        "description": "Optional session ID for tracking discovered symbols and call chains across tool calls."
                     }
                 },
                 "required": ["symbol", "direction"]
@@ -622,6 +659,10 @@ impl McpHandler {
                     "limit": {
                         "type": "integer",
                         "description": "Maximum number of results to return (default: 50)"
+                    },
+                    "session_id": {
+                        "type": "string",
+                        "description": "Optional session ID for tracking discovered files and symbols."
                     }
                 },
                 "required": ["symbol"]
@@ -645,6 +686,10 @@ impl McpHandler {
                     "symbol": {
                         "type": "string",
                         "description": "Symbol name to find definition of"
+                    },
+                    "session_id": {
+                        "type": "string",
+                        "description": "Optional session ID for tracking discovered symbols and files."
                     }
                 },
                 "required": ["symbol"]
@@ -672,6 +717,10 @@ impl McpHandler {
                     "limit": {
                         "type": "integer",
                         "description": "Maximum number of results to return (default: 50)"
+                    },
+                    "session_id": {
+                        "type": "string",
+                        "description": "Optional session ID for tracking discovered implementations."
                     }
                 },
                 "required": ["trait_name"]
@@ -699,6 +748,10 @@ impl McpHandler {
                     "depth": {
                         "type": "integer",
                         "description": "Maximum depth of call chain to analyze (default: 3)"
+                    },
+                    "session_id": {
+                        "type": "string",
+                        "description": "Optional session ID for tracking impact analysis across related symbols."
                     }
                 },
                 "required": ["symbol"]
@@ -877,7 +930,279 @@ impl McpHandler {
             meta: None,
         });
 
+        // Add session management tools (Phase 5: Session Memory)
+        tools.push(Tool {
+            name: Cow::Borrowed("get_session_summary"),
+            title: Some("Get Session Summary".to_string()),
+            description: Some(Cow::Borrowed(
+                "Get a summary of the current debugging/exploration session. Returns search history, discovered symbols, relevant files, tried approaches, and failed attempts. Use this to understand context from previous tool calls.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "session_id": {
+                        "type": "string",
+                        "description": "Session ID to get summary for (required)"
+                    }
+                },
+                "required": ["session_id"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        tools.push(Tool {
+            name: Cow::Borrowed("clear_session"),
+            title: Some("Clear Session".to_string()),
+            description: Some(Cow::Borrowed(
+                "Clear a session's context, resetting search history, discovered symbols, and all accumulated context. Use when starting fresh on a new problem.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "session_id": {
+                        "type": "string",
+                        "description": "Session ID to clear"
+                    }
+                },
+                "required": ["session_id"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        tools.push(Tool {
+            name: Cow::Borrowed("record_attempt"),
+            title: Some("Record Attempt".to_string()),
+            description: Some(Cow::Borrowed(
+                "Record an approach that was tried during debugging. This helps track what has been attempted and avoid repeating failed approaches. Include whether it succeeded or failed, and any alternatives to try.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "session_id": {
+                        "type": "string",
+                        "description": "Session ID to record attempt in"
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Description of the approach that was tried"
+                    },
+                    "success": {
+                        "type": "boolean",
+                        "description": "Whether the approach was successful"
+                    },
+                    "outcome": {
+                        "type": "string",
+                        "description": "What happened when this was tried"
+                    },
+                    "failure_reason": {
+                        "type": "string",
+                        "description": "If failed, why it didn't work"
+                    },
+                    "alternatives": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Alternative approaches to consider"
+                    },
+                    "related_files": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Files related to this attempt"
+                    },
+                    "related_symbols": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Symbols related to this attempt"
+                    }
+                },
+                "required": ["session_id", "description"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        tools.push(Tool {
+            name: Cow::Borrowed("add_session_insight"),
+            title: Some("Add Session Insight".to_string()),
+            description: Some(Cow::Borrowed(
+                "Add a key insight or finding to the session context. Insights are preserved and shown in future session summaries to help track important discoveries.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "session_id": {
+                        "type": "string",
+                        "description": "Session ID to add insight to"
+                    },
+                    "insight": {
+                        "type": "string",
+                        "description": "The insight or finding to record"
+                    }
+                },
+                "required": ["session_id", "insight"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        tools.push(Tool {
+            name: Cow::Borrowed("set_session_problem"),
+            title: Some("Set Session Problem".to_string()),
+            description: Some(Cow::Borrowed(
+                "Set or update the problem statement for a debugging session. This provides context for all subsequent tool calls and helps maintain focus on the original issue.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "session_id": {
+                        "type": "string",
+                        "description": "Session ID to set problem for"
+                    },
+                    "problem": {
+                        "type": "string",
+                        "description": "Description of the problem being investigated"
+                    },
+                    "hypothesis": {
+                        "type": "string",
+                        "description": "Current hypothesis about the root cause"
+                    }
+                },
+                "required": ["session_id", "problem"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        tools.push(Tool {
+            name: Cow::Borrowed("list_sessions"),
+            title: Some("List Sessions".to_string()),
+            description: Some(Cow::Borrowed(
+                "List all active debugging/exploration sessions. Shows session IDs, creation times, and summary statistics.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {}
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
         tools
+    }
+
+    /// Extract session_id from tool arguments and update session with search action
+    fn record_search_in_session(&self, args: &Value, tool_name: &str, result_count: usize, findings: Option<String>) {
+        if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
+            let query = args.get("query")
+                .or_else(|| args.get("name"))
+                .or_else(|| args.get("symbol"))
+                .or_else(|| args.get("question"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+
+            self.session_manager.update(session_id, SessionAction::RecordSearch {
+                query: query.to_string(),
+                tool: tool_name.to_string(),
+                result_count,
+                findings_summary: findings,
+            });
+        }
+    }
+
+    /// Extract discovered symbols from results and add to session
+    fn add_symbols_to_session(&self, args: &Value, symbols: Vec<String>) {
+        if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
+            if !symbols.is_empty() {
+                self.session_manager.update(session_id, SessionAction::AddSymbols(symbols));
+            }
+        }
+    }
+
+    /// Extract discovered files from results and add to session
+    fn add_files_to_session(&self, args: &Value, files: Vec<String>) {
+        if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
+            if !files.is_empty() {
+                self.session_manager.update(session_id, SessionAction::AddFiles(files));
+            }
+        }
+    }
+
+    /// Boost search results based on session context (Phase 5: Session-Aware Search)
+    ///
+    /// Results from files that were previously found relevant in the session get a score boost.
+    /// Results containing previously discovered symbols also get boosted.
+    fn boost_results_with_session(
+        &self,
+        results: Vec<SearchResult>,
+        session_id: &str,
+        focus_session_files: bool,
+    ) -> Vec<SearchResult> {
+        let session = match self.session_manager.get(session_id) {
+            Some(s) => s,
+            None => return results, // No session context, return as-is
+        };
+
+        // If focusing on session files and we have relevant files, filter first
+        let working_results: Vec<SearchResult> = if focus_session_files && !session.relevant_files.is_empty() {
+            let filtered: Vec<SearchResult> = results
+                .into_iter()
+                .filter(|r| session.relevant_files.contains(&r.file_path))
+                .collect();
+
+            // If filtering resulted in no results, return empty to let caller retry
+            if filtered.is_empty() {
+                return vec![];
+            }
+            filtered
+        } else {
+            results
+        };
+
+        // Boost results based on session context
+        let mut boosted: Vec<(SearchResult, f32)> = working_results
+            .into_iter()
+            .map(|mut r| {
+                let mut boost = 0.0_f32;
+
+                // Boost if file was previously relevant
+                if session.relevant_files.contains(&r.file_path) {
+                    boost += 0.15; // 15% boost for relevant files
+                }
+
+                // Boost if content contains discovered symbols
+                for symbol in &session.discovered_symbols {
+                    if r.content.contains(symbol.as_str()) {
+                        boost += 0.05; // 5% boost per matching symbol (up to a point)
+                        if boost > 0.3 {
+                            break; // Cap total boost
+                        }
+                    }
+                }
+
+                // Apply boost (multiplicative)
+                r.score *= 1.0 + boost;
+
+                (r, boost)
+            })
+            .collect();
+
+        // Re-sort by boosted score
+        boosted.sort_by(|a, b| b.0.score.partial_cmp(&a.0.score).unwrap_or(std::cmp::Ordering::Equal));
+
+        boosted.into_iter().map(|(r, _)| r).collect()
     }
 
     async fn handle_search_code(&self, args: &Value) -> Result<Value, McpError> {
@@ -886,14 +1211,42 @@ impl McpHandler {
         })?;
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+        let focus_session_files = args.get("focus_session_files").and_then(|v| v.as_bool()).unwrap_or(false);
 
         // Use code search context for automatic query transformation
         let context = QueryContext::for_code_search();
-        let results = self
+
+        // Request more results if we're going to filter by session files
+        let search_limit = if focus_session_files { limit * 3 } else { limit };
+
+        let mut results = self
             .search_engine
-            .search_with_context(&self.index_name, query, limit, &context)
+            .search_with_context(&self.index_name, query, search_limit, &context)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        // Apply session-aware boosting if session_id is provided (Phase 5)
+        if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
+            results = self.boost_results_with_session(results, session_id, focus_session_files);
+
+            // If focus_session_files resulted in no results, retry without focus
+            if results.is_empty() && focus_session_files {
+                results = self
+                    .search_engine
+                    .search_with_context(&self.index_name, query, limit, &context)
+                    .await
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                results = self.boost_results_with_session(results, session_id, false);
+            }
+        }
+
+        // Truncate to requested limit
+        results.truncate(limit);
+
+        // Track in session if session_id provided
+        let files: Vec<String> = results.iter().map(|r| r.file_path.clone()).collect();
+        self.record_search_in_session(args, "search_code", results.len(), None);
+        self.add_files_to_session(args, files);
 
         Ok(json!({
             "results": results.iter().map(|r| json!({
@@ -920,6 +1273,9 @@ impl McpHandler {
             .get_file(path, start_line, end_line)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        // Track in session if session_id provided
+        self.add_files_to_session(args, vec![path.to_string()]);
 
         Ok(json!({
             "path": path,
@@ -970,11 +1326,30 @@ impl McpHandler {
                 )
             })?;
 
+            // Get session context if session_id is provided (Phase 5: Session Memory)
+            let session_context = args
+                .get("session_id")
+                .and_then(|v| v.as_str())
+                .and_then(|id| self.session_manager.format_for_prompt(id));
+
             let limit = self.config.reasoning.max_context_chunks;
             let answer = reasoning_pipeline
-                .reason(question, use_hyde, use_expand, limit)
+                .reason_with_session(
+                    question,
+                    use_hyde,
+                    use_expand,
+                    limit,
+                    session_context.as_deref(),
+                )
                 .await
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+            // Track in session
+            if args.get("session_id").is_some() {
+                let files: Vec<String> = answer.context.iter().map(|r| r.file_path.clone()).collect();
+                self.add_files_to_session(args, files);
+                self.record_search_in_session(args, "ask_codebase", answer.context.len(), None);
+            }
 
             return Ok(json!({
                 "answer": answer.answer,
@@ -1004,6 +1379,13 @@ impl McpHandler {
             .query(question)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        // Track in session
+        if args.get("session_id").is_some() {
+            let files: Vec<String> = response.references.iter().map(|r| r.file_path.clone()).collect();
+            self.add_files_to_session(args, files);
+            self.record_search_in_session(args, "ask_codebase", response.references.len(), None);
+        }
 
         Ok(json!({
             "answer": response.answer,
@@ -1035,10 +1417,32 @@ impl McpHandler {
             )
         })?;
 
+        // Get session context if session_id is provided (Phase 5: Session Memory)
+        let session_context = args
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .and_then(|id| self.session_manager.format_for_prompt(id));
+
         let analysis = debug_engine
-            .analyze(description, error_text)
+            .analyze_with_session(description, error_text, session_context.as_deref())
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        // Track debug issue in session - this is especially valuable for debugging sessions
+        if args.get("session_id").is_some() {
+            // Set the problem statement if not already set
+            if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
+                let session = self.session_manager.get_or_create(session_id);
+                if session.problem_statement.is_none() {
+                    self.session_manager.update(session_id, SessionAction::SetProblem(description.to_string()));
+                }
+            }
+
+            // Track discovered files from relevant_code
+            let files: Vec<String> = analysis.relevant_code.iter().map(|r| r.file_path.clone()).collect();
+            self.add_files_to_session(args, files.clone());
+            self.record_search_in_session(args, "debug_issue", files.len(), Some(analysis.summary.clone()));
+        }
 
         Ok(json!({
             "summary": analysis.summary,
@@ -1572,6 +1976,13 @@ impl McpHandler {
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
+        // Track in session if session_id provided
+        let symbols: Vec<String> = results.iter().map(|r| r.symbol.name.clone()).collect();
+        let files: Vec<String> = results.iter().map(|r| r.symbol.file_path.clone()).collect();
+        self.record_search_in_session(args, "find_symbol", results.len(), None);
+        self.add_symbols_to_session(args, symbols);
+        self.add_files_to_session(args, files);
+
         Ok(json!({
             "symbols": results.iter().map(|r| json!({
                 "name": r.symbol.name,
@@ -1590,7 +2001,7 @@ impl McpHandler {
     }
 
     async fn handle_call_graph(&self, args: &Value) -> Result<Value, McpError> {
-        use crate::symbols::{CallDirection, SymbolStore};
+        use crate::symbols::{CallDirection, CallGraphNode, SymbolStore};
 
         let symbol = args
             .get("symbol")
@@ -1614,30 +2025,55 @@ impl McpHandler {
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
-        match direction {
+        // Helper to collect symbol names from a call graph tree
+        fn collect_symbols(node: &CallGraphNode, symbols: &mut Vec<String>) {
+            symbols.push(node.name.clone());
+            for child in &node.children {
+                collect_symbols(child, symbols);
+            }
+        }
+
+        let result = match direction {
             CallDirection::Callers => {
                 let result = store
                     .get_callers(symbol, depth)
                     .await
                     .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-                Ok(json!({
+
+                // Track discovered symbols in session
+                if args.get("session_id").is_some() {
+                    let mut symbols = Vec::new();
+                    collect_symbols(&result, &mut symbols);
+                    self.add_symbols_to_session(args, symbols.clone());
+                    self.record_search_in_session(args, "call_graph", symbols.len(), Some(format!("callers of {}", symbol)));
+                }
+
+                json!({
                     "symbol": symbol,
                     "direction": "callers",
                     "depth": depth,
                     "call_graph": result
-                }))
+                })
             }
             CallDirection::Callees => {
                 let result = store
                     .get_callees(symbol, depth)
                     .await
                     .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-                Ok(json!({
+
+                if args.get("session_id").is_some() {
+                    let mut symbols = Vec::new();
+                    collect_symbols(&result, &mut symbols);
+                    self.add_symbols_to_session(args, symbols.clone());
+                    self.record_search_in_session(args, "call_graph", symbols.len(), Some(format!("callees of {}", symbol)));
+                }
+
+                json!({
                     "symbol": symbol,
                     "direction": "callees",
                     "depth": depth,
                     "call_graph": result
-                }))
+                })
             }
             CallDirection::Both => {
                 let callers = store
@@ -1648,15 +2084,26 @@ impl McpHandler {
                     .get_callees(symbol, depth)
                     .await
                     .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-                Ok(json!({
+
+                if args.get("session_id").is_some() {
+                    let mut symbols = Vec::new();
+                    collect_symbols(&callers, &mut symbols);
+                    collect_symbols(&callees, &mut symbols);
+                    self.add_symbols_to_session(args, symbols.clone());
+                    self.record_search_in_session(args, "call_graph", symbols.len(), Some(format!("callers and callees of {}", symbol)));
+                }
+
+                json!({
                     "symbol": symbol,
                     "direction": "both",
                     "depth": depth,
                     "callers": callers,
                     "callees": callees
-                }))
+                })
             }
-        }
+        };
+
+        Ok(result)
     }
 
     async fn handle_find_references(&self, args: &Value) -> Result<Value, McpError> {
@@ -1677,6 +2124,15 @@ impl McpHandler {
             .find_references_to(symbol, limit)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        // Track discovered files and symbols in session
+        if args.get("session_id").is_some() {
+            let files: Vec<String> = references.iter().map(|r| r.file_path.clone()).collect();
+            let symbols: Vec<String> = references.iter().map(|r| r.name.clone()).collect();
+            self.add_files_to_session(args, files);
+            self.add_symbols_to_session(args, symbols);
+            self.record_search_in_session(args, "find_references", references.len(), None);
+        }
 
         Ok(json!({
             "symbol": symbol,
@@ -1711,26 +2167,41 @@ impl McpHandler {
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         match definition {
-            Some(def) => Ok(json!({
-                "found": true,
-                "symbol": symbol,
-                "definition": {
-                    "name": def.name,
-                    "qualified_name": def.qualified_name,
-                    "kind": def.kind.as_str(),
-                    "file_path": def.file_path,
-                    "start_line": def.start_line,
-                    "end_line": def.end_line,
-                    "signature": def.signature,
-                    "containing_type": def.containing_type,
-                    "visibility": def.visibility.as_str()
+            Some(def) => {
+                // Track discovered file and symbol in session
+                if args.get("session_id").is_some() {
+                    self.add_files_to_session(args, vec![def.file_path.clone()]);
+                    self.add_symbols_to_session(args, vec![def.name.clone()]);
+                    self.record_search_in_session(args, "find_definition", 1, Some(format!("Found definition of {}", symbol)));
                 }
-            })),
-            None => Ok(json!({
-                "found": false,
-                "symbol": symbol,
-                "definition": null
-            }))
+
+                Ok(json!({
+                    "found": true,
+                    "symbol": symbol,
+                    "definition": {
+                        "name": def.name,
+                        "qualified_name": def.qualified_name,
+                        "kind": def.kind.as_str(),
+                        "file_path": def.file_path,
+                        "start_line": def.start_line,
+                        "end_line": def.end_line,
+                        "signature": def.signature,
+                        "containing_type": def.containing_type,
+                        "visibility": def.visibility.as_str()
+                    }
+                }))
+            },
+            None => {
+                if args.get("session_id").is_some() {
+                    self.record_search_in_session(args, "find_definition", 0, Some(format!("Definition not found for {}", symbol)));
+                }
+
+                Ok(json!({
+                    "found": false,
+                    "symbol": symbol,
+                    "definition": null
+                }))
+            }
         }
     }
 
@@ -1752,6 +2223,15 @@ impl McpHandler {
             .find_implementations(trait_name, limit)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        // Track discovered files and implementations in session
+        if args.get("session_id").is_some() {
+            let files: Vec<String> = implementations.iter().map(|s| s.file_path.clone()).collect();
+            let symbols: Vec<String> = implementations.iter().map(|s| s.name.clone()).collect();
+            self.add_files_to_session(args, files);
+            self.add_symbols_to_session(args, symbols);
+            self.record_search_in_session(args, "find_implementations", implementations.len(), None);
+        }
 
         Ok(json!({
             "trait_name": trait_name,
@@ -1786,6 +2266,18 @@ impl McpHandler {
             .impact_analysis(symbol, depth)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        // Track impact analysis results in session
+        if args.get("session_id").is_some() {
+            let files: Vec<String> = impact.affected_files.clone();
+            let symbols: Vec<String> = impact.direct_callers.iter()
+                .chain(impact.transitive_callers.iter())
+                .map(|s| s.name.clone())
+                .collect();
+            self.add_files_to_session(args, files);
+            self.add_symbols_to_session(args, symbols.clone());
+            self.record_search_in_session(args, "impact_analysis", symbols.len(), Some(format!("impact_analysis({})", symbol)));
+        }
 
         Ok(json!(impact))
     }
@@ -2023,6 +2515,200 @@ impl McpHandler {
 
         Ok(json!(instantiations))
     }
+
+    // Session management handlers (Phase 5)
+
+    async fn handle_get_session_summary(&self, args: &Value) -> Result<Value, McpError> {
+        let session_id = args
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: session_id", None))?;
+
+        let context = self.session_manager.get_context_for_llm(session_id);
+
+        match context {
+            Some(ctx) => Ok(json!({
+                "session_id": ctx.session_id,
+                "problem_statement": ctx.problem_statement,
+                "current_hypothesis": ctx.current_hypothesis,
+                "context_summary": ctx.context_summary,
+                "search_count": ctx.search_count,
+                "symbols_discovered": ctx.symbols_discovered,
+                "files_explored": ctx.files_explored,
+                "key_insights": ctx.key_insights,
+                "recent_searches": ctx.recent_searches.iter().map(|s| json!({
+                    "query": s.query,
+                    "tool": s.tool,
+                    "result_count": s.result_count,
+                    "was_useful": s.was_useful,
+                    "findings_summary": s.findings_summary
+                })).collect::<Vec<_>>(),
+                "recent_failures": ctx.recent_failures.iter().map(|f| json!({
+                    "description": f.description,
+                    "reason": f.reason,
+                    "alternatives": f.alternatives
+                })).collect::<Vec<_>>(),
+                "recent_approaches": ctx.recent_approaches.iter().map(|a| json!({
+                    "description": a.description,
+                    "success": a.success,
+                    "outcome": a.outcome,
+                    "related_files": a.related_files,
+                    "related_symbols": a.related_symbols
+                })).collect::<Vec<_>>(),
+                "formatted_context": self.session_manager.format_for_prompt(session_id)
+            })),
+            None => Ok(json!({
+                "session_id": session_id,
+                "message": "Session not found or empty. A new session will be created on first tool use with this session_id.",
+                "search_count": 0,
+                "symbols_discovered": [],
+                "files_explored": [],
+                "key_insights": [],
+                "recent_searches": [],
+                "recent_failures": [],
+                "recent_approaches": []
+            }))
+        }
+    }
+
+    async fn handle_clear_session(&self, args: &Value) -> Result<Value, McpError> {
+        let session_id = args
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: session_id", None))?;
+
+        let cleared = self.session_manager.clear(session_id);
+
+        Ok(json!({
+            "session_id": session_id,
+            "cleared": cleared,
+            "message": if cleared { "Session cleared successfully" } else { "Session not found" }
+        }))
+    }
+
+    async fn handle_record_attempt(&self, args: &Value) -> Result<Value, McpError> {
+        let session_id = args
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: session_id", None))?;
+
+        let description = args
+            .get("description")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: description", None))?;
+
+        let success = args.get("success").and_then(|v| v.as_bool());
+        let outcome = args.get("outcome").and_then(|v| v.as_str()).map(String::from);
+        let failure_reason = args.get("failure_reason").and_then(|v| v.as_str());
+
+        let related_files: Vec<String> = args
+            .get("related_files")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+
+        let related_symbols: Vec<String> = args
+            .get("related_symbols")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+
+        let alternatives: Vec<String> = args
+            .get("alternatives")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+
+        // Record as approach
+        self.session_manager.update(session_id, SessionAction::RecordApproach {
+            description: description.to_string(),
+            success,
+            outcome: outcome.clone(),
+            related_files: related_files.clone(),
+            related_symbols: related_symbols.clone(),
+        });
+
+        // If it failed, also record as a failed attempt to avoid
+        if success == Some(false) {
+            if let Some(reason) = failure_reason {
+                self.session_manager.update(session_id, SessionAction::RecordFailure {
+                    description: description.to_string(),
+                    reason: reason.to_string(),
+                    alternatives: alternatives.clone(),
+                });
+            }
+        }
+
+        Ok(json!({
+            "session_id": session_id,
+            "recorded": true,
+            "description": description,
+            "success": success,
+            "outcome": outcome
+        }))
+    }
+
+    async fn handle_add_session_insight(&self, args: &Value) -> Result<Value, McpError> {
+        let session_id = args
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: session_id", None))?;
+
+        let insight = args
+            .get("insight")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: insight", None))?;
+
+        self.session_manager.update(session_id, SessionAction::AddInsight(insight.to_string()));
+
+        Ok(json!({
+            "session_id": session_id,
+            "insight_added": insight
+        }))
+    }
+
+    async fn handle_set_session_problem(&self, args: &Value) -> Result<Value, McpError> {
+        let session_id = args
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: session_id", None))?;
+
+        let problem = args
+            .get("problem")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: problem", None))?;
+
+        let hypothesis = args.get("hypothesis").and_then(|v| v.as_str());
+
+        self.session_manager.update(session_id, SessionAction::SetProblem(problem.to_string()));
+
+        if let Some(hyp) = hypothesis {
+            self.session_manager.update(session_id, SessionAction::SetHypothesis(hyp.to_string()));
+        }
+
+        Ok(json!({
+            "session_id": session_id,
+            "problem_set": problem,
+            "hypothesis_set": hypothesis
+        }))
+    }
+
+    async fn handle_list_sessions(&self, _args: &Value) -> Result<Value, McpError> {
+        let sessions = self.session_manager.list_sessions();
+
+        Ok(json!({
+            "sessions": sessions.iter().map(|s| json!({
+                "id": s.id,
+                "created_at": s.created_at.to_rfc3339(),
+                "last_accessed": s.last_accessed.to_rfc3339(),
+                "search_count": s.search_count,
+                "symbols_count": s.symbols_count,
+                "files_count": s.files_count,
+                "problem_statement": s.problem_statement
+            })).collect::<Vec<_>>(),
+            "total_sessions": sessions.len()
+        }))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -2102,6 +2788,13 @@ impl ServerHandler for McpHandler {
             "type_hierarchy" => self.handle_type_hierarchy(&args_value).await,
             "find_type_implementations" => self.handle_find_type_implementations(&args_value).await,
             "find_generic_instantiations" => self.handle_find_generic_instantiations(&args_value).await,
+            // Session management tools (Phase 5)
+            "get_session_summary" => self.handle_get_session_summary(&args_value).await,
+            "clear_session" => self.handle_clear_session(&args_value).await,
+            "record_attempt" => self.handle_record_attempt(&args_value).await,
+            "add_session_insight" => self.handle_add_session_insight(&args_value).await,
+            "set_session_problem" => self.handle_set_session_problem(&args_value).await,
+            "list_sessions" => self.handle_list_sessions(&args_value).await,
             _ => Err(McpError::invalid_params(
                 format!("Unknown tool: {}", request.name),
                 None,

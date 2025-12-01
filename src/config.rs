@@ -42,6 +42,9 @@ pub struct Config {
 
     #[serde(default)]
     pub symbols: SymbolsConfig,
+
+    #[serde(default)]
+    pub sessions: SessionsConfig,
 }
 
 
@@ -752,6 +755,45 @@ impl Default for SymbolsConfig {
 
 fn default_symbols_collection_suffix() -> String {
     "symbols".to_string()
+}
+
+/// Session memory configuration for maintaining context across tool calls
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionsConfig {
+    /// Enable session memory feature
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Session time-to-live in minutes (sessions expire after this time of inactivity)
+    #[serde(default = "default_session_ttl_minutes")]
+    pub ttl_minutes: u64,
+
+    /// Maximum number of search history entries to keep per session
+    #[serde(default = "default_session_max_history")]
+    pub max_history: usize,
+
+    /// Directory for CLI session persistence (None = in-memory only)
+    #[serde(default)]
+    pub persistence_dir: Option<String>,
+}
+
+impl Default for SessionsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            ttl_minutes: default_session_ttl_minutes(),
+            max_history: default_session_max_history(),
+            persistence_dir: None,
+        }
+    }
+}
+
+fn default_session_ttl_minutes() -> u64 {
+    60 // 1 hour
+}
+
+fn default_session_max_history() -> usize {
+    100
 }
 
 impl Config {

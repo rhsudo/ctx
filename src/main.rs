@@ -2,7 +2,7 @@ use anyhow::Result;
 use clap::Parser;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use indexer::cli::{Cli, Commands, ConfigAction, DocsAction, PipelineType};
+use indexer::cli::{Cli, Commands, ConfigAction, DocsAction, PipelineType, SessionAction};
 use indexer::config::{Config, InitOptions};
 use indexer::debug::DebugEngine;
 use indexer::docs::{DocsCrawler, DocsIndexingPipeline, DocsSearchEngine, DocsSummarizer, format_docs_results};
@@ -508,6 +508,7 @@ async fn main() -> Result<()> {
             no_reasoning,
             json,
             fastembed,
+            session: _session,
         } => {
             // Check if chat is configured (required for reasoning)
             if !no_reasoning && !config.is_chat_configured() {
@@ -578,6 +579,7 @@ async fn main() -> Result<()> {
             index,
             json,
             fastembed,
+            session: _session,
         } => {
             // Check if chat is configured
             if !config.is_chat_configured() {
@@ -1710,6 +1712,106 @@ async fn main() -> Result<()> {
                 println!("No instantiations found for generic type '{}'", name);
             } else {
                 print_generic_instantiations(&instantiations, &name);
+            }
+        }
+
+        Commands::Session { action } => {
+            use indexer::mcp::{SessionManager, SessionAction as MpcSessionAction};
+
+            // Create session manager with optional file persistence for CLI
+            let session_manager = if let Some(ref persistence_dir) = config.sessions.persistence_dir {
+                SessionManager::with_persistence(
+                    config.sessions.ttl_minutes,
+                    config.sessions.max_history,
+                    persistence_dir,
+                )
+            } else {
+                // Default to ~/.indexer/sessions for CLI if not configured
+                let default_dir = std::env::var("HOME")
+                    .ok()
+                    .map(|h| format!("{}/.indexer/sessions", h));
+
+                if let Some(dir) = default_dir {
+                    SessionManager::with_persistence(
+                        config.sessions.ttl_minutes,
+                        config.sessions.max_history,
+                        &dir,
+                    )
+                } else {
+                    SessionManager::new(
+                        config.sessions.ttl_minutes,
+                        config.sessions.max_history,
+                    )
+                }
+            };
+
+            match action {
+                SessionAction::List { json: json_output } => {
+                    let sessions = session_manager.list_sessions();
+                    if json_output {
+                        println!("{}", serde_json::to_string_pretty(&sessions)?);
+                    } else if sessions.is_empty() {
+                        println!("No active sessions.");
+                    } else {
+                        println!("Active Sessions:\n");
+                        for summary in sessions {
+                            println!("  {} - {} searches, {} files",
+                                summary.id,
+                                summary.search_count,
+                                summary.files_count);
+                        }
+                    }
+                }
+                SessionAction::Show { id, json: json_output } => {
+                    if let Some(session) = session_manager.get(&id) {
+                        if json_output {
+                            println!("{}", serde_json::to_string_pretty(&session)?);
+                        } else {
+                            println!("Session: {}\n", session.id);
+                            if let Some(problem) = &session.problem_statement {
+                                println!("Problem: {}\n", problem);
+                            }
+                            if !session.search_history.is_empty() {
+                                println!("Search History:");
+                                for entry in &session.search_history {
+                                    println!("  - {} ({} results)", entry.query, entry.result_count);
+                                }
+                            }
+                            if !session.key_insights.is_empty() {
+                                println!("\nKey Insights:");
+                                for insight in &session.key_insights {
+                                    println!("  • {}", insight);
+                                }
+                            }
+                        }
+                    } else {
+                        anyhow::bail!("Session '{}' not found", id);
+                    }
+                }
+                SessionAction::Clear { id } => {
+                    if session_manager.clear(&id) {
+                        println!("Session '{}' cleared.", id);
+                    } else {
+                        anyhow::bail!("Session '{}' not found", id);
+                    }
+                }
+                SessionAction::Create { problem, id, hypothesis } => {
+                    let session_id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                    let session = session_manager.get_or_create(&session_id);
+                    session_manager.update(&session.id, MpcSessionAction::SetProblem(problem));
+                    if let Some(h) = hypothesis {
+                        session_manager.update(&session.id, MpcSessionAction::SetHypothesis(h));
+                    }
+                    println!("Session '{}' created.", session.id);
+                }
+                SessionAction::Insight { id, insight } => {
+                    if session_manager.get(&id).is_some() {
+                        session_manager.update(&id, MpcSessionAction::AddInsight(insight.clone()));
+                        println!("Added insight to session '{}'.", id);
+                    } else {
+                        anyhow::bail!("Session '{}' not found", id);
+                    }
+                }
             }
         }
     }

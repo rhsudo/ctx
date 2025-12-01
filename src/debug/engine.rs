@@ -137,12 +137,30 @@ impl DebugEngine {
 
     /// Analyze an issue and provide root cause analysis
     pub async fn analyze(&self, description: &str, error_text: Option<&str>) -> Result<DebugAnalysis> {
+        self.analyze_with_session(description, error_text, None).await
+    }
+
+    /// Analyze an issue with optional session context for debugging continuity
+    ///
+    /// The session_context parameter should contain formatted session history
+    /// including previous searches, discovered symbols, tried approaches, and failures.
+    pub async fn analyze_with_session(
+        &self,
+        description: &str,
+        error_text: Option<&str>,
+        session_context: Option<&str>,
+    ) -> Result<DebugAnalysis> {
         // Parse the error if provided, otherwise parse the description
         let input_to_parse = error_text.unwrap_or(description);
         let parsed_error = self.error_parser.parse(input_to_parse);
 
-        // Build the initial prompt with parsed error context
-        let user_message = self.build_user_message(description, error_text, &parsed_error);
+        // Build the initial prompt with parsed error context and session context
+        let user_message = self.build_user_message_with_session(
+            description,
+            error_text,
+            &parsed_error,
+            session_context,
+        );
 
         let mut messages: Vec<ChatCompletionRequestMessage> = vec![
             ChatCompletionRequestSystemMessageArgs::default()
@@ -310,13 +328,32 @@ impl DebugEngine {
         self.parse_analysis_response(&answer, all_references, related_files, parsed_error)
     }
 
+    #[allow(dead_code)]
     fn build_user_message(
         &self,
         description: &str,
         error_text: Option<&str>,
         parsed: &ParsedError,
     ) -> String {
+        self.build_user_message_with_session(description, error_text, parsed, None)
+    }
+
+    fn build_user_message_with_session(
+        &self,
+        description: &str,
+        error_text: Option<&str>,
+        parsed: &ParsedError,
+        session_context: Option<&str>,
+    ) -> String {
         let mut msg = String::new();
+
+        // Include session context at the top if provided
+        if let Some(session_ctx) = session_context {
+            msg.push_str("## Session Context\n");
+            msg.push_str("The following is context from the current debugging session. Use it to understand what has already been investigated, what was tried, and what failed. Avoid repeating failed approaches.\n\n");
+            msg.push_str(session_ctx);
+            msg.push_str("\n\n---\n\n");
+        }
 
         msg.push_str("## Issue Description\n");
         msg.push_str(description);
