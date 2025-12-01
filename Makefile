@@ -2,6 +2,7 @@
 .PHONY: docker-start docker-stop docker-logs docker-status docker-restart docker-down
 .PHONY: qdrant-start qdrant-stop qdrant-logs qdrant-status
 .PHONY: searxng-start searxng-stop searxng-logs
+.PHONY: crawl4ai-start crawl4ai-stop crawl4ai-logs
 .PHONY: index search serve help
 
 # Default target
@@ -62,13 +63,14 @@ tidy: fmt lint
 # DOCKER COMPOSE TARGETS
 # =============================================================================
 
-## Start all services (Qdrant + SearXNG)
+## Start all services (Qdrant + SearXNG + Crawl4AI)
 docker-start:
 	docker compose up -d
 	@echo "Waiting for services to be ready..."
 	@sleep 3
 	@curl -sf http://localhost:6333/ > /dev/null && echo "✓ Qdrant is ready at http://localhost:6333" || echo "⚠ Qdrant may still be starting..."
 	@curl -sf http://localhost:8080/ > /dev/null && echo "✓ SearXNG is ready at http://localhost:8080" || echo "⚠ SearXNG may still be starting..."
+	@curl -sf http://localhost:11235/health > /dev/null && echo "✓ Crawl4AI is ready at http://localhost:11235" || echo "⚠ Crawl4AI may still be starting..."
 
 ## Stop all services (keeps containers)
 docker-stop:
@@ -94,6 +96,7 @@ docker-status:
 	@curl -sf http://localhost:6333/ > /dev/null && echo "✓ Qdrant is running at http://localhost:6333" || echo "✗ Qdrant is not running"
 	@curl -sf http://localhost:6333/collections 2>/dev/null | jq -r '.result.collections[].name' 2>/dev/null | while read col; do echo "  Collection: $$col"; done || true
 	@curl -sf http://localhost:8080/ > /dev/null && echo "✓ SearXNG is running at http://localhost:8080" || echo "✗ SearXNG is not running"
+	@curl -sf http://localhost:11235/health > /dev/null && echo "✓ Crawl4AI is running at http://localhost:11235" || echo "✗ Crawl4AI is not running"
 
 # =============================================================================
 # INDIVIDUAL SERVICE TARGETS
@@ -133,6 +136,21 @@ searxng-stop:
 ## View SearXNG logs
 searxng-logs:
 	docker compose logs -f searxng
+
+## Start Crawl4AI only
+crawl4ai-start:
+	docker compose up -d crawl4ai
+	@echo "Waiting for Crawl4AI to be ready..."
+	@sleep 5
+	@curl -sf http://localhost:11235/health > /dev/null && echo "✓ Crawl4AI is ready at http://localhost:11235" || echo "⚠ Crawl4AI may still be starting..."
+
+## Stop Crawl4AI only
+crawl4ai-stop:
+	docker compose stop crawl4ai
+
+## View Crawl4AI logs
+crawl4ai-logs:
+	docker compose logs -f crawl4ai
 
 ## Start Ollama (optional, for local embeddings)
 ollama-start:
