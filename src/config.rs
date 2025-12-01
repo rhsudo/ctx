@@ -24,6 +24,9 @@ pub struct Config {
 
     #[serde(default)]
     pub mcp: McpConfig,
+
+    #[serde(default)]
+    pub logs: LogsConfig,
 }
 
 impl Default for Config {
@@ -34,6 +37,7 @@ impl Default for Config {
             chat: None,
             qdrant: QdrantConfig::default(),
             mcp: McpConfig::default(),
+            logs: LogsConfig::default(),
         }
     }
 }
@@ -259,6 +263,57 @@ fn default_sse_port() -> u16 {
     8080
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogsConfig {
+    /// Custom timestamp formats to try when parsing logs
+    #[serde(default = "default_timestamp_formats")]
+    pub timestamp_formats: Vec<String>,
+
+    /// File extensions to consider as log files
+    #[serde(default = "default_log_extensions")]
+    pub log_extensions: Vec<String>,
+
+    /// Collection prefix for log indexes (separate from code indexes)
+    #[serde(default = "default_log_collection_prefix")]
+    pub collection_prefix: String,
+}
+
+impl Default for LogsConfig {
+    fn default() -> Self {
+        Self {
+            timestamp_formats: default_timestamp_formats(),
+            log_extensions: default_log_extensions(),
+            collection_prefix: default_log_collection_prefix(),
+        }
+    }
+}
+
+fn default_timestamp_formats() -> Vec<String> {
+    vec![
+        "%Y-%m-%dT%H:%M:%S%.fZ".to_string(),
+        "%Y-%m-%dT%H:%M:%S%.f%:z".to_string(),
+        "%Y-%m-%dT%H:%M:%S%:z".to_string(),
+        "%Y-%m-%dT%H:%M:%SZ".to_string(),
+        "%Y-%m-%d %H:%M:%S%.f".to_string(),
+        "%Y-%m-%d %H:%M:%S".to_string(),
+        "%d/%b/%Y:%H:%M:%S %z".to_string(),
+        "%b %d %H:%M:%S".to_string(),
+    ]
+}
+
+fn default_log_extensions() -> Vec<String> {
+    vec![
+        "log".to_string(),
+        "txt".to_string(),
+        "json".to_string(),
+        "jsonl".to_string(),
+    ]
+}
+
+fn default_log_collection_prefix() -> String {
+    "indexer_logs".to_string()
+}
+
 impl Config {
     /// Load configuration from file, falling back to defaults
     pub fn load(path: Option<&Path>) -> Result<Self> {
@@ -458,6 +513,7 @@ impl Config {
             "indexing.chunk_overlap" => Some(self.indexing.chunk_overlap.to_string()),
             "mcp.transport" => Some(self.mcp.transport.clone()),
             "mcp.sse_port" => Some(self.mcp.sse_port.to_string()),
+            "logs.collection_prefix" => Some(self.logs.collection_prefix.clone()),
             _ => None,
         }
     }
@@ -508,6 +564,7 @@ impl Config {
                     .parse()
                     .context("Invalid sse_port: must be a valid port number")?
             }
+            "logs.collection_prefix" => self.logs.collection_prefix = value.to_string(),
             _ => anyhow::bail!("Unknown config key: {}", key),
         }
         Ok(())

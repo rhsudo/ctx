@@ -4,6 +4,7 @@ use async_openai::{
     types::{CreateEmbeddingRequestArgs, EmbeddingInput},
     Client,
 };
+use futures::future::join_all;
 use qdrant_client::qdrant::{ScrollPointsBuilder, SearchPointsBuilder};
 use qdrant_client::Qdrant;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,28 @@ pub struct SearchResult {
     pub language: Option<String>,
     pub content: String,
     pub score: f32,
+}
+
+/// A search result with its source collection
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultiSearchResult {
+    pub collection: String,
+    pub result: SearchResult,
+}
+
+/// Type of indexed collection
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CollectionType {
+    Code,
+    Logs,
+}
+
+/// Information about an indexed collection
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CollectionInfo {
+    pub name: String,
+    pub index_name: String,
+    pub collection_type: CollectionType,
 }
 
 /// Handles semantic search over indexed codebases
@@ -135,6 +158,147 @@ impl SearchEngine {
     pub async fn get_file(&self, path: &str) -> Result<String> {
         let content = tokio::fs::read_to_string(path).await?;
         Ok(content)
+    }
+
+    /// Search across multiple collections simultaneously
+    pub async fn search_multi(
+        &self,
+        index_names: &[String],
+        query: &str,
+        limit_per_collection: usize,
+    ) -> Result<Vec<MultiSearchResult>> {
+        // Generate embedding for query once
+        let request = CreateEmbeddingRequestArgs::default()
+            .model(&self.config.embedding.model)
+            .input(EmbeddingInput::String(query.to_string()))
+            .build()?;
+
+        let response = self.openai.embeddings().create(request).await?;
+        let query_embedding = response
+            .data
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("No embedding returned for query"))?
+            .embedding;
+
+        // Search all collections in parallel
+        let search_futures: Vec<_> = index_names
+            .iter()
+            .map(|index_name| {
+                let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
+                let embedding = query_embedding.clone();
+                let limit = limit_per_collection;
+                async move {
+                    let result = self
+                        .qdrant
+                        .search_points(
+                            SearchPointsBuilder::new(&collection_name, embedding, limit as u64)
+                                .with_payload(true),
+                        )
+                        .await;
+                    (index_name.clone(), result)
+                }
+            })
+            .collect();
+
+        let results = join_all(search_futures).await;
+
+        // Collect and merge results
+        let mut all_results = Vec::new();
+        for (index_name, search_result) in results {
+            match search_result {
+                Ok(search_result) => {
+                    for point in search_result.result {
+                        let payload = &point.payload;
+                        let file_path = payload
+                            .get("file_path")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                            .unwrap_or_default();
+                        let start_line = payload
+                            .get("start_line")
+                            .and_then(|v| v.as_integer())
+                            .unwrap_or(0) as u32;
+                        let end_line = payload
+                            .get("end_line")
+                            .and_then(|v| v.as_integer())
+                            .unwrap_or(0) as u32;
+                        let language = payload
+                            .get("language")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string());
+                        let content = payload
+                            .get("content")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                            .unwrap_or_default();
+
+                        all_results.push(MultiSearchResult {
+                            collection: index_name.clone(),
+                            result: SearchResult {
+                                file_path,
+                                start_line,
+                                end_line,
+                                language,
+                                content,
+                                score: point.score,
+                            },
+                        });
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Search in {} failed: {}", index_name, e);
+                }
+            }
+        }
+
+        // Sort by score descending
+        all_results.sort_by(|a, b| {
+            b.result.score.partial_cmp(&a.result.score).unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        Ok(all_results)
+    }
+
+    /// List all available collections (indexes)
+    pub async fn list_collections(&self, filter_type: Option<CollectionType>) -> Result<Vec<CollectionInfo>> {
+        let collections = self.qdrant.list_collections().await?;
+        let code_prefix = format!("{}_", self.config.qdrant.collection_prefix);
+        let logs_prefix = format!("{}_", self.config.logs.collection_prefix);
+
+        let mut result = Vec::new();
+        for collection in collections.collections {
+            let name = &collection.name;
+
+            let (index_name, collection_type) = if name.starts_with(&logs_prefix) {
+                (name.strip_prefix(&logs_prefix).unwrap_or(name).to_string(), CollectionType::Logs)
+            } else if name.starts_with(&code_prefix) {
+                (name.strip_prefix(&code_prefix).unwrap_or(name).to_string(), CollectionType::Code)
+            } else {
+                continue; // Skip unknown collections
+            };
+
+            // Apply filter if specified
+            if let Some(ref filter) = filter_type {
+                if &collection_type != filter {
+                    continue;
+                }
+            }
+
+            result.push(CollectionInfo {
+                name: name.clone(),
+                index_name,
+                collection_type,
+            });
+        }
+
+        Ok(result)
+    }
+
+    /// Discover all code index names
+    pub async fn discover_indexes(&self) -> Result<Vec<String>> {
+        let collections = self.list_collections(Some(CollectionType::Code)).await?;
+        Ok(collections.into_iter().map(|c| c.index_name).collect())
     }
 
     /// List all indexed files matching an optional pattern

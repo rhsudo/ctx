@@ -160,6 +160,37 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
+
+    /// Analyze logs to identify root causes across services
+    Analyze {
+        /// Path to log file or directory of log files
+        #[arg(required_unless_present = "stdin")]
+        path: Option<PathBuf>,
+
+        /// Read log content from stdin (e.g., `cat logs.txt | indexer analyze --stdin`)
+        #[arg(long)]
+        stdin: bool,
+
+        /// Comma-separated list of index names to search (e.g., "service-a,service-b")
+        #[arg(short, long, value_delimiter = ',')]
+        indexes: Option<Vec<String>>,
+
+        /// Auto-discover and search all available indexes
+        #[arg(long)]
+        all_indexes: bool,
+
+        /// Perform analysis without indexing logs to Qdrant (faster for one-off analysis)
+        #[arg(long)]
+        ephemeral: bool,
+
+        /// Maximum number of code search results per collection
+        #[arg(short, long, default_value = "10")]
+        limit: usize,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

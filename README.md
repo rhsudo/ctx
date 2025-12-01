@@ -157,6 +157,65 @@ indexer debug "timeout errors in payment flow" --json
 - Suggested investigation steps
 - Related files for further analysis
 
+### Analyze Command
+
+Analyze logs from files or directories to identify root causes across multiple services.
+
+```bash
+indexer analyze <PATH> [OPTIONS]
+indexer analyze --stdin [OPTIONS]
+
+Arguments:
+  <PATH>               Path to log file or directory of log files
+
+Options:
+      --stdin           Read log content from stdin
+  -i, --indexes <LIST>  Comma-separated list of index names to search
+      --all-indexes     Auto-discover and search all available indexes
+      --ephemeral       Perform analysis without indexing logs (faster)
+  -l, --limit <N>       Max results per collection (default: 10)
+      --json            Output as JSON
+  -c, --config <FILE>   Path to configuration file
+  -v, --verbose         Enable verbose output
+```
+
+**Examples:**
+
+```bash
+# Analyze a single log file
+indexer analyze /var/log/app.log
+
+# Analyze a directory of logs from multiple services
+indexer analyze /var/log/services/ --all-indexes
+
+# Analyze specific services
+indexer analyze /var/log/ --indexes api-gateway,auth-service,user-service
+
+# Pipe logs from kubectl
+kubectl logs -l app=myapp --all-containers | indexer analyze --stdin
+
+# Quick one-off analysis without indexing
+indexer analyze crash.log --ephemeral
+
+# Get JSON output for automation
+indexer analyze /var/log/app.log --json
+```
+
+**Output includes:**
+- Summary of the likely root cause
+- Timeline of significant events
+- Ranked list of potential causes with confidence levels
+- Cross-service correlations (trace IDs, timestamps)
+- Relevant code from indexed codebases
+- Key log entries
+- Investigation steps
+
+**Supported log formats:**
+- JSON structured logs (auto-detected)
+- Syslog format
+- Common application formats (timestamp + level + message)
+- Plain text (fallback)
+
 ## Configuration
 
 Create an `indexer.toml` file or run `make config`:
@@ -309,6 +368,45 @@ Analyze an error message, stack trace, or symptom description to identify root c
 - Go panics and errors
 - Log lines (ERROR, WARN, etc.)
 - Natural language descriptions
+
+### list_indexes
+
+List all available indexed collections (code and log indexes).
+
+**Parameters:**
+- `type` (optional): Filter by "code" or "logs"
+
+**Returns:** Array of available indexes with name and type.
+
+### analyze_logs
+
+Analyze log content to identify root causes across services.
+
+**Parameters:**
+- `log_content` (required): The log content to analyze (multiple lines)
+- `indexes` (optional): Array of codebase index names to search
+- `all_indexes` (optional): If true, auto-discover and search all indexes
+
+**Returns:** Structured analysis including:
+- `summary`: One-line description of the root cause
+- `timeline`: Chronological events with timestamps
+- `likely_causes`: Ranked potential causes with confidence
+- `relevant_code`: Code references from indexed codebases
+- `relevant_logs`: Key log entries
+- `cross_service_correlations`: Trace ID and timestamp correlations
+- `investigation_steps`: Suggested next steps
+
+### search_logs
+
+Parse and search through log content.
+
+**Parameters:**
+- `log_content` (required): The log content to search
+- `level` (optional): Minimum log level filter (TRACE, DEBUG, INFO, WARN, ERROR, FATAL)
+- `query` (optional): Text to search for in messages
+- `limit` (optional): Maximum entries to return (default: 50)
+
+**Returns:** Parsed log entries with timestamps, levels, messages, and metadata.
 
 ## MCP Integration
 

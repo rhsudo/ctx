@@ -16,7 +16,8 @@ use std::sync::Arc;
 
 use crate::config::Config;
 use crate::debug::DebugEngine;
-use crate::search::SearchEngine;
+use crate::logs::{LogAnalysisEngine, LogParser};
+use crate::search::{CollectionType, SearchEngine};
 
 use super::query::QueryEngine;
 
@@ -73,15 +74,18 @@ struct McpHandler {
     search_engine: Arc<SearchEngine>,
     query_engine: Option<Arc<QueryEngine>>,
     debug_engine: Option<Arc<DebugEngine>>,
+    log_analysis_engine: Option<Arc<LogAnalysisEngine>>,
+    log_parser: Arc<LogParser>,
     index_name: String,
 }
 
 impl McpHandler {
     async fn new(config: Config, index_name: String) -> Result<Self> {
         let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
+        let log_parser = Arc::new(LogParser::default());
 
-        // Create QueryEngine and DebugEngine if chat is configured
-        let (query_engine, debug_engine) = if config.is_chat_configured() {
+        // Create QueryEngine, DebugEngine, and LogAnalysisEngine if chat is configured
+        let (query_engine, debug_engine, log_analysis_engine) = if config.is_chat_configured() {
             let chat_config = config.chat.clone().unwrap();
             let query = Some(Arc::new(QueryEngine::new(
                 chat_config.clone(),
@@ -89,24 +93,31 @@ impl McpHandler {
                 index_name.clone(),
             )?));
             let debug = Some(Arc::new(DebugEngine::new(
-                chat_config,
+                chat_config.clone(),
                 search_engine.clone(),
                 index_name.clone(),
             )?));
-            (query, debug)
+            let log_analysis = Some(Arc::new(LogAnalysisEngine::new(
+                chat_config,
+                search_engine.clone(),
+                vec![index_name.clone()],
+            )?));
+            (query, debug, log_analysis)
         } else {
-            (None, None)
+            (None, None, None)
         };
 
         Ok(Self {
             search_engine,
             query_engine,
             debug_engine,
+            log_analysis_engine,
+            log_parser,
             index_name,
         })
     }
 
-    fn create_tools(has_query_engine: bool, has_debug_engine: bool) -> Vec<Tool> {
+    fn create_tools(has_query_engine: bool, has_debug_engine: bool, has_log_analysis: bool) -> Vec<Tool> {
         let mut tools = vec![
             Tool {
                 name: Cow::Borrowed("search_code"),
@@ -172,6 +183,27 @@ impl McpHandler {
                 icons: None,
                 meta: None,
             },
+            Tool {
+                name: Cow::Borrowed("list_indexes"),
+                title: Some("List Indexes".to_string()),
+                description: Some(Cow::Borrowed(
+                    "List all available indexed collections (code and log indexes).",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["code", "logs"],
+                            "description": "Optional filter by collection type"
+                        }
+                    }
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            },
         ];
 
         if has_query_engine {
@@ -218,6 +250,74 @@ impl McpHandler {
                         }
                     },
                     "required": ["description"]
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            });
+        }
+
+        if has_log_analysis {
+            tools.push(Tool {
+                name: Cow::Borrowed("analyze_logs"),
+                title: Some("Analyze Logs".to_string()),
+                description: Some(Cow::Borrowed(
+                    "Analyze log content to identify root causes across services. Parses logs, correlates events, and searches indexed codebases for relevant source code.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "log_content": {
+                            "type": "string",
+                            "description": "The log content to analyze (multiple lines supported)"
+                        },
+                        "indexes": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Optional list of codebase indexes to search"
+                        },
+                        "all_indexes": {
+                            "type": "boolean",
+                            "description": "If true, auto-discover and search all available indexes"
+                        }
+                    },
+                    "required": ["log_content"]
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            });
+
+            tools.push(Tool {
+                name: Cow::Borrowed("search_logs"),
+                title: Some("Search Logs".to_string()),
+                description: Some(Cow::Borrowed(
+                    "Parse and search through log content. Extracts structured information like timestamps, levels, and messages.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "log_content": {
+                            "type": "string",
+                            "description": "The log content to search"
+                        },
+                        "level": {
+                            "type": "string",
+                            "enum": ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"],
+                            "description": "Filter by minimum log level"
+                        },
+                        "query": {
+                            "type": "string",
+                            "description": "Optional text to search for in log messages"
+                        },
+                        "limit": {
+                            "type": "number",
+                            "description": "Maximum number of entries to return (default: 50)"
+                        }
+                    },
+                    "required": ["log_content"]
                 }))),
                 output_schema: None,
                 annotations: None,
@@ -371,6 +471,156 @@ impl McpHandler {
             }
         }))
     }
+
+    async fn handle_list_indexes(&self, args: &Value) -> Result<Value, McpError> {
+        let type_filter = args.get("type").and_then(|v| v.as_str()).map(|t| {
+            match t.to_lowercase().as_str() {
+                "code" => CollectionType::Code,
+                "logs" => CollectionType::Logs,
+                _ => CollectionType::Code,
+            }
+        });
+
+        let collections = self
+            .search_engine
+            .list_collections(type_filter)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "indexes": collections.iter().map(|c| json!({
+                "name": c.name,
+                "index_name": c.index_name,
+                "type": match c.collection_type {
+                    CollectionType::Code => "code",
+                    CollectionType::Logs => "logs",
+                }
+            })).collect::<Vec<_>>(),
+            "count": collections.len()
+        }))
+    }
+
+    async fn handle_analyze_logs(&self, args: &Value) -> Result<Value, McpError> {
+        let log_content = args
+            .get("log_content")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: log_content", None)
+            })?;
+
+        let log_analysis_engine = self.log_analysis_engine.as_ref().ok_or_else(|| {
+            McpError::internal_error(
+                "analyze_logs is not available: chat model not configured. Add [chat] section to config.",
+                None,
+            )
+        })?;
+
+        let analysis = log_analysis_engine
+            .analyze_content(log_content, "mcp_input")
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "summary": analysis.summary,
+            "timeline": analysis.timeline.iter().map(|e| json!({
+                "timestamp": e.timestamp.map(|t| t.to_rfc3339()),
+                "description": e.description,
+                "service": e.service,
+                "level": format!("{}", e.level)
+            })).collect::<Vec<_>>(),
+            "likely_causes": analysis.likely_causes.iter().map(|c| json!({
+                "description": c.description,
+                "confidence": c.confidence,
+                "evidence": c.evidence
+            })).collect::<Vec<_>>(),
+            "relevant_code": analysis.relevant_code.iter().map(|r| json!({
+                "file_path": r.file_path,
+                "start_line": r.start_line,
+                "end_line": r.end_line,
+                "content": r.content,
+                "language": r.language
+            })).collect::<Vec<_>>(),
+            "relevant_logs": analysis.relevant_logs.iter().map(|l| json!({
+                "source_file": l.source_file,
+                "line_number": l.line_number,
+                "timestamp": l.timestamp.map(|t| t.to_rfc3339()),
+                "level": format!("{}", l.level),
+                "message": l.message
+            })).collect::<Vec<_>>(),
+            "cross_service_correlations": analysis.cross_service_correlations.iter().map(|c| json!({
+                "correlation_type": c.correlation_type,
+                "key": c.key,
+                "description": c.description,
+                "entry_count": c.entries.len()
+            })).collect::<Vec<_>>(),
+            "investigation_steps": analysis.investigation_steps.iter().map(|s| json!({
+                "step": s.step,
+                "action": s.action,
+                "rationale": s.rationale
+            })).collect::<Vec<_>>()
+        }))
+    }
+
+    async fn handle_search_logs(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::logs::LogLevel;
+
+        let log_content = args
+            .get("log_content")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: log_content", None)
+            })?;
+
+        let min_level = args
+            .get("level")
+            .and_then(|v| v.as_str())
+            .and_then(LogLevel::from_str);
+
+        let query = args.get("query").and_then(|v| v.as_str());
+        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+
+        // Parse logs
+        let entries = self
+            .log_parser
+            .parse_content(log_content, "mcp_input", None)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let total_parsed = entries.len();
+
+        // Filter by level
+        let filtered: Vec<_> = entries
+            .into_iter()
+            .filter(|e| {
+                if let Some(min) = min_level {
+                    e.level >= min
+                } else {
+                    true
+                }
+            })
+            .filter(|e| {
+                if let Some(q) = query {
+                    e.message.to_lowercase().contains(&q.to_lowercase())
+                } else {
+                    true
+                }
+            })
+            .take(limit)
+            .collect();
+
+        Ok(json!({
+            "entries": filtered.iter().map(|e| json!({
+                "timestamp": e.timestamp.map(|t| t.to_rfc3339()),
+                "level": format!("{}", e.level),
+                "message": e.message,
+                "service": e.service,
+                "trace_id": e.trace_id,
+                "source_file": e.source_file,
+                "line_number": e.line_number
+            })).collect::<Vec<_>>(),
+            "count": filtered.len(),
+            "total_parsed": total_parsed
+        }))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -406,7 +656,11 @@ impl ServerHandler for McpHandler {
     ) -> impl std::future::Future<Output = Result<ListToolsResult, McpError>> + Send + '_ {
         async move {
             Ok(ListToolsResult {
-                tools: Self::create_tools(self.query_engine.is_some(), self.debug_engine.is_some()),
+                tools: Self::create_tools(
+                    self.query_engine.is_some(),
+                    self.debug_engine.is_some(),
+                    self.log_analysis_engine.is_some(),
+                ),
                 next_cursor: None,
             })
         }
@@ -426,8 +680,11 @@ impl ServerHandler for McpHandler {
                 "search_code" => self.handle_search_code(&args_value).await,
                 "get_file" => self.handle_get_file(&args_value).await,
                 "list_files" => self.handle_list_files(&args_value).await,
+                "list_indexes" => self.handle_list_indexes(&args_value).await,
                 "ask_codebase" => self.handle_ask_codebase(&args_value).await,
                 "debug_issue" => self.handle_debug_issue(&args_value).await,
+                "analyze_logs" => self.handle_analyze_logs(&args_value).await,
+                "search_logs" => self.handle_search_logs(&args_value).await,
                 _ => Err(McpError::invalid_params(
                     format!("Unknown tool: {}", request.name),
                     None,
@@ -451,3 +708,4 @@ impl ServerHandler for McpHandler {
 fn create_schema(schema: Value) -> Map<String, Value> {
     schema.as_object().cloned().unwrap_or_default()
 }
+

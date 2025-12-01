@@ -6,6 +6,7 @@ use indexer::cli::{Cli, Commands, ConfigAction};
 use indexer::config::{Config, InitOptions};
 use indexer::debug::DebugEngine;
 use indexer::indexer::{FileWatcher, IndexingPipeline, WatchEvent};
+use indexer::logs::LogAnalysisEngine;
 use indexer::mcp::McpServer;
 use indexer::search::{format_results, SearchEngine};
 use std::io::{self, Read};
@@ -352,6 +353,67 @@ async fn main() -> Result<()> {
                 print_debug_analysis(&analysis);
             }
         }
+
+        Commands::Analyze {
+            path,
+            stdin,
+            indexes,
+            all_indexes,
+            ephemeral: _,  // TODO: implement ephemeral mode
+            limit: _,
+            json,
+        } => {
+            // Check if chat is configured
+            if !config.is_chat_configured() {
+                anyhow::bail!(
+                    "Analyze command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                );
+            }
+
+            // Determine which indexes to search
+            let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
+            let index_names = if all_indexes {
+                search_engine.discover_indexes().await?
+            } else if let Some(idx_list) = indexes {
+                idx_list
+            } else {
+                // Default to current directory index
+                vec![std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())]
+            };
+
+            if index_names.is_empty() {
+                anyhow::bail!("No indexes found. Use --indexes to specify indexes or --all-indexes to auto-discover.");
+            }
+
+            if !json {
+                eprintln!("🔍 Analyzing logs against indexes: {}\n", index_names.join(", "));
+            }
+
+            let engine = LogAnalysisEngine::new(
+                config.chat.clone().unwrap(),
+                search_engine,
+                index_names,
+            )?;
+
+            let analysis = if stdin {
+                let mut buffer = String::new();
+                io::stdin().read_to_string(&mut buffer)?;
+                engine.analyze_content(&buffer, "stdin").await?
+            } else if let Some(log_path) = path {
+                engine.analyze_path(&log_path).await?
+            } else {
+                anyhow::bail!("Either --stdin or a path must be provided");
+            };
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&analysis)?);
+            } else {
+                print_log_analysis(&analysis);
+            }
+        }
     }
 
     Ok(())
@@ -434,6 +496,134 @@ fn print_debug_analysis(analysis: &indexer::debug::DebugAnalysis) {
         println!("\n{}", "Related Files".bold().underline());
         for file in &analysis.related_files {
             println!("• {}", file);
+        }
+    }
+
+    println!("\n{}", "═".repeat(60).bright_blue());
+}
+
+/// Print log analysis in a human-readable format
+fn print_log_analysis(analysis: &indexer::logs::LogAnalysis) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!("{}", " Log Analysis ".bright_blue().bold());
+    println!("{}", "═".repeat(60).bright_blue());
+
+    // Summary
+    println!("\n{}", "Summary".bold().underline());
+    println!("{}", analysis.summary);
+
+    // Timeline
+    if !analysis.timeline.is_empty() {
+        println!("\n{}", "Timeline".bold().underline());
+        for event in analysis.timeline.iter().take(15) {
+            let ts_str = event.timestamp
+                .map(|ts| ts.format("%H:%M:%S%.3f").to_string())
+                .unwrap_or_else(|| "??:??:??".to_string());
+
+            let level_color = match event.level {
+                indexer::logs::LogLevel::Error | indexer::logs::LogLevel::Fatal => "red",
+                indexer::logs::LogLevel::Warn => "yellow",
+                _ => "white",
+            };
+
+            let service_str = event.service.as_ref().map(|s| format!("[{}] ", s)).unwrap_or_default();
+            println!(
+                "{} {}{}: {}",
+                ts_str.dimmed(),
+                service_str.cyan(),
+                format!("{}", event.level).color(level_color),
+                event.description.chars().take(80).collect::<String>()
+            );
+        }
+        if analysis.timeline.len() > 15 {
+            println!("   ... and {} more events", analysis.timeline.len() - 15);
+        }
+    }
+
+    // Likely causes
+    if !analysis.likely_causes.is_empty() {
+        println!("\n{}", "Likely Causes".bold().underline());
+        for (i, cause) in analysis.likely_causes.iter().enumerate() {
+            let confidence_color = if cause.confidence > 0.7 {
+                "green"
+            } else if cause.confidence > 0.4 {
+                "yellow"
+            } else {
+                "red"
+            };
+            let confidence_str = format!("{:.0}%", cause.confidence * 100.0);
+            println!(
+                "{}. {} {}",
+                i + 1,
+                cause.description,
+                format!("[{}]", confidence_str).color(confidence_color)
+            );
+            for evidence in &cause.evidence {
+                println!("   • {}", evidence.dimmed());
+            }
+        }
+    }
+
+    // Cross-service correlations
+    if !analysis.cross_service_correlations.is_empty() {
+        println!("\n{}", "Cross-Service Correlations".bold().underline());
+        for corr in &analysis.cross_service_correlations {
+            println!(
+                "• {} ({}): {} entries",
+                corr.correlation_type.cyan(),
+                corr.key,
+                corr.entries.len()
+            );
+        }
+    }
+
+    // Relevant code
+    if !analysis.relevant_code.is_empty() {
+        println!("\n{}", "Relevant Code".bold().underline());
+        for (i, code_ref) in analysis.relevant_code.iter().take(5).enumerate() {
+            println!(
+                "{}. {}:{}-{}",
+                i + 1,
+                code_ref.file_path.cyan(),
+                code_ref.start_line,
+                code_ref.end_line
+            );
+        }
+        if analysis.relevant_code.len() > 5 {
+            println!("   ... and {} more", analysis.relevant_code.len() - 5);
+        }
+    }
+
+    // Relevant logs
+    if !analysis.relevant_logs.is_empty() {
+        println!("\n{}", "Key Log Entries".bold().underline());
+        for (i, log_ref) in analysis.relevant_logs.iter().take(5).enumerate() {
+            let ts_str = log_ref.timestamp
+                .map(|ts| ts.format("%H:%M:%S").to_string())
+                .unwrap_or_default();
+            println!(
+                "{}. {} [{}] {}",
+                i + 1,
+                ts_str.dimmed(),
+                log_ref.level,
+                log_ref.message.chars().take(60).collect::<String>()
+            );
+        }
+        if analysis.relevant_logs.len() > 5 {
+            println!("   ... and {} more", analysis.relevant_logs.len() - 5);
+        }
+    }
+
+    // Investigation steps
+    if !analysis.investigation_steps.is_empty() {
+        println!("\n{}", "Investigation Steps".bold().underline());
+        for step in &analysis.investigation_steps {
+            println!("{}. {}", step.step, step.action);
+            if !step.rationale.is_empty() {
+                println!("   {}", step.rationale.dimmed());
+            }
         }
     }
 

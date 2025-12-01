@@ -1211,6 +1211,7 @@ dependencies = [
  "assert_cmd",
  "async-openai",
  "async-trait",
+ "chrono",
  "clap",
  "colored",
  "ctrlc",
@@ -1234,6 +1235,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "walkdir",
 ]
 
 [[package]]
