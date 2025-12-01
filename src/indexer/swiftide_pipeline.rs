@@ -101,12 +101,33 @@ impl SwiftidePipeline {
             errs.push(format!("Pipeline error: {}", e));
         }
 
+        // Build reverse call index if symbols are enabled
+        let symbols_updated = if self.config.symbols.enabled && self.config.symbols.extract_calls {
+            match crate::symbols::SymbolStore::new(self.config.clone(), index_name).await {
+                Ok(store) => {
+                    match store.build_reverse_call_index().await {
+                        Ok(count) => count,
+                        Err(e) => {
+                            tracing::warn!("Failed to build reverse call index: {}", e);
+                            0
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to connect to symbol store: {}", e);
+                    0
+                }
+            }
+        } else {
+            0
+        };
+
         let final_errors = errors.lock().unwrap().clone();
 
         Ok(IndexingSummary {
             files_processed: files_count as u64,
             chunks_created: chunks_created.load(Ordering::Relaxed),
-            symbols_extracted: 0, // TODO: Track symbols extracted during pipeline
+            symbols_extracted: symbols_updated,
             errors: final_errors,
             duration_secs: start.elapsed().as_secs_f64(),
         })

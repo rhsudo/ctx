@@ -434,3 +434,197 @@ fn test_symbol_search() {
         }
     });
 }
+
+// ============================================================================
+// Call Graph Tests (Phase 2)
+// ============================================================================
+
+#[test]
+fn test_call_graph_node_serialization() {
+    use indexer::symbols::CallGraphNode;
+
+    let node = CallGraphNode {
+        name: "process_data".to_string(),
+        qualified_name: Some("DataService::process_data".to_string()),
+        file_path: "src/service.rs".to_string(),
+        line: 42,
+        children: vec![
+            CallGraphNode {
+                name: "validate".to_string(),
+                qualified_name: Some("Validator::validate".to_string()),
+                file_path: "src/validator.rs".to_string(),
+                line: 15,
+                children: vec![],
+                depth: 1,
+            }
+        ],
+        depth: 0,
+    };
+
+    let json = serde_json::to_string(&node).expect("Failed to serialize");
+    let deserialized: CallGraphNode = serde_json::from_str(&json).expect("Failed to deserialize");
+
+    assert_eq!(deserialized.name, "process_data");
+    assert_eq!(deserialized.children.len(), 1);
+    assert_eq!(deserialized.children[0].name, "validate");
+}
+
+#[test]
+fn test_call_site_serialization() {
+    use indexer::symbols::CallSite;
+
+    let call = CallSite {
+        callee: "authenticate".to_string(),
+        file_path: "src/handler.rs".to_string(),
+        line: 25,
+    };
+
+    let json = serde_json::to_string(&call).expect("Failed to serialize");
+    let deserialized: CallSite = serde_json::from_str(&json).expect("Failed to deserialize");
+
+    assert_eq!(deserialized.callee, "authenticate");
+    assert_eq!(deserialized.file_path, "src/handler.rs");
+    assert_eq!(deserialized.line, 25);
+}
+
+#[test]
+fn test_call_direction_display() {
+    use indexer::symbols::CallDirection;
+
+    assert_eq!(format!("{}", CallDirection::Callers), "callers");
+    assert_eq!(format!("{}", CallDirection::Callees), "callees");
+    assert_eq!(format!("{}", CallDirection::Both), "both");
+}
+
+#[test]
+fn test_call_extractor_multiple_calls_same_line() {
+    use indexer::symbols::CallExtractor;
+    use std::path::PathBuf;
+
+    let extractor = CallExtractor::new();
+
+    // Multiple calls on same line
+    let content = r#"
+fn process() {
+    let a = first(second(third(x)));
+}
+"#;
+
+    let calls = extractor.extract_calls(content, &PathBuf::from("test.rs"), 0);
+    let call_names: Vec<&str> = calls.iter().map(|c| c.callee.as_str()).collect();
+
+    assert!(call_names.contains(&"first"));
+    assert!(call_names.contains(&"second"));
+    assert!(call_names.contains(&"third"));
+}
+
+#[test]
+fn test_call_extractor_method_chains() {
+    use indexer::symbols::CallExtractor;
+    use std::path::PathBuf;
+
+    let extractor = CallExtractor::new();
+
+    // Using non-builtin method names (filter/map are filtered out as builtins)
+    let content = r#"
+fn main() {
+    let result = data.process_items().validate_data().transform_output();
+}
+"#;
+
+    let calls = extractor.extract_calls(content, &PathBuf::from("test.rs"), 0);
+    let call_names: Vec<&str> = calls.iter().map(|c| c.callee.as_str()).collect();
+
+    assert!(call_names.contains(&"process_items"));
+    assert!(call_names.contains(&"validate_data"));
+    assert!(call_names.contains(&"transform_output"));
+}
+
+#[test]
+fn test_call_extractor_go_functions() {
+    use indexer::symbols::CallExtractor;
+    use std::path::PathBuf;
+
+    let extractor = CallExtractor::new();
+
+    let content = r#"
+func main() {
+    result := ProcessData(input)
+    config := NewConfig()
+    server := CreateServer(config)
+}
+"#;
+
+    let calls = extractor.extract_calls(content, &PathBuf::from("test.go"), 0);
+    let call_names: Vec<&str> = calls.iter().map(|c| c.callee.as_str()).collect();
+
+    assert!(call_names.contains(&"ProcessData"));
+    assert!(call_names.contains(&"NewConfig"));
+    assert!(call_names.contains(&"CreateServer"));
+}
+
+#[test]
+fn test_call_extractor_java_methods() {
+    use indexer::symbols::CallExtractor;
+    use std::path::PathBuf;
+
+    let extractor = CallExtractor::new();
+
+    let content = r#"
+void processRequest(Request request) {
+    String data = request.getData();
+    Response response = buildResponse(data);
+    sendResponse(response);
+}
+"#;
+
+    let calls = extractor.extract_calls(content, &PathBuf::from("Service.java"), 0);
+    let call_names: Vec<&str> = calls.iter().map(|c| c.callee.as_str()).collect();
+
+    assert!(call_names.contains(&"getData"));
+    assert!(call_names.contains(&"buildResponse"));
+    assert!(call_names.contains(&"sendResponse"));
+}
+
+#[test]
+fn test_call_extractor_ignores_strings() {
+    use indexer::symbols::CallExtractor;
+    use std::path::PathBuf;
+
+    let extractor = CallExtractor::new();
+
+    let content = r#"
+fn main() {
+    let msg = "call function_in_string() here";
+    real_call();
+}
+"#;
+
+    let calls = extractor.extract_calls(content, &PathBuf::from("test.rs"), 0);
+    let call_names: Vec<&str> = calls.iter().map(|c| c.callee.as_str()).collect();
+
+    // Should find real_call, but not function_in_string
+    assert!(call_names.contains(&"real_call"));
+    assert!(!call_names.contains(&"function_in_string"));
+}
+
+#[test]
+fn test_symbol_relations_with_calls() {
+    use indexer::symbols::SymbolRelations;
+
+    let mut relations = SymbolRelations::default();
+    relations.calls = vec![
+        "process_data".to_string(),
+        "validate_input".to_string(),
+        "send_response".to_string(),
+    ];
+    relations.called_by = vec!["main".to_string()];
+
+    let json = serde_json::to_string(&relations).expect("Failed to serialize");
+    let deserialized: SymbolRelations = serde_json::from_str(&json).expect("Failed to deserialize");
+
+    assert_eq!(deserialized.calls.len(), 3);
+    assert!(deserialized.calls.contains(&"process_data".to_string()));
+    assert_eq!(deserialized.called_by.len(), 1);
+    assert!(deserialized.called_by.contains(&"main".to_string()));
+}

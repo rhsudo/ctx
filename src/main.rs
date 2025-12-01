@@ -1266,6 +1266,185 @@ async fn main() -> Result<()> {
                 print_symbol_results(&results);
             }
         }
+
+        Commands::Callers {
+            name,
+            index,
+            depth,
+            json,
+        } => {
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            if !json {
+                eprintln!("🔍 Finding callers of '{}' (depth: {})...\n", name, depth);
+            }
+
+            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let call_graph = store.get_callers(&name, depth).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&call_graph)?);
+            } else {
+                print_call_graph(&call_graph, indexer::symbols::CallDirection::Callers);
+            }
+        }
+
+        Commands::Callees {
+            name,
+            index,
+            depth,
+            json,
+        } => {
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            if !json {
+                eprintln!("🔍 Finding callees of '{}' (depth: {})...\n", name, depth);
+            }
+
+            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let call_graph = store.get_callees(&name, depth).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&call_graph)?);
+            } else {
+                print_call_graph(&call_graph, indexer::symbols::CallDirection::Callees);
+            }
+        }
+
+        Commands::References {
+            name,
+            index,
+            limit,
+            json,
+        } => {
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            if !json {
+                eprintln!("🔍 Finding references to '{}'...\n", name);
+            }
+
+            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let references = store.find_references_to(&name, limit).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&references)?);
+            } else if references.is_empty() {
+                println!("No references found for '{}'", name);
+            } else {
+                print_references(&references, &name);
+            }
+        }
+
+        Commands::Definition {
+            name,
+            index,
+            json,
+        } => {
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            if !json {
+                eprintln!("🔍 Finding definition of '{}'...\n", name);
+            }
+
+            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let definition = store.find_definition(&name).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&definition)?);
+            } else if let Some(def) = definition {
+                print_definition(&def);
+            } else {
+                println!("No definition found for '{}'", name);
+            }
+        }
+
+        Commands::Implementations {
+            name,
+            index,
+            limit,
+            json,
+        } => {
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            if !json {
+                eprintln!("🔍 Finding implementations of '{}'...\n", name);
+            }
+
+            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let implementations = store.find_implementations(&name, limit).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&implementations)?);
+            } else if implementations.is_empty() {
+                println!("No implementations found for '{}'", name);
+            } else {
+                print_implementations(&implementations, &name);
+            }
+        }
+
+        Commands::ImpactAnalysis {
+            name,
+            index,
+            depth,
+            json,
+        } => {
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            if !json {
+                eprintln!("🔍 Analyzing impact of changes to '{}' (depth: {})...\n", name, depth);
+            }
+
+            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let impact = store.impact_analysis(&name, depth).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&impact)?);
+            } else {
+                print_impact_analysis(&impact);
+            }
+        }
     }
 
     Ok(())
@@ -1852,5 +2031,194 @@ fn print_symbol_results(results: &[indexer::symbols::SymbolSearchResult]) {
         }
 
         println!();
+    }
+}
+
+/// Print call graph in a tree format
+fn print_call_graph(node: &indexer::symbols::CallGraphNode, direction: indexer::symbols::CallDirection) {
+    use colored::Colorize;
+
+    let direction_label = match direction {
+        indexer::symbols::CallDirection::Callers => "callers",
+        indexer::symbols::CallDirection::Callees => "callees",
+        indexer::symbols::CallDirection::Both => "call graph",
+    };
+
+    println!("{} of {}:", direction_label.bold(), node.name.cyan().bold());
+
+    if node.file_path.is_empty() {
+        println!("  ⚠️  Symbol not found in index\n");
+        return;
+    }
+
+    let location = if node.line > 0 {
+        format!("{}:{}", node.file_path, node.line)
+    } else {
+        node.file_path.clone()
+    };
+    println!("  📍 {}", location.dimmed());
+
+    if node.children.is_empty() {
+        println!("\n  No {} found", direction_label);
+    } else {
+        println!();
+        print_call_graph_tree(&node.children, "", true);
+    }
+}
+
+fn print_call_graph_tree(nodes: &[indexer::symbols::CallGraphNode], prefix: &str, _is_last_set: bool) {
+    use colored::Colorize;
+
+    for (i, node) in nodes.iter().enumerate() {
+        let is_last = i == nodes.len() - 1;
+        let connector = if is_last { "└── " } else { "├── " };
+        let child_prefix = if is_last { "    " } else { "│   " };
+
+        let location = if node.line > 0 {
+            format!("{}:{}", node.file_path, node.line)
+        } else if !node.file_path.is_empty() {
+            node.file_path.clone()
+        } else {
+            "(external)".to_string()
+        };
+
+        println!(
+            "{}{}{}  {}",
+            prefix,
+            connector.dimmed(),
+            node.name.cyan(),
+            location.dimmed()
+        );
+
+        if !node.children.is_empty() {
+            let new_prefix = format!("{}{}", prefix, child_prefix);
+            print_call_graph_tree(&node.children, &new_prefix, is_last);
+        }
+    }
+}
+
+/// Print references to a symbol
+fn print_references(references: &[indexer::symbols::Symbol], symbol_name: &str) {
+    use colored::Colorize;
+
+    println!("{} references to {}:\n", references.len(), symbol_name.cyan().bold());
+
+    for symbol in references {
+        let location = format!("{}:{}", symbol.file_path, symbol.start_line);
+        println!(
+            "  {} {} {}",
+            symbol.kind.as_str().cyan(),
+            symbol.qualified_name.bold(),
+            location.dimmed()
+        );
+        if let Some(ref sig) = symbol.signature {
+            let sig_preview: String = sig.chars().take(60).collect();
+            println!("    {}", sig_preview.dimmed());
+        }
+    }
+}
+
+/// Print a symbol definition
+fn print_definition(symbol: &indexer::symbols::Symbol) {
+    use colored::Colorize;
+
+    println!("{}", "Definition found:".bold());
+    println!();
+
+    let location = format!("{}:{}-{}", symbol.file_path, symbol.start_line, symbol.end_line);
+    println!(
+        "  {} {} {}",
+        symbol.kind.as_str().cyan(),
+        symbol.qualified_name.bold(),
+        symbol.visibility.as_str().dimmed()
+    );
+    println!("  📍 {}", location);
+
+    if let Some(ref sig) = symbol.signature {
+        println!("  📝 {}", sig);
+    }
+
+    if let Some(ref containing) = symbol.containing_type {
+        println!("  📦 in {}", containing.dimmed());
+    }
+}
+
+/// Print implementations of a trait/interface
+fn print_implementations(implementations: &[indexer::symbols::Symbol], trait_name: &str) {
+    use colored::Colorize;
+
+    println!("{} implementations of {}:\n", implementations.len(), trait_name.cyan().bold());
+
+    for symbol in implementations {
+        let location = format!("{}:{}", symbol.file_path, symbol.start_line);
+        println!(
+            "  {} {} {}",
+            symbol.kind.as_str().cyan(),
+            symbol.qualified_name.bold(),
+            location.dimmed()
+        );
+        if let Some(ref sig) = symbol.signature {
+            let sig_preview: String = sig.chars().take(60).collect();
+            println!("    {}", sig_preview.dimmed());
+        }
+    }
+}
+
+/// Print impact analysis results
+fn print_impact_analysis(impact: &indexer::symbols::ImpactAnalysisResult) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!("{}", " Impact Analysis ".bright_blue().bold());
+    println!("{}", "═".repeat(60).bright_blue());
+
+    println!("\n{}: {}", "Symbol".bold(), impact.symbol.cyan());
+    println!(
+        "{}: {:.1}%",
+        "Impact Score".bold(),
+        impact.impact_score * 100.0
+    );
+
+    // Direct callers
+    if !impact.direct_callers.is_empty() {
+        println!("\n{} ({}):", "Direct Callers".bold().underline(), impact.direct_callers.len());
+        for caller in &impact.direct_callers {
+            let location = format!("{}:{}", caller.file_path, caller.line);
+            println!("  • {} {}", caller.name.cyan(), location.dimmed());
+        }
+    }
+
+    // Transitive callers
+    if !impact.transitive_callers.is_empty() {
+        println!(
+            "\n{} ({}):",
+            "Transitive Callers".bold().underline(),
+            impact.transitive_callers.len()
+        );
+        for caller in &impact.transitive_callers {
+            let location = format!("{}:{}", caller.file_path, caller.line);
+            let depth_indicator = "  ".repeat(caller.depth as usize);
+            println!("{}• {} {}", depth_indicator, caller.name.cyan(), location.dimmed());
+        }
+    }
+
+    // Affected files
+    if !impact.affected_files.is_empty() {
+        println!("\n{} ({}):", "Affected Files".bold().underline(), impact.affected_files.len());
+        for file in &impact.affected_files {
+            println!("  📄 {}", file);
+        }
+    }
+
+    // Summary
+    let total_affected = impact.direct_callers.len() + impact.transitive_callers.len();
+    if total_affected == 0 {
+        println!("\n{}", "No dependencies found - safe to modify.".green());
+    } else if impact.impact_score < 0.3 {
+        println!("\n{}", "Low impact - few dependencies.".green());
+    } else if impact.impact_score < 0.6 {
+        println!("\n{}", "Moderate impact - consider testing affected code.".yellow());
+    } else {
+        println!("\n{}", "High impact - changes may affect many parts of the codebase.".red());
     }
 }

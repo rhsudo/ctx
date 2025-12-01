@@ -1,6 +1,9 @@
 //! Symbol storage using Qdrant for persistence and semantic search
 
-use super::{Symbol, SymbolKind, SymbolRelations, SymbolSearchResult, Visibility};
+use super::{
+    AffectedSymbol, ImpactAnalysisResult, ImpactType, Symbol, SymbolKind, SymbolRelations,
+    SymbolSearchResult, Visibility,
+};
 use super::index::SymbolIndexStats;
 use crate::config::{Config, EmbeddingProvider};
 use anyhow::{Context, Result};
@@ -91,6 +94,86 @@ impl SymbolStore {
 
         tracing::info!("Deleted symbol collection: {}", self.collection_name);
         Ok(())
+    }
+
+    /// Build reverse call index (called_by) for all symbols
+    /// This should be called after indexing is complete to populate the called_by relations
+    pub async fn build_reverse_call_index(&self) -> Result<u64> {
+        if !self.collection_exists().await? {
+            return Ok(0);
+        }
+
+        // Get all symbols
+        let results = self
+            .client
+            .scroll(
+                ScrollPointsBuilder::new(&self.collection_name)
+                    .with_payload(true)
+                    .limit(10000),
+            )
+            .await?;
+
+        let all_symbols: Vec<Symbol> = results
+            .result
+            .into_iter()
+            .filter_map(|p| self.payload_to_symbol(&p.payload))
+            .collect();
+
+        // Build callee -> callers map
+        let mut callee_to_callers: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+
+        for symbol in &all_symbols {
+            for callee in &symbol.relations.calls {
+                callee_to_callers
+                    .entry(callee.clone())
+                    .or_default()
+                    .push(symbol.qualified_name.clone());
+            }
+        }
+
+        // Update symbols with called_by information
+        let mut updated_count = 0u64;
+        for mut symbol in all_symbols {
+            let symbol_name = symbol.name.clone();
+            let qualified_name = symbol.qualified_name.clone();
+
+            // Check both simple name and qualified name
+            let mut callers = Vec::new();
+            if let Some(c) = callee_to_callers.get(&symbol_name) {
+                callers.extend(c.clone());
+            }
+            if let Some(c) = callee_to_callers.get(&qualified_name) {
+                callers.extend(c.clone());
+            }
+
+            callers.sort();
+            callers.dedup();
+
+            if !callers.is_empty() && callers != symbol.relations.called_by {
+                symbol.relations.called_by = callers;
+
+                // Generate a new embedding for the updated symbol
+                let embedding_text = format!(
+                    "{} {} {} {}",
+                    symbol.name,
+                    symbol.kind.as_str(),
+                    symbol.signature.as_deref().unwrap_or(""),
+                    symbol.file_path
+                );
+                let embedding = self.generate_embedding(&embedding_text).await?;
+
+                // Upsert the updated symbol
+                self.upsert_symbols(vec![symbol], vec![embedding]).await?;
+                updated_count += 1;
+            }
+        }
+
+        tracing::info!(
+            "Built reverse call index: {} symbols updated",
+            updated_count
+        );
+        Ok(updated_count)
     }
 
     /// Insert or update symbols in batch
@@ -354,6 +437,406 @@ impl SymbolStore {
             - stats.traits;
 
         Ok(stats)
+    }
+
+    /// Get callees of a symbol (what it calls), up to specified depth
+    pub async fn get_callees(
+        &self,
+        symbol_name: &str,
+        depth: u32,
+    ) -> Result<super::CallGraphNode> {
+        use super::CallGraphNode;
+
+        let root_symbol = self.find_definition(symbol_name).await?;
+        let root = match root_symbol {
+            Some(s) => s,
+            None => {
+                return Ok(CallGraphNode {
+                    name: symbol_name.to_string(),
+                    qualified_name: None,
+                    file_path: String::new(),
+                    line: 0,
+                    children: vec![],
+                    depth: 0,
+                });
+            }
+        };
+
+        let mut result = CallGraphNode {
+            name: root.name.clone(),
+            qualified_name: Some(root.qualified_name.clone()),
+            file_path: root.file_path.clone(),
+            line: root.start_line,
+            children: vec![],
+            depth: 0,
+        };
+
+        if depth > 0 {
+            result.children = self
+                .build_callee_tree(&root.relations.calls, depth, 1, &mut std::collections::HashSet::new())
+                .await?;
+        }
+
+        Ok(result)
+    }
+
+    /// Get callers of a symbol (what calls it), up to specified depth
+    pub async fn get_callers(
+        &self,
+        symbol_name: &str,
+        depth: u32,
+    ) -> Result<super::CallGraphNode> {
+        use super::CallGraphNode;
+
+        let root_symbol = self.find_definition(symbol_name).await?;
+        let root = match root_symbol {
+            Some(s) => s,
+            None => {
+                return Ok(CallGraphNode {
+                    name: symbol_name.to_string(),
+                    qualified_name: None,
+                    file_path: String::new(),
+                    line: 0,
+                    children: vec![],
+                    depth: 0,
+                });
+            }
+        };
+
+        let mut result = CallGraphNode {
+            name: root.name.clone(),
+            qualified_name: Some(root.qualified_name.clone()),
+            file_path: root.file_path.clone(),
+            line: root.start_line,
+            children: vec![],
+            depth: 0,
+        };
+
+        if depth > 0 {
+            result.children = self
+                .build_caller_tree(&root.name, depth, 1, &mut std::collections::HashSet::new())
+                .await?;
+        }
+
+        Ok(result)
+    }
+
+    /// Build callee tree recursively
+    async fn build_callee_tree(
+        &self,
+        calls: &[String],
+        max_depth: u32,
+        current_depth: u32,
+        visited: &mut std::collections::HashSet<String>,
+    ) -> Result<Vec<super::CallGraphNode>> {
+        use super::CallGraphNode;
+
+        let mut children = vec![];
+
+        for callee_name in calls {
+            if visited.contains(callee_name) {
+                continue;
+            }
+            visited.insert(callee_name.clone());
+
+            let symbol = self.find_definition(callee_name).await?;
+
+            let mut node = match symbol {
+                Some(s) => CallGraphNode {
+                    name: s.name.clone(),
+                    qualified_name: Some(s.qualified_name.clone()),
+                    file_path: s.file_path.clone(),
+                    line: s.start_line,
+                    children: vec![],
+                    depth: current_depth,
+                },
+                None => CallGraphNode {
+                    name: callee_name.clone(),
+                    qualified_name: None,
+                    file_path: String::new(),
+                    line: 0,
+                    children: vec![],
+                    depth: current_depth,
+                },
+            };
+
+            if current_depth < max_depth {
+                if let Some(ref s) = self.find_definition(callee_name).await? {
+                    node.children = Box::pin(self.build_callee_tree(
+                        &s.relations.calls,
+                        max_depth,
+                        current_depth + 1,
+                        visited,
+                    ))
+                    .await?;
+                }
+            }
+
+            children.push(node);
+        }
+
+        Ok(children)
+    }
+
+    /// Build caller tree recursively
+    async fn build_caller_tree(
+        &self,
+        callee_name: &str,
+        max_depth: u32,
+        current_depth: u32,
+        visited: &mut std::collections::HashSet<String>,
+    ) -> Result<Vec<super::CallGraphNode>> {
+        use super::CallGraphNode;
+
+        let callers = self.find_callers_of(callee_name).await?;
+        let mut children = vec![];
+
+        for caller in callers {
+            if visited.contains(&caller.name) {
+                continue;
+            }
+            visited.insert(caller.name.clone());
+
+            let mut node = CallGraphNode {
+                name: caller.name.clone(),
+                qualified_name: Some(caller.qualified_name.clone()),
+                file_path: caller.file_path.clone(),
+                line: caller.start_line,
+                children: vec![],
+                depth: current_depth,
+            };
+
+            if current_depth < max_depth {
+                node.children = Box::pin(self.build_caller_tree(
+                    &caller.name,
+                    max_depth,
+                    current_depth + 1,
+                    visited,
+                ))
+                .await?;
+            }
+
+            children.push(node);
+        }
+
+        Ok(children)
+    }
+
+    /// Find all symbols that call a given function/method
+    async fn find_callers_of(&self, callee_name: &str) -> Result<Vec<Symbol>> {
+        if !self.collection_exists().await? {
+            return Ok(vec![]);
+        }
+
+        // Scroll through symbols and check if any call the target
+        let results = self
+            .client
+            .scroll(
+                ScrollPointsBuilder::new(&self.collection_name)
+                    .with_payload(true)
+                    .limit(10000),
+            )
+            .await?;
+
+        let callers: Vec<Symbol> = results
+            .result
+            .into_iter()
+            .filter_map(|p| self.payload_to_symbol(&p.payload))
+            .filter(|s| s.relations.calls.iter().any(|c| c == callee_name || c.ends_with(&format!("::{}", callee_name))))
+            .collect();
+
+        Ok(callers)
+    }
+
+    /// Find all references to a symbol (symbols that call or use it)
+    pub async fn find_references_to(&self, symbol_name: &str, limit: usize) -> Result<Vec<Symbol>> {
+        if !self.collection_exists().await? {
+            return Ok(vec![]);
+        }
+
+        let results = self
+            .client
+            .scroll(
+                ScrollPointsBuilder::new(&self.collection_name)
+                    .with_payload(true)
+                    .limit(10000),
+            )
+            .await?;
+
+        let references: Vec<Symbol> = results
+            .result
+            .into_iter()
+            .filter_map(|p| self.payload_to_symbol(&p.payload))
+            .filter(|s| {
+                // Check if this symbol calls the target
+                s.relations.calls.iter().any(|c| {
+                    c == symbol_name
+                        || c.ends_with(&format!("::{}", symbol_name))
+                        || c.ends_with(&format!(".{}", symbol_name))
+                })
+            })
+            .take(limit)
+            .collect();
+
+        Ok(references)
+    }
+
+    /// Find implementations of a trait or interface
+    pub async fn find_implementations(&self, trait_name: &str, limit: usize) -> Result<Vec<Symbol>> {
+        if !self.collection_exists().await? {
+            return Ok(vec![]);
+        }
+
+        let results = self
+            .client
+            .scroll(
+                ScrollPointsBuilder::new(&self.collection_name)
+                    .with_payload(true)
+                    .limit(10000),
+            )
+            .await?;
+
+        let implementations: Vec<Symbol> = results
+            .result
+            .into_iter()
+            .filter_map(|p| self.payload_to_symbol(&p.payload))
+            .filter(|s| {
+                // Check if this symbol implements the trait
+                s.relations.implements.iter().any(|i| {
+                    i == trait_name
+                        || i.ends_with(&format!("::{}", trait_name))
+                        || i.contains(trait_name)
+                })
+            })
+            .take(limit)
+            .collect();
+
+        Ok(implementations)
+    }
+
+    /// Perform impact analysis on a symbol - find all symbols that would be affected by changes
+    pub async fn impact_analysis(
+        &self,
+        symbol_name: &str,
+        depth: u32,
+    ) -> Result<ImpactAnalysisResult> {
+        let mut affected_symbols = Vec::new();
+        let mut visited = std::collections::HashSet::new();
+
+        // Find the root symbol
+        let root_symbol = self.find_definition(symbol_name).await?;
+        let root = match root_symbol {
+            Some(s) => s,
+            None => {
+                return Ok(ImpactAnalysisResult {
+                    symbol: symbol_name.to_string(),
+                    direct_callers: vec![],
+                    transitive_callers: vec![],
+                    affected_files: vec![],
+                    impact_score: 0.0,
+                });
+            }
+        };
+
+        // Get direct callers
+        let direct_callers = self.find_callers_of(symbol_name).await?;
+        for caller in &direct_callers {
+            affected_symbols.push(AffectedSymbol {
+                name: caller.qualified_name.clone(),
+                file_path: caller.file_path.clone(),
+                line: caller.start_line,
+                depth: 1,
+                impact_type: ImpactType::DirectCaller,
+            });
+            visited.insert(caller.qualified_name.clone());
+        }
+
+        // Get transitive callers up to depth
+        let mut transitive_callers = Vec::new();
+        if depth > 1 {
+            self.collect_transitive_callers(
+                &direct_callers,
+                depth,
+                2,
+                &mut visited,
+                &mut transitive_callers,
+            )
+            .await?;
+        }
+
+        // Collect affected files
+        let mut affected_files: Vec<String> = affected_symbols
+            .iter()
+            .chain(transitive_callers.iter())
+            .map(|s| s.file_path.clone())
+            .collect();
+        affected_files.push(root.file_path.clone());
+        affected_files.sort();
+        affected_files.dedup();
+
+        // Calculate impact score (0.0 - 1.0)
+        let total_affected = affected_symbols.len() + transitive_callers.len();
+        let impact_score = if total_affected == 0 {
+            0.0
+        } else {
+            (total_affected as f32 / 100.0).min(1.0) // Normalize to 0-1 range
+        };
+
+        Ok(ImpactAnalysisResult {
+            symbol: root.qualified_name,
+            direct_callers: affected_symbols,
+            transitive_callers,
+            affected_files,
+            impact_score,
+        })
+    }
+
+    /// Recursively collect transitive callers
+    async fn collect_transitive_callers(
+        &self,
+        symbols: &[Symbol],
+        max_depth: u32,
+        current_depth: u32,
+        visited: &mut std::collections::HashSet<String>,
+        results: &mut Vec<AffectedSymbol>,
+    ) -> Result<()> {
+        if current_depth > max_depth {
+            return Ok(());
+        }
+
+        for symbol in symbols {
+            let callers = self.find_callers_of(&symbol.name).await?;
+            let mut next_level = Vec::new();
+
+            for caller in callers {
+                if visited.contains(&caller.qualified_name) {
+                    continue;
+                }
+                visited.insert(caller.qualified_name.clone());
+
+                results.push(AffectedSymbol {
+                    name: caller.qualified_name.clone(),
+                    file_path: caller.file_path.clone(),
+                    line: caller.start_line,
+                    depth: current_depth,
+                    impact_type: ImpactType::TransitiveCaller,
+                });
+                next_level.push(caller);
+            }
+
+            if !next_level.is_empty() && current_depth < max_depth {
+                Box::pin(self.collect_transitive_callers(
+                    &next_level,
+                    max_depth,
+                    current_depth + 1,
+                    visited,
+                    results,
+                ))
+                .await?;
+            }
+        }
+
+        Ok(())
     }
 
     /// Convert a Symbol to Qdrant payload

@@ -1,8 +1,9 @@
 //! Symbol extraction from source code using tree-sitter
 //!
 //! This transformer extracts symbol definitions (functions, classes, structs, etc.)
-//! from code chunks during the indexing pipeline.
+//! and function calls from code chunks during the indexing pipeline.
 
+use super::call_graph::CallExtractor;
 use super::{Symbol, SymbolKind, SymbolRelations, Visibility};
 use anyhow::Result;
 use std::path::Path;
@@ -14,6 +15,10 @@ use swiftide::traits::{Transformer, WithIndexingDefaults};
 pub struct SymbolExtractor {
     /// Minimum symbol name length to extract
     min_name_length: usize,
+    /// Whether to extract function calls (Phase 2)
+    extract_calls: bool,
+    /// Call extractor for Phase 2 call graph analysis
+    call_extractor: CallExtractor,
 }
 
 impl Default for SymbolExtractor {
@@ -24,7 +29,20 @@ impl Default for SymbolExtractor {
 
 impl SymbolExtractor {
     pub fn new() -> Self {
-        Self { min_name_length: 2 }
+        Self {
+            min_name_length: 2,
+            extract_calls: true,
+            call_extractor: CallExtractor::new(),
+        }
+    }
+
+    /// Create extractor with custom settings
+    pub fn with_settings(extract_calls: bool) -> Self {
+        Self {
+            min_name_length: 2,
+            extract_calls,
+            call_extractor: CallExtractor::new(),
+        }
     }
 
     /// Extract symbols from a code chunk based on file extension
@@ -977,7 +995,41 @@ impl Transformer for SymbolExtractor {
             .and_then(|s| s.parse::<u32>().ok())
             .unwrap_or(0);
 
-        let symbols = self.extract_symbols(content, &file_path, start_line_offset);
+        let mut symbols = self.extract_symbols(content, &file_path, start_line_offset);
+
+        // Phase 2: Extract function calls and populate relations
+        if self.extract_calls {
+            let calls = self.call_extractor.extract_calls(content, &file_path, start_line_offset);
+
+            // Associate calls with the symbols that contain them
+            for symbol in &mut symbols {
+                if matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method) {
+                    // Find calls within this symbol's line range
+                    let symbol_calls: Vec<String> = calls
+                        .iter()
+                        .filter(|call| {
+                            call.line >= symbol.start_line && call.line <= symbol.end_line + 20
+                        })
+                        .map(|call| call.callee.clone())
+                        .collect();
+
+                    symbol.relations.calls = symbol_calls;
+                }
+            }
+
+            // Store extracted calls for later processing (building reverse index)
+            if !calls.is_empty() {
+                let calls_json = serde_json::to_string(&calls)?;
+                node.metadata
+                    .insert("extracted_calls".to_string(), serde_json::Value::String(calls_json));
+
+                tracing::debug!(
+                    "Extracted {} calls from {}",
+                    calls.len(),
+                    file_path.display()
+                );
+            }
+        }
 
         if !symbols.is_empty() {
             // Store symbols as JSON in metadata for later processing

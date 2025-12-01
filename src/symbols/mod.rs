@@ -3,12 +3,15 @@
 //! This module provides structural code understanding capabilities:
 //! - Symbol definitions and references tracking
 //! - Cross-file symbol lookups
-//! - Foundation for call graph and type hierarchy analysis
+//! - Call graph analysis (Phase 2)
+//! - Type hierarchy analysis (Phase 4)
 
+mod call_graph;
 mod extractor;
 mod index;
 mod store;
 
+pub use call_graph::{CallDirection, CallExtractor, CallGraphNode, CallSite};
 pub use extractor::SymbolExtractor;
 pub use index::{SymbolIndex, SymbolQuery};
 pub use store::SymbolStore;
@@ -182,6 +185,49 @@ pub struct SymbolSearchResult {
     pub score: f32,
     /// Source code context for the symbol
     pub context: Option<String>,
+}
+
+/// Type of impact a change has on a symbol
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ImpactType {
+    /// Symbol directly calls the changed symbol
+    DirectCaller,
+    /// Symbol indirectly calls the changed symbol through other symbols
+    TransitiveCaller,
+    /// Symbol implements the changed trait/interface
+    Implementor,
+    /// Symbol extends the changed type
+    Extender,
+}
+
+/// A symbol affected by a change
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AffectedSymbol {
+    /// Qualified name of the affected symbol
+    pub name: String,
+    /// File path where the symbol is defined
+    pub file_path: String,
+    /// Line number of the symbol
+    pub line: u32,
+    /// Depth in the call chain from the original symbol
+    pub depth: u32,
+    /// How this symbol is affected
+    pub impact_type: ImpactType,
+}
+
+/// Result of an impact analysis
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImpactAnalysisResult {
+    /// The symbol being analyzed
+    pub symbol: String,
+    /// Symbols that directly call this symbol
+    pub direct_callers: Vec<AffectedSymbol>,
+    /// Symbols that transitively call this symbol
+    pub transitive_callers: Vec<AffectedSymbol>,
+    /// Files that would be affected by changes
+    pub affected_files: Vec<String>,
+    /// Impact score (0.0 - 1.0, higher = more impact)
+    pub impact_score: f32,
 }
 
 #[cfg(test)]

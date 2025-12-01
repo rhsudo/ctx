@@ -416,6 +416,110 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
+
+    /// Find functions/methods that call a symbol (callers)
+    Callers {
+        /// Symbol name to find callers of
+        name: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Maximum depth of call chain to traverse (default: 1)
+        #[arg(short, long, default_value = "1")]
+        depth: u32,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Find functions/methods called by a symbol (callees)
+    Callees {
+        /// Symbol name to find callees of
+        name: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Maximum depth of call chain to traverse (default: 1)
+        #[arg(short, long, default_value = "1")]
+        depth: u32,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Find all references to a symbol (where it's used)
+    References {
+        /// Symbol name to find references of
+        name: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Maximum number of results to return
+        #[arg(short, long, default_value = "50")]
+        limit: usize,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Find the definition of a symbol
+    Definition {
+        /// Symbol name to find definition of
+        name: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Find implementations of a trait or interface
+    Implementations {
+        /// Trait or interface name to find implementations of
+        name: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Maximum number of results to return
+        #[arg(short, long, default_value = "50")]
+        limit: usize,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Analyze the impact of changes to a symbol
+    ImpactAnalysis {
+        /// Symbol name to analyze impact for
+        name: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Maximum depth of call chain to analyze (default: 3)
+        #[arg(short, long, default_value = "3")]
+        depth: u32,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

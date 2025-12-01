@@ -573,6 +573,142 @@ impl McpHandler {
             meta: None,
         });
 
+        // Add call_graph tool (Phase 2: call graph analysis)
+        tools.push(Tool {
+            name: Cow::Borrowed("call_graph"),
+            title: Some("Call Graph".to_string()),
+            description: Some(Cow::Borrowed(
+                "Analyze call relationships for a function or method. Find what calls it (callers) or what it calls (callees), with configurable depth for call chain traversal.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Function or method name to analyze"
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["callers", "callees", "both"],
+                        "description": "Direction of call graph traversal: 'callers' (what calls this), 'callees' (what this calls), or 'both'"
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "description": "Maximum depth to traverse in the call chain (default: 1)"
+                    }
+                },
+                "required": ["symbol", "direction"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        // Add find_references tool
+        tools.push(Tool {
+            name: Cow::Borrowed("find_references"),
+            title: Some("Find References".to_string()),
+            description: Some(Cow::Borrowed(
+                "Find all references to a symbol (where it's used in the codebase). Returns locations where the symbol is called or used.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Symbol name to find references of"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of results to return (default: 50)"
+                    }
+                },
+                "required": ["symbol"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        // Add find_definition tool
+        tools.push(Tool {
+            name: Cow::Borrowed("find_definition"),
+            title: Some("Find Definition".to_string()),
+            description: Some(Cow::Borrowed(
+                "Find the definition of a symbol. Returns the exact location where the symbol is defined with file path, line numbers, and signature.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Symbol name to find definition of"
+                    }
+                },
+                "required": ["symbol"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        // Add find_implementations tool
+        tools.push(Tool {
+            name: Cow::Borrowed("find_implementations"),
+            title: Some("Find Implementations".to_string()),
+            description: Some(Cow::Borrowed(
+                "Find implementations of a trait or interface. Returns all types that implement the specified trait.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "trait_name": {
+                        "type": "string",
+                        "description": "Trait or interface name to find implementations of"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of results to return (default: 50)"
+                    }
+                },
+                "required": ["trait_name"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        // Add impact_analysis tool
+        tools.push(Tool {
+            name: Cow::Borrowed("impact_analysis"),
+            title: Some("Impact Analysis".to_string()),
+            description: Some(Cow::Borrowed(
+                "Analyze the impact of changes to a symbol. Returns direct callers, transitive callers, affected files, and an impact score.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Symbol name to analyze impact for"
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "description": "Maximum depth of call chain to analyze (default: 3)"
+                    }
+                },
+                "required": ["symbol"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
         tools
     }
 
@@ -1284,6 +1420,207 @@ impl McpHandler {
             "count": results.len()
         }))
     }
+
+    async fn handle_call_graph(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::symbols::{CallDirection, SymbolStore};
+
+        let symbol = args
+            .get("symbol")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: symbol", None))?;
+
+        let direction_str = args
+            .get("direction")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: direction", None))?;
+
+        let direction = CallDirection::from_str(direction_str)
+            .ok_or_else(|| McpError::invalid_params(
+                format!("Invalid direction '{}'. Must be 'callers', 'callees', or 'both'", direction_str),
+                None
+            ))?;
+
+        let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+
+        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        match direction {
+            CallDirection::Callers => {
+                let result = store
+                    .get_callers(symbol, depth)
+                    .await
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                Ok(json!({
+                    "symbol": symbol,
+                    "direction": "callers",
+                    "depth": depth,
+                    "call_graph": result
+                }))
+            }
+            CallDirection::Callees => {
+                let result = store
+                    .get_callees(symbol, depth)
+                    .await
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                Ok(json!({
+                    "symbol": symbol,
+                    "direction": "callees",
+                    "depth": depth,
+                    "call_graph": result
+                }))
+            }
+            CallDirection::Both => {
+                let callers = store
+                    .get_callers(symbol, depth)
+                    .await
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                let callees = store
+                    .get_callees(symbol, depth)
+                    .await
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                Ok(json!({
+                    "symbol": symbol,
+                    "direction": "both",
+                    "depth": depth,
+                    "callers": callers,
+                    "callees": callees
+                }))
+            }
+        }
+    }
+
+    async fn handle_find_references(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::symbols::SymbolStore;
+
+        let symbol = args
+            .get("symbol")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: symbol", None))?;
+
+        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+
+        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let references = store
+            .find_references_to(symbol, limit)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "symbol": symbol,
+            "references": references.iter().map(|r| json!({
+                "name": r.name,
+                "qualified_name": r.qualified_name,
+                "kind": r.kind.as_str(),
+                "file_path": r.file_path,
+                "start_line": r.start_line,
+                "end_line": r.end_line,
+                "signature": r.signature
+            })).collect::<Vec<_>>(),
+            "count": references.len()
+        }))
+    }
+
+    async fn handle_find_definition(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::symbols::SymbolStore;
+
+        let symbol = args
+            .get("symbol")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: symbol", None))?;
+
+        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let definition = store
+            .find_definition(symbol)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        match definition {
+            Some(def) => Ok(json!({
+                "found": true,
+                "symbol": symbol,
+                "definition": {
+                    "name": def.name,
+                    "qualified_name": def.qualified_name,
+                    "kind": def.kind.as_str(),
+                    "file_path": def.file_path,
+                    "start_line": def.start_line,
+                    "end_line": def.end_line,
+                    "signature": def.signature,
+                    "containing_type": def.containing_type,
+                    "visibility": def.visibility.as_str()
+                }
+            })),
+            None => Ok(json!({
+                "found": false,
+                "symbol": symbol,
+                "definition": null
+            }))
+        }
+    }
+
+    async fn handle_find_implementations(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::symbols::SymbolStore;
+
+        let trait_name = args
+            .get("trait_name")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: trait_name", None))?;
+
+        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+
+        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let implementations = store
+            .find_implementations(trait_name, limit)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "trait_name": trait_name,
+            "implementations": implementations.iter().map(|s| json!({
+                "name": s.name,
+                "qualified_name": s.qualified_name,
+                "kind": s.kind.as_str(),
+                "file_path": s.file_path,
+                "start_line": s.start_line,
+                "end_line": s.end_line,
+                "signature": s.signature
+            })).collect::<Vec<_>>(),
+            "count": implementations.len()
+        }))
+    }
+
+    async fn handle_impact_analysis(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::symbols::SymbolStore;
+
+        let symbol = args
+            .get("symbol")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: symbol", None))?;
+
+        let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(3) as u32;
+
+        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let impact = store
+            .impact_analysis(symbol, depth)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!(impact))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -1352,6 +1689,11 @@ impl ServerHandler for McpHandler {
             "list_docs" => self.handle_list_docs(&args_value).await,
             "generate_docs" => self.handle_generate_docs(&args_value).await,
             "find_symbol" => self.handle_find_symbol(&args_value).await,
+            "call_graph" => self.handle_call_graph(&args_value).await,
+            "find_references" => self.handle_find_references(&args_value).await,
+            "find_definition" => self.handle_find_definition(&args_value).await,
+            "find_implementations" => self.handle_find_implementations(&args_value).await,
+            "impact_analysis" => self.handle_impact_analysis(&args_value).await,
             _ => Err(McpError::invalid_params(
                 format!("Unknown tool: {}", request.name),
                 None,
