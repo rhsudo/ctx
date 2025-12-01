@@ -92,6 +92,8 @@ The `examples/` folder contains runnable examples demonstrating various features
 | `basic_usage` | Full indexing and search workflow | Qdrant + Embeddings |
 | `multi_collection_search` | Search across multiple indexes | Qdrant + Embeddings |
 | `web_search` | Web search with SearXNG integration | SearXNG + Crawl4AI |
+| `docs_indexing` | Index and search external documentation | Qdrant + Crawl4AI |
+| `docgen_usage` | AI-powered documentation generation | Qdrant + LLM |
 
 **Run examples without external services:**
 
@@ -594,6 +596,71 @@ indexer docs summarize tokio --output tokio-summary.md
 - Table of contents
 - Section-by-section summaries with key points
 
+### Docgen Command
+
+Generate AI-powered mdbook-compatible documentation for your codebase. Analyzes code structure and produces comprehensive documentation with configurable sections.
+
+```bash
+indexer docgen [OPTIONS]
+
+Options:
+  -o, --output <PATH>  Output directory for documentation (default: ./docs)
+  -i, --index <NAME>   Index name to generate docs for (defaults to current directory)
+  -s, --sections <S>   Comma-separated list of sections to generate
+  -f, --force          Force regenerate all sections even if they exist
+      --dry-run        Show plan without writing files
+      --autoaccept     Skip git review workflow
+  -c, --config <FILE>  Path to configuration file
+  -v, --verbose        Enable verbose output
+```
+
+**Examples:**
+
+```bash
+# Generate full documentation
+indexer docgen
+
+# Generate specific sections only
+indexer docgen --sections overview,getting-started,api-reference
+
+# Preview what would be generated
+indexer docgen --dry-run
+
+# Force regenerate all sections
+indexer docgen --force
+
+# Skip git review, apply changes directly
+indexer docgen --autoaccept
+
+# Specify output and index
+indexer docgen --output ./my-docs --index my-project
+```
+
+**Section Types:**
+- `overview` - Project description, features, and use cases
+- `getting-started` - Installation, configuration, and quick start
+- `architecture` - Module structure, data flow, and design patterns
+- `api-reference` - Public API documentation by module
+- `examples` - Usage examples extracted from code and tests
+- `contributing` - Development setup and contribution guidelines
+
+**Git Review Workflow (default):**
+
+By default, docgen uses a safe review workflow:
+1. Creates a temporary preview branch (`docgen-preview-<timestamp>`)
+2. Generates documentation and commits changes
+3. Shows a summary of added/modified/deleted files
+4. Prompts: "Approve changes? [y/n]"
+5. On **approve**: Changes are staged on your original branch (not committed)
+6. On **reject**: Preview branch is deleted, no changes made
+
+Use `--autoaccept` to skip this workflow and make changes directly.
+
+**Output:**
+- Creates mdbook-compatible structure in output directory
+- Generates `book.toml` and `src/SUMMARY.md`
+- Each section becomes a chapter in the documentation
+
 ## Configuration
 
 Create an `indexer.toml` file or run `make config`:
@@ -950,6 +1017,27 @@ List all indexed documentation collections.
 **Returns:** Array of collections with:
 - `name`: Internal collection name
 - `display_name`: Human-readable name
+
+### generate_docs
+
+Generate mdbook-compatible documentation for the indexed codebase using AI.
+
+**Parameters:**
+- `output` (optional): Output directory for generated documentation (default: "./docs")
+- `index` (optional): Index name to generate documentation for (defaults to current index)
+- `sections` (optional): Array of section names to generate (generates all if not specified)
+- `force` (optional): Force regeneration even if sections exist (default: false)
+- `dry_run` (optional): Show plan without writing files (default: false)
+
+**Returns:**
+- `success`: Whether generation completed successfully
+- `output_path`: Path where documentation was generated
+- `sections_generated`: Array of newly generated sections with names, paths, and word counts
+- `sections_enhanced`: Array of enhanced existing sections with names and words added
+- `total_word_count`: Total words generated/added
+- `dry_run`: Whether this was a dry run
+
+**Note:** This tool requires the `[chat]` configuration section to be set up. The git review workflow is not available via MCP - changes are applied directly.
 
 ## MCP Integration
 

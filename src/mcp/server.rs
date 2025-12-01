@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use crate::config::Config;
 use crate::debug::DebugEngine;
+use crate::docgen::DocgenEngine;
 use crate::logs::{LogAnalysisEngine, LogParser};
 use crate::search::{CollectionType, QueryContext, ReasoningPipeline, SearchEngine};
 
@@ -493,6 +494,47 @@ impl McpHandler {
             icons: None,
             meta: None,
         });
+
+        // Add generate_docs tool if chat is configured
+        if has_query_engine {
+            tools.push(Tool {
+                name: Cow::Borrowed("generate_docs"),
+                title: Some("Generate Documentation".to_string()),
+                description: Some(Cow::Borrowed(
+                    "Generate mdbook-compatible documentation for the indexed codebase using AI. Analyzes code structure and produces comprehensive documentation sections.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "output": {
+                            "type": "string",
+                            "description": "Output directory for generated documentation (default: ./docs)"
+                        },
+                        "index": {
+                            "type": "string",
+                            "description": "Index name to generate documentation for (defaults to current index)"
+                        },
+                        "sections": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Specific sections to generate (e.g., ['overview', 'getting-started']). Generates all if not specified."
+                        },
+                        "force": {
+                            "type": "boolean",
+                            "description": "Force regeneration of all sections even if they exist (default: false)"
+                        },
+                        "dry_run": {
+                            "type": "boolean",
+                            "description": "Show plan without writing files (default: false)"
+                        }
+                    }
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            });
+        }
 
         tools
     }
@@ -1095,6 +1137,66 @@ impl McpHandler {
             "count": collections.len()
         }))
     }
+
+    async fn handle_generate_docs(&self, args: &Value) -> Result<Value, McpError> {
+        let chat_config = self.config.chat.clone().ok_or_else(|| {
+            McpError::internal_error(
+                "generate_docs is not available: chat model not configured. Add [chat] section to config.",
+                None,
+            )
+        })?;
+
+        let output = args
+            .get("output")
+            .and_then(|v| v.as_str())
+            .unwrap_or("./docs");
+
+        let index = args
+            .get("index")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| self.index_name.clone());
+
+        let sections: Option<Vec<String>> = args
+            .get("sections")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+
+        let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+        let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+
+        let mut engine = DocgenEngine::new(
+            chat_config,
+            self.search_engine.clone(),
+            index.clone(),
+            false,
+            force,
+            dry_run,
+        )
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let result = engine
+            .generate(output, sections)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "success": true,
+            "output_path": result.output_path,
+            "sections_generated": result.sections_generated.iter().map(|s| json!({
+                "name": s.name,
+                "path": s.path,
+                "word_count": s.word_count
+            })).collect::<Vec<_>>(),
+            "sections_enhanced": result.sections_enhanced.iter().map(|s| json!({
+                "name": s.name,
+                "path": s.path,
+                "words_added": s.words_added
+            })).collect::<Vec<_>>(),
+            "total_word_count": result.total_word_count,
+            "dry_run": dry_run
+        }))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -1164,6 +1266,7 @@ impl ServerHandler for McpHandler {
                 "index_docs" => self.handle_index_docs(&args_value).await,
                 "search_docs" => self.handle_search_docs(&args_value).await,
                 "list_docs" => self.handle_list_docs(&args_value).await,
+                "generate_docs" => self.handle_generate_docs(&args_value).await,
                 _ => Err(McpError::invalid_params(
                     format!("Unknown tool: {}", request.name),
                     None,
