@@ -34,4 +34,5 @@ pub mod indexer;
 pub mod logs;
 pub mod mcp;
 pub mod search;
+pub mod web;
 

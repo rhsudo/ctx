@@ -358,6 +358,61 @@ impl McpHandler {
             });
         }
 
+        // Add web search tools if chat is configured
+        if has_query_engine {
+            tools.push(Tool {
+                name: Cow::Borrowed("web_search"),
+                title: Some("Web Search".to_string()),
+                description: Some(Cow::Borrowed(
+                    "Search the web using SearXNG and synthesize an answer from the results. Can optionally include local code index results.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "The search query"
+                        },
+                        "include_code_index": {
+                            "type": "boolean",
+                            "description": "Include local code index in search results (default: false)"
+                        }
+                    },
+                    "required": ["query"]
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            });
+
+            tools.push(Tool {
+                name: Cow::Borrowed("web_research"),
+                title: Some("Web Research".to_string()),
+                description: Some(Cow::Borrowed(
+                    "Conduct comprehensive research on a topic using multiple web searches. Generates a structured research report.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "topic": {
+                            "type": "string",
+                            "description": "The research topic"
+                        },
+                        "include_code_index": {
+                            "type": "boolean",
+                            "description": "Include local code index in research (default: false)"
+                        }
+                    },
+                    "required": ["topic"]
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            });
+        }
+
         tools
     }
 
@@ -703,6 +758,116 @@ impl McpHandler {
             "total_parsed": total_parsed
         }))
     }
+
+    async fn handle_web_search(&self, args: &Value) -> Result<Value, McpError> {
+        let query = args
+            .get("query")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: query", None))?;
+
+        let include_code = args
+            .get("include_code_index")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        // Create web search engine
+        let web_engine = if include_code {
+            crate::web::WebSearchEngine::with_search_engine(
+                self.config.clone(),
+                self.search_engine.clone(),
+            )
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        } else {
+            crate::web::WebSearchEngine::new(self.config.clone())
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        };
+
+        let index_name = if include_code {
+            Some(self.index_name.as_str())
+        } else {
+            None
+        };
+
+        let answer = web_engine
+            .search(query, include_code, index_name)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "answer": answer.answer,
+            "web_sources": answer.web_sources.iter().map(|s| json!({
+                "url": s.url,
+                "title": s.title,
+                "excerpt": s.excerpt
+            })).collect::<Vec<_>>(),
+            "code_references": answer.code_references.iter().map(|c| json!({
+                "file_path": c.file_path,
+                "start_line": c.start_line,
+                "end_line": c.end_line,
+                "content": c.content
+            })).collect::<Vec<_>>(),
+            "queries_used": answer.queries_used
+        }))
+    }
+
+    async fn handle_web_research(&self, args: &Value) -> Result<Value, McpError> {
+        let topic = args
+            .get("topic")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: topic", None))?;
+
+        let include_code = args
+            .get("include_code_index")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        // Create research engine
+        let research_engine = if include_code {
+            crate::web::ResearchEngine::with_search_engine(
+                self.config.clone(),
+                self.search_engine.clone(),
+            )
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        } else {
+            crate::web::ResearchEngine::new(self.config.clone())
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        };
+
+        let index_name = if include_code {
+            Some(self.index_name.as_str())
+        } else {
+            None
+        };
+
+        let manager = research_engine.create_session_manager();
+        let report = research_engine
+            .research(topic, include_code, index_name, &manager)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "topic": report.topic,
+            "summary": report.summary,
+            "sections": report.sections.iter().map(|s| json!({
+                "heading": s.heading,
+                "content": s.content
+            })).collect::<Vec<_>>(),
+            "sources": report.sources.iter().map(|s| json!({
+                "url": s.url,
+                "title": s.title,
+                "excerpt": s.excerpt
+            })).collect::<Vec<_>>(),
+            "code_references": report.code_references.iter().map(|c| json!({
+                "file_path": c.file_path,
+                "start_line": c.start_line,
+                "end_line": c.end_line,
+                "content": c.content
+            })).collect::<Vec<_>>(),
+            "queries": report.queries,
+            "coverage_score": report.coverage_score,
+            "session_id": report.session_id
+        }))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -767,6 +932,8 @@ impl ServerHandler for McpHandler {
                 "debug_issue" => self.handle_debug_issue(&args_value).await,
                 "analyze_logs" => self.handle_analyze_logs(&args_value).await,
                 "search_logs" => self.handle_search_logs(&args_value).await,
+                "web_search" => self.handle_web_search(&args_value).await,
+                "web_research" => self.handle_web_research(&args_value).await,
                 _ => Err(McpError::invalid_params(
                     format!("Unknown tool: {}", request.name),
                     None,

@@ -33,6 +33,9 @@ pub struct Config {
 
     #[serde(default)]
     pub logs: LogsConfig,
+
+    #[serde(default)]
+    pub web: WebConfig,
 }
 
 impl Default for Config {
@@ -46,6 +49,7 @@ impl Default for Config {
             reasoning: ReasoningConfig::default(),
             mcp: McpConfig::default(),
             logs: LogsConfig::default(),
+            web: WebConfig::default(),
         }
     }
 }
@@ -504,6 +508,148 @@ fn default_log_extensions() -> Vec<String> {
 
 fn default_log_collection_prefix() -> String {
     "indexer_logs".to_string()
+}
+
+/// Web search and research configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebConfig {
+    /// SearXNG API URL
+    #[serde(default = "default_searxng_url")]
+    pub searxng_url: String,
+
+    /// Crawl4AI API URL
+    #[serde(default = "default_crawl4ai_url")]
+    pub crawl4ai_url: String,
+
+    /// Maximum results per search query
+    #[serde(default = "default_max_results_per_query")]
+    pub max_results_per_query: usize,
+
+    /// Maximum concurrent crawls
+    #[serde(default = "default_max_concurrent_crawls")]
+    pub max_concurrent_crawls: usize,
+
+    /// Crawl timeout in seconds
+    #[serde(default = "default_crawl_timeout_secs")]
+    pub crawl_timeout_secs: u64,
+
+    /// Minimum relevance score threshold
+    #[serde(default = "default_relevance_threshold")]
+    pub relevance_threshold: f64,
+
+    /// Search-specific configuration
+    #[serde(default)]
+    pub search: WebSearchConfig,
+
+    /// Research-specific configuration
+    #[serde(default)]
+    pub research: WebResearchConfig,
+}
+
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self {
+            searxng_url: default_searxng_url(),
+            crawl4ai_url: default_crawl4ai_url(),
+            max_results_per_query: default_max_results_per_query(),
+            max_concurrent_crawls: default_max_concurrent_crawls(),
+            crawl_timeout_secs: default_crawl_timeout_secs(),
+            relevance_threshold: default_relevance_threshold(),
+            search: WebSearchConfig::default(),
+            research: WebResearchConfig::default(),
+        }
+    }
+}
+
+/// Configuration for web search command
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebSearchConfig {
+    /// Default search categories
+    #[serde(default = "default_search_categories")]
+    pub default_categories: Vec<String>,
+
+    /// Maximum queries for search mode
+    #[serde(default = "default_search_max_queries")]
+    pub max_queries: usize,
+}
+
+impl Default for WebSearchConfig {
+    fn default() -> Self {
+        Self {
+            default_categories: default_search_categories(),
+            max_queries: default_search_max_queries(),
+        }
+    }
+}
+
+/// Configuration for web research command
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebResearchConfig {
+    /// Maximum queries for research mode
+    #[serde(default = "default_research_max_queries")]
+    pub max_queries: usize,
+
+    /// Maximum iterations for research
+    #[serde(default = "default_research_max_iterations")]
+    pub max_iterations: usize,
+
+    /// Coverage threshold to stop iteration (0.0-1.0)
+    #[serde(default = "default_coverage_threshold")]
+    pub coverage_threshold: f64,
+}
+
+impl Default for WebResearchConfig {
+    fn default() -> Self {
+        Self {
+            max_queries: default_research_max_queries(),
+            max_iterations: default_research_max_iterations(),
+            coverage_threshold: default_coverage_threshold(),
+        }
+    }
+}
+
+fn default_searxng_url() -> String {
+    "http://localhost:8080".to_string()
+}
+
+fn default_crawl4ai_url() -> String {
+    "http://localhost:11235".to_string()
+}
+
+fn default_max_results_per_query() -> usize {
+    10
+}
+
+fn default_max_concurrent_crawls() -> usize {
+    5
+}
+
+fn default_crawl_timeout_secs() -> u64 {
+    30
+}
+
+fn default_relevance_threshold() -> f64 {
+    0.3
+}
+
+fn default_search_categories() -> Vec<String> {
+    vec!["general".to_string(), "it".to_string()]
+}
+
+fn default_search_max_queries() -> usize {
+    3
+}
+
+fn default_research_max_queries() -> usize {
+    20
+}
+
+fn default_research_max_iterations() -> usize {
+    3
+}
+
+fn default_coverage_threshold() -> f64 {
+    0.8
 }
 
 impl Config {

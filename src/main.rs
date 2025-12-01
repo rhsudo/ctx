@@ -697,6 +697,148 @@ async fn main() -> Result<()> {
                 print_log_analysis(&analysis);
             }
         }
+
+        Commands::WebSearch {
+            query,
+            index,
+            output,
+            json,
+        } => {
+            // Check if chat is configured
+            if !config.is_chat_configured() {
+                anyhow::bail!(
+                    "WebSearch command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                );
+            }
+
+            // Check web services health
+            let web_engine = indexer::web::WebSearchEngine::new(config.clone())?;
+            let (searxng_ok, crawl4ai_ok) = web_engine.health_check().await?;
+
+            if !searxng_ok {
+                anyhow::bail!(
+                    "SearXNG is not available at {}. Make sure it's running.",
+                    config.web.searxng_url
+                );
+            }
+
+            if !crawl4ai_ok {
+                tracing::warn!(
+                    "Crawl4AI is not available at {}. Will fall back to search snippets.",
+                    config.web.crawl4ai_url
+                );
+            }
+
+            let include_code = index.is_some();
+            let index_name = index.as_deref();
+
+            if !json {
+                eprintln!("🔍 Searching the web for: {}\n", query);
+            }
+
+            // Create search engine if we need to include code index
+            let web_engine = if include_code {
+                let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
+                indexer::web::WebSearchEngine::with_search_engine(config.clone(), search_engine)?
+            } else {
+                indexer::web::WebSearchEngine::new(config.clone())?
+            };
+
+            let answer = web_engine.search(&query, include_code, index_name).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                print_web_search_answer(&answer);
+            }
+
+            // Write to output file if specified
+            if let Some(output_path) = output {
+                let content = if json {
+                    serde_json::to_string_pretty(&answer)?
+                } else {
+                    format_web_search_markdown(&answer, &query)
+                };
+                std::fs::write(&output_path, content)?;
+                eprintln!("\n✓ Results saved to {}", output_path.display());
+            }
+        }
+
+        Commands::Research {
+            topic,
+            index,
+            output,
+            persist: _,
+            max_queries: _,
+            max_iterations: _,
+            json,
+        } => {
+            // Check if chat is configured
+            if !config.is_chat_configured() {
+                anyhow::bail!(
+                    "Research command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                );
+            }
+
+            // Check web services health
+            let temp_engine = indexer::web::WebSearchEngine::new(config.clone())?;
+            let (searxng_ok, crawl4ai_ok) = temp_engine.health_check().await?;
+
+            if !searxng_ok {
+                anyhow::bail!(
+                    "SearXNG is not available at {}. Make sure it's running.",
+                    config.web.searxng_url
+                );
+            }
+
+            if !crawl4ai_ok {
+                tracing::warn!(
+                    "Crawl4AI is not available at {}. Will fall back to search snippets.",
+                    config.web.crawl4ai_url
+                );
+            }
+
+            let include_code = index.is_some();
+            let index_name = index.as_deref();
+
+            if !json {
+                eprintln!("🔬 Researching: {}\n", topic);
+            }
+
+            // Create research engine
+            let research_engine = if include_code {
+                let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
+                indexer::web::ResearchEngine::with_search_engine(config.clone(), search_engine)?
+            } else {
+                indexer::web::ResearchEngine::new(config.clone())?
+            };
+
+            let manager = research_engine.create_session_manager();
+            let report = research_engine
+                .research(&topic, include_code, index_name, &manager)
+                .await?;
+
+            if !json {
+                eprintln!("\n{}", manager.format_tasks());
+            }
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print_research_report(&report);
+            }
+
+            // Write to output file if specified
+            if let Some(output_path) = output {
+                let content = if json {
+                    serde_json::to_string_pretty(&report)?
+                } else {
+                    format_research_markdown(&report)
+                };
+                std::fs::write(&output_path, content)?;
+                eprintln!("\n✓ Research report saved to {}", output_path.display());
+            }
+        }
     }
 
     Ok(())
@@ -1006,4 +1148,171 @@ async fn ensure_embeddings_configured(config: &mut Config) -> Result<()> {
     config.save()?;
 
     Ok(())
+}
+
+/// Print web search answer in a human-readable format
+fn print_web_search_answer(answer: &indexer::web::WebSearchAnswer) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!("{}", " Web Search Answer ".bright_blue().bold());
+    println!("{}", "═".repeat(60).bright_blue());
+
+    // Answer
+    println!("\n{}", answer.answer);
+
+    // Web sources
+    if !answer.web_sources.is_empty() {
+        println!("\n{}", "Web Sources".bold().underline());
+        for (i, source) in answer.web_sources.iter().enumerate() {
+            println!("{}. {} - {}", i + 1, source.title.cyan(), source.url.dimmed());
+        }
+    }
+
+    // Code references
+    if !answer.code_references.is_empty() {
+        println!("\n{}", "Code References".bold().underline());
+        for (i, code) in answer.code_references.iter().take(3).enumerate() {
+            println!(
+                "{}. {}:{}-{}",
+                i + 1,
+                code.file_path.cyan(),
+                code.start_line,
+                code.end_line
+            );
+        }
+        if answer.code_references.len() > 3 {
+            println!("   ... and {} more", answer.code_references.len() - 3);
+        }
+    }
+
+    println!("\n{}", "═".repeat(60).bright_blue());
+}
+
+/// Format web search answer as markdown
+fn format_web_search_markdown(answer: &indexer::web::WebSearchAnswer, query: &str) -> String {
+    let mut output = String::new();
+
+    output.push_str(&format!("# Web Search: {}\n\n", query));
+    output.push_str(&format!("{}\n\n", answer.answer));
+
+    if !answer.web_sources.is_empty() {
+        output.push_str("## Sources\n\n");
+        for (i, source) in answer.web_sources.iter().enumerate() {
+            output.push_str(&format!("{}. [{}]({})\n", i + 1, source.title, source.url));
+        }
+        output.push('\n');
+    }
+
+    if !answer.code_references.is_empty() {
+        output.push_str("## Code References\n\n");
+        for code in &answer.code_references {
+            output.push_str(&format!(
+                "### {} (lines {}-{})\n```\n{}\n```\n\n",
+                code.file_path, code.start_line, code.end_line, code.content
+            ));
+        }
+    }
+
+    output
+}
+
+/// Print research report in a human-readable format
+fn print_research_report(report: &indexer::web::ResearchReport) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!("{}", " Research Report ".bright_blue().bold());
+    println!("{}", "═".repeat(60).bright_blue());
+
+    // Topic
+    println!("\n{}: {}", "Topic".bold(), report.topic);
+    println!("{}: {:.0}%", "Coverage".bold(), report.coverage_score * 100.0);
+
+    // Summary
+    println!("\n{}", "Summary".bold().underline());
+    println!("{}", report.summary);
+
+    // Sections
+    for section in &report.sections {
+        println!("\n{}", section.heading.bold().underline());
+        println!("{}", section.content);
+    }
+
+    // Sources
+    if !report.sources.is_empty() {
+        println!("\n{}", "Sources".bold().underline());
+        for (i, source) in report.sources.iter().take(10).enumerate() {
+            println!("{}. {} - {}", i + 1, source.title.cyan(), source.url.dimmed());
+        }
+        if report.sources.len() > 10 {
+            println!("   ... and {} more sources", report.sources.len() - 10);
+        }
+    }
+
+    // Code references
+    if !report.code_references.is_empty() {
+        println!("\n{}", "Code References".bold().underline());
+        for (i, code) in report.code_references.iter().take(5).enumerate() {
+            println!(
+                "{}. {}:{}-{}",
+                i + 1,
+                code.file_path.cyan(),
+                code.start_line,
+                code.end_line
+            );
+        }
+        if report.code_references.len() > 5 {
+            println!("   ... and {} more", report.code_references.len() - 5);
+        }
+    }
+
+    // Queries used
+    if !report.queries.is_empty() {
+        println!("\n{}", "Search Queries Used".bold().underline());
+        for query in &report.queries {
+            println!("• {}", query.dimmed());
+        }
+    }
+
+    println!("\n{}", "═".repeat(60).bright_blue());
+}
+
+/// Format research report as markdown
+fn format_research_markdown(report: &indexer::web::ResearchReport) -> String {
+    let mut output = String::new();
+
+    output.push_str(&format!("# Research Report: {}\n\n", report.topic));
+    output.push_str(&format!("**Coverage Score**: {:.0}%\n\n", report.coverage_score * 100.0));
+    output.push_str(&format!("**Generated**: {}\n\n", report.generated_at.format("%Y-%m-%d %H:%M:%S UTC")));
+
+    output.push_str("## Executive Summary\n\n");
+    output.push_str(&format!("{}\n\n", report.summary));
+
+    for section in &report.sections {
+        output.push_str(&format!("## {}\n\n{}\n\n", section.heading, section.content));
+    }
+
+    if !report.code_references.is_empty() {
+        output.push_str("## Code References\n\n");
+        for code in &report.code_references {
+            output.push_str(&format!(
+                "### {} (lines {}-{})\n```\n{}\n```\n\n",
+                code.file_path, code.start_line, code.end_line, code.content
+            ));
+        }
+    }
+
+    output.push_str("## Sources\n\n");
+    for (i, source) in report.sources.iter().enumerate() {
+        output.push_str(&format!("{}. [{}]({})\n", i + 1, source.title, source.url));
+    }
+    output.push('\n');
+
+    output.push_str("## Search Queries Used\n\n");
+    for query in &report.queries {
+        output.push_str(&format!("- {}\n", query));
+    }
+
+    output
 }

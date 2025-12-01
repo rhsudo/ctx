@@ -295,6 +295,54 @@ pub enum Commands {
         #[arg(long)]
         fastembed: bool,
     },
+
+    /// Search the web and synthesize an answer
+    WebSearch {
+        /// The search query
+        query: String,
+
+        /// Include local code index in the search
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Output results to a file
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Conduct comprehensive research on a topic
+    Research {
+        /// The research topic
+        topic: String,
+
+        /// Include local code index in the research
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Output research report to a file
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+
+        /// Keep the web collection after research completes
+        #[arg(long)]
+        persist: bool,
+
+        /// Maximum number of search queries
+        #[arg(long)]
+        max_queries: Option<usize>,
+
+        /// Maximum number of research iterations
+        #[arg(long)]
+        max_iterations: Option<usize>,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
