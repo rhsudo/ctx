@@ -8,6 +8,7 @@ use swiftide::indexing;
 use swiftide::indexing::loaders::FileLoader;
 use swiftide::indexing::transformers::{ChunkText, Embed};
 use swiftide::integrations::fastembed::FastEmbed;
+use async_openai_swiftide::config::OpenAIConfig;
 use swiftide::integrations::openai::OpenAI;
 use swiftide::integrations::qdrant::Qdrant;
 
@@ -112,19 +113,17 @@ impl SwiftidePipeline {
         chunks_counter: Arc<AtomicU64>,
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
     ) -> Result<()> {
-        // Save original env vars to restore later
-        let original_api_base = std::env::var("OPENAI_API_BASE").ok();
-        let original_api_key = std::env::var("OPENAI_API_KEY").ok();
+        // Build OpenAIConfig with custom base URL if configured
+        // Using swiftide's re-exported OpenAIConfig to match async_openai version
+        let mut openai_config = OpenAIConfig::new();
 
-        // Set custom API base if configured (async_openai reads from env)
         if let Some(ref api_base) = self.config.embedding.api_base {
-            std::env::set_var("OPENAI_API_BASE", api_base);
+            openai_config = openai_config.with_api_base(api_base);
             tracing::info!("Using custom embedding endpoint: {}", api_base);
         }
 
-        // Set API key if configured
         if let Some(ref api_key) = self.config.embedding.api_key {
-            std::env::set_var("OPENAI_API_KEY", api_key);
+            openai_config = openai_config.with_api_key(api_key);
         }
 
         tracing::info!(
@@ -133,15 +132,16 @@ impl SwiftidePipeline {
             self.config.embedding.vector_size
         );
 
-        // Build Swiftide OpenAI integration
+        // Build Swiftide OpenAI integration with configured client
         let openai = OpenAI::builder()
+            .client(async_openai_swiftide::Client::with_config(openai_config))
             .default_embed_model(&self.config.embedding.model)
             .build()?;
 
         let chunk_size = self.config.indexing.chunk_size;
 
         // Build the indexing pipeline with OpenAI embeddings
-        let result = indexing::Pipeline::from_loader(FileLoader::new(root))
+        indexing::Pipeline::from_loader(FileLoader::new(root))
             .then_chunk(ChunkText::from_max_characters(chunk_size))
             .then(move |node| {
                 chunks_counter.fetch_add(1, Ordering::Relaxed);
@@ -150,19 +150,8 @@ impl SwiftidePipeline {
             .then_in_batch(Embed::new(openai.clone()))
             .then_store_with(qdrant)
             .run()
-            .await;
+            .await?;
 
-        // Restore original env vars
-        match original_api_base {
-            Some(v) => std::env::set_var("OPENAI_API_BASE", v),
-            None => std::env::remove_var("OPENAI_API_BASE"),
-        }
-        match original_api_key {
-            Some(v) => std::env::set_var("OPENAI_API_KEY", v),
-            None => std::env::remove_var("OPENAI_API_KEY"),
-        }
-
-        result?;
         Ok(())
     }
 

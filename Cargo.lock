@@ -2077,6 +2077,7 @@ dependencies = [
  "anyhow",
  "assert_cmd",
  "async-openai 0.27.2",
+ "async-openai 0.29.6",
  "async-trait",
  "chrono",
  "clap",
