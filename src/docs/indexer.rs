@@ -129,7 +129,7 @@ impl DocsIndexingPipeline {
             tracing::info!("Sparse embeddings enabled for docs hybrid search");
         }
 
-        builder.build().map_err(Into::into)
+        builder.build()
     }
 
     async fn run_openai_pipeline(

@@ -150,7 +150,7 @@ impl LogParser {
                     .or_else(|| o.get("lvl"))
             })
             .and_then(|v| match v {
-                serde_json::Value::String(s) => LogLevel::from_str(s),
+                serde_json::Value::String(s) => LogLevel::parse(s),
                 serde_json::Value::Number(n) => n.as_u64().and_then(|n| LogLevel::from_numeric(n as u8)),
                 _ => None,
             })
@@ -227,7 +227,7 @@ impl LogParser {
         // Extract log level
         let level = self.level_pattern
             .find(line)
-            .and_then(|m| LogLevel::from_str(m.as_str()))
+            .and_then(|m| LogLevel::parse(m.as_str()))
             .unwrap_or_default();
 
         // Extract trace ID
@@ -403,9 +403,9 @@ mod tests {
 
     #[test]
     fn test_log_level_parsing() {
-        assert_eq!(LogLevel::from_str("ERROR"), Some(LogLevel::Error));
-        assert_eq!(LogLevel::from_str("warn"), Some(LogLevel::Warn));
-        assert_eq!(LogLevel::from_str("INF"), Some(LogLevel::Info));
+        assert_eq!(LogLevel::parse("ERROR"), Some(LogLevel::Error));
+        assert_eq!(LogLevel::parse("warn"), Some(LogLevel::Warn));
+        assert_eq!(LogLevel::parse("INF"), Some(LogLevel::Info));
     }
 }
 

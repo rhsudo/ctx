@@ -443,8 +443,6 @@ fn test_discovery_source_enum() {
 
 #[test]
 fn test_docs_search_result_serialization() {
-    use serde_json::json;
-
     let result = indexer::docs::DocsSearchResult {
         source: "https://docs.example.com/getting-started".to_string(),
         content: "Install the library using cargo add...".to_string(),

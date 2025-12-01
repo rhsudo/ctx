@@ -1,11 +1,11 @@
-use assert_cmd::Command;
+use assert_cmd::cargo::cargo_bin_cmd;
 use predicates::prelude::*;
 use tempfile::tempdir;
 
 /// Test that debug command appears in main help
 #[test]
 fn test_debug_in_main_help() {
-    let mut cmd = Command::cargo_bin("indexer").unwrap();
+    let mut cmd = cargo_bin_cmd!("indexer");
     cmd.arg("--help");
 
     cmd.assert()
@@ -17,7 +17,7 @@ fn test_debug_in_main_help() {
 /// Test that debug --help shows all expected flags
 #[test]
 fn test_debug_help_shows_flags() {
-    let mut cmd = Command::cargo_bin("indexer").unwrap();
+    let mut cmd = cargo_bin_cmd!("indexer");
     cmd.arg("debug").arg("--help");
 
     cmd.assert()
@@ -36,7 +36,7 @@ fn test_debug_fails_without_chat_config() {
     // Run in temp dir to avoid picking up local config
     let dir = tempdir().unwrap();
 
-    let mut cmd = Command::cargo_bin("indexer").unwrap();
+    let mut cmd = cargo_bin_cmd!("indexer");
     cmd.current_dir(dir.path())
         .env_remove("OPENAI_API_KEY")
         .env_remove("INDEXER_CHAT_API_BASE")
@@ -53,7 +53,7 @@ fn test_debug_fails_without_chat_config() {
 /// Test that debug requires either description, --file, or --stdin
 #[test]
 fn test_debug_requires_input() {
-    let mut cmd = Command::cargo_bin("indexer").unwrap();
+    let mut cmd = cargo_bin_cmd!("indexer");
     cmd.arg("debug");
 
     // Should fail because no input provided

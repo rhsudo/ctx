@@ -71,7 +71,7 @@ impl SectionType {
         format!("{}.md", self.as_str())
     }
 
-    pub fn from_str(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "overview" => SectionType::Overview,
             "getting-started" | "gettingstarted" | "quickstart" => SectionType::GettingStarted,
@@ -463,7 +463,7 @@ impl DocgenEngine {
                         let section_type = s
                             .get("section_type")
                             .and_then(|v| v.as_str())
-                            .map(SectionType::from_str)?;
+                            .map(SectionType::parse)?;
                         let title = s
                             .get("title")
                             .and_then(|v| v.as_str())
@@ -1239,11 +1239,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_section_type_from_str() {
-        assert_eq!(SectionType::from_str("overview"), SectionType::Overview);
-        assert_eq!(SectionType::from_str("getting-started"), SectionType::GettingStarted);
-        assert_eq!(SectionType::from_str("api"), SectionType::ApiReference);
-        assert!(matches!(SectionType::from_str("custom-section"), SectionType::Custom(_)));
+    fn test_section_type_parse() {
+        assert_eq!(SectionType::parse("overview"), SectionType::Overview);
+        assert_eq!(SectionType::parse("getting-started"), SectionType::GettingStarted);
+        assert_eq!(SectionType::parse("api"), SectionType::ApiReference);
+        assert!(matches!(SectionType::parse("custom-section"), SectionType::Custom(_)));
     }
 
     #[test]

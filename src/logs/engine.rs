@@ -422,7 +422,7 @@ impl LogAnalysisEngine {
         if !services.is_empty() {
             prompt.push_str(&format!("Services: {}\n", services.into_iter().cloned().collect::<Vec<_>>().join(", ")));
         }
-        prompt.push_str("\n");
+        prompt.push('\n');
 
         // Error entries (most important)
         if !errors.is_empty() {
@@ -438,7 +438,7 @@ impl LogAnalysisEngine {
                 prompt.push_str(&format!("{}: {}\n", entry.level, entry.message));
                 prompt.push_str(&format!("   Source: {}:{}\n", entry.source_file, entry.line_number));
             }
-            prompt.push_str("\n");
+            prompt.push('\n');
         }
 
         // Timeline summary
@@ -453,7 +453,7 @@ impl LogAnalysisEngine {
                 }
                 prompt.push_str(&format!("{}: {}\n", event.level, event.description));
             }
-            prompt.push_str("\n");
+            prompt.push('\n');
         }
 
         // Cross-service correlations
@@ -462,7 +462,7 @@ impl LogAnalysisEngine {
             for corr in correlations.iter().take(10) {
                 prompt.push_str(&format!("- {} ({}): {}\n", corr.correlation_type, corr.key, corr.description));
             }
-            prompt.push_str("\n");
+            prompt.push('\n');
         }
 
         // Available indexes for searching
@@ -719,25 +719,24 @@ impl LogAnalysisEngine {
                 continue;
             }
 
-            if in_steps_section {
-                if trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+            if in_steps_section
+                && (trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
                     || trimmed.starts_with('-')
-                    || trimmed.starts_with('*')
-                {
-                    let action = trimmed
-                        .trim_start_matches(|c: char| {
-                            c == '-' || c == '*' || c.is_ascii_digit() || c == '.' || c == ')'
-                        })
-                        .trim()
-                        .to_string();
+                    || trimmed.starts_with('*'))
+            {
+                let action = trimmed
+                    .trim_start_matches(|c: char| {
+                        c == '-' || c == '*' || c.is_ascii_digit() || c == '.' || c == ')'
+                    })
+                    .trim()
+                    .to_string();
 
-                    if !action.is_empty() {
-                        steps.push(InvestigationStep {
-                            step: (steps.len() + 1) as u32,
-                            action,
-                            rationale: String::new(),
-                        });
-                    }
+                if !action.is_empty() {
+                    steps.push(InvestigationStep {
+                        step: (steps.len() + 1) as u32,
+                        action,
+                        rationale: String::new(),
+                    });
                 }
             }
         }

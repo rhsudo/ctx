@@ -295,7 +295,7 @@ impl RagasEvaluator {
 
         // Parse the score (0-10) and normalize to 0-1
         let raw_score: f64 = content.trim().parse().unwrap_or(5.0);
-        let clamped = raw_score.max(0.0).min(10.0);
+        let clamped = raw_score.clamp(0.0, 10.0);
         let score = clamped / 10.0;
 
         Ok(score)

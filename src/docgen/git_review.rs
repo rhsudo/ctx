@@ -313,7 +313,7 @@ impl GitReview {
             .context("Failed to find original commit")?;
 
         self.repo
-            .reset(&original_commit.as_object(), ResetType::Mixed, None)
+            .reset(original_commit.as_object(), ResetType::Mixed, None)
             .context("Failed to reset to original commit")?;
 
         let preview_tree = preview_commit.tree().context("Failed to get preview tree")?;
@@ -360,7 +360,7 @@ impl GitReview {
             .context("Failed to find original commit")?;
 
         self.repo
-            .reset(&original_commit.as_object(), ResetType::Hard, None)
+            .reset(original_commit.as_object(), ResetType::Hard, None)
             .context("Failed to reset to original state")?;
 
         self.delete_preview_branch()?;

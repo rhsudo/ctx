@@ -559,19 +559,19 @@ fn test_section_action_variants() {
 fn test_section_type_parsing() {
     use indexer::docgen::SectionType;
 
-    assert_eq!(SectionType::from_str("overview"), SectionType::Overview);
+    assert_eq!(SectionType::parse("overview"), SectionType::Overview);
     assert_eq!(
-        SectionType::from_str("getting-started"),
+        SectionType::parse("getting-started"),
         SectionType::GettingStarted
     );
     assert_eq!(
-        SectionType::from_str("architecture"),
+        SectionType::parse("architecture"),
         SectionType::Architecture
     );
-    assert_eq!(SectionType::from_str("api"), SectionType::ApiReference);
-    assert_eq!(SectionType::from_str("examples"), SectionType::Examples);
+    assert_eq!(SectionType::parse("api"), SectionType::ApiReference);
+    assert_eq!(SectionType::parse("examples"), SectionType::Examples);
     assert!(matches!(
-        SectionType::from_str("custom-section"),
+        SectionType::parse("custom-section"),
         SectionType::Custom(_)
     ));
 }

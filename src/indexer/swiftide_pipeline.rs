@@ -121,7 +121,7 @@ impl SwiftidePipeline {
             tracing::info!("Sparse embeddings enabled for hybrid search");
         }
 
-        builder.build().map_err(Into::into)
+        builder.build()
     }
 
     async fn run_openai_pipeline(

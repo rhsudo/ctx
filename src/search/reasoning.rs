@@ -200,9 +200,13 @@ impl ReasoningPipeline {
             .lines()
             .filter_map(|line| {
                 let trimmed = line.trim();
-                if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
-                    Some(trimmed[2..].trim().to_string())
-                } else if trimmed.starts_with("1.") || trimmed.starts_with("2.") || trimmed.starts_with("3.") || trimmed.starts_with("4.") {
+                if trimmed.starts_with("- ")
+                    || trimmed.starts_with("* ")
+                    || trimmed.starts_with("1.")
+                    || trimmed.starts_with("2.")
+                    || trimmed.starts_with("3.")
+                    || trimmed.starts_with("4.")
+                {
                     Some(trimmed[2..].trim().to_string())
                 } else if !trimmed.is_empty() && !trimmed.starts_with('#') {
                     Some(trimmed.to_string())

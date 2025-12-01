@@ -8,7 +8,7 @@ use dialoguer::{Input, theme::ColorfulTheme};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
     pub indexing: IndexingConfig,
@@ -41,22 +41,7 @@ pub struct Config {
     pub docs: DocsConfig,
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            indexing: IndexingConfig::default(),
-            embedding: EmbeddingConfig::default(),
-            chat: None,
-            qdrant: QdrantConfig::default(),
-            query: QueryConfig::default(),
-            reasoning: ReasoningConfig::default(),
-            mcp: McpConfig::default(),
-            logs: LogsConfig::default(),
-            web: WebConfig::default(),
-            docs: DocsConfig::default(),
-        }
-    }
-}
+
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexingConfig {
@@ -323,7 +308,7 @@ pub struct QdrantConfig {
 }
 
 /// Query/search configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct QueryConfig {
     /// Enable hybrid search combining dense and sparse vectors (Phase 2)
     /// Requires sparse_embeddings to be enabled during indexing
@@ -336,7 +321,7 @@ pub struct QueryConfig {
 }
 
 /// Advanced query transformation features (Phase 3)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AdvancedQueryConfig {
     /// Enable sub-question generation for complex queries (requires LLM)
     /// Breaks down complex questions into simpler sub-queries
@@ -352,25 +337,6 @@ pub struct AdvancedQueryConfig {
     /// Summarizes retrieved context before answering
     #[serde(default)]
     pub summarize_context: bool,
-}
-
-impl Default for AdvancedQueryConfig {
-    fn default() -> Self {
-        Self {
-            subquestions: false,
-            hyde: false,
-            summarize_context: false,
-        }
-    }
-}
-
-impl Default for QueryConfig {
-    fn default() -> Self {
-        Self {
-            hybrid_search: false,
-            advanced: AdvancedQueryConfig::default(),
-        }
-    }
 }
 
 /// RAG reasoning pipeline configuration (Phase 4)

@@ -108,13 +108,12 @@ impl CodebaseAnalyzer {
             .context("Failed to search for entry points")?;
 
         for result in &main_results {
-            if result.content.contains("fn main")
+            if (result.content.contains("fn main")
                 || result.content.contains("async fn main")
-                || result.file_path.ends_with("main.rs")
+                || result.file_path.ends_with("main.rs"))
+                && !entry_points.contains(&result.file_path)
             {
-                if !entry_points.contains(&result.file_path) {
-                    entry_points.push(result.file_path.clone());
-                }
+                entry_points.push(result.file_path.clone());
             }
         }
 

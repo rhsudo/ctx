@@ -835,7 +835,7 @@ impl McpHandler {
         let min_level = args
             .get("level")
             .and_then(|v| v.as_str())
-            .and_then(LogLevel::from_str);
+            .and_then(LogLevel::parse);
 
         let query = args.get("query").and_then(|v| v.as_str());
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
@@ -1225,63 +1225,59 @@ impl ServerHandler for McpHandler {
         }
     }
 
-    fn list_tools(
+    async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParam>,
         _context: RequestContext<RoleServer>,
-    ) -> impl std::future::Future<Output = Result<ListToolsResult, McpError>> + Send + '_ {
-        async move {
-            Ok(ListToolsResult {
-                tools: Self::create_tools(
-                    self.query_engine.is_some(),
-                    self.debug_engine.is_some(),
-                    self.log_analysis_engine.is_some(),
-                ),
-                next_cursor: None,
-            })
-        }
+    ) -> Result<ListToolsResult, McpError> {
+        Ok(ListToolsResult {
+            tools: Self::create_tools(
+                self.query_engine.is_some(),
+                self.debug_engine.is_some(),
+                self.log_analysis_engine.is_some(),
+            ),
+            next_cursor: None,
+        })
     }
 
-    fn call_tool(
+    async fn call_tool(
         &self,
         request: CallToolRequestParam,
         _context: RequestContext<RoleServer>,
-    ) -> impl std::future::Future<Output = Result<CallToolResult, McpError>> + Send + '_ {
-        async move {
-            let args = request.arguments.unwrap_or_default();
-            let args_value: Value = serde_json::to_value(&args)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+    ) -> Result<CallToolResult, McpError> {
+        let args = request.arguments.unwrap_or_default();
+        let args_value: Value = serde_json::to_value(&args)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
-            let result = match request.name.as_ref() {
-                "search_code" => self.handle_search_code(&args_value).await,
-                "get_file" => self.handle_get_file(&args_value).await,
-                "list_files" => self.handle_list_files(&args_value).await,
-                "list_indexes" => self.handle_list_indexes(&args_value).await,
-                "ask_codebase" => self.handle_ask_codebase(&args_value).await,
-                "debug_issue" => self.handle_debug_issue(&args_value).await,
-                "analyze_logs" => self.handle_analyze_logs(&args_value).await,
-                "search_logs" => self.handle_search_logs(&args_value).await,
-                "web_search" => self.handle_web_search(&args_value).await,
-                "web_research" => self.handle_web_research(&args_value).await,
-                "index_docs" => self.handle_index_docs(&args_value).await,
-                "search_docs" => self.handle_search_docs(&args_value).await,
-                "list_docs" => self.handle_list_docs(&args_value).await,
-                "generate_docs" => self.handle_generate_docs(&args_value).await,
-                _ => Err(McpError::invalid_params(
-                    format!("Unknown tool: {}", request.name),
-                    None,
-                )),
-            };
+        let result = match request.name.as_ref() {
+            "search_code" => self.handle_search_code(&args_value).await,
+            "get_file" => self.handle_get_file(&args_value).await,
+            "list_files" => self.handle_list_files(&args_value).await,
+            "list_indexes" => self.handle_list_indexes(&args_value).await,
+            "ask_codebase" => self.handle_ask_codebase(&args_value).await,
+            "debug_issue" => self.handle_debug_issue(&args_value).await,
+            "analyze_logs" => self.handle_analyze_logs(&args_value).await,
+            "search_logs" => self.handle_search_logs(&args_value).await,
+            "web_search" => self.handle_web_search(&args_value).await,
+            "web_research" => self.handle_web_research(&args_value).await,
+            "index_docs" => self.handle_index_docs(&args_value).await,
+            "search_docs" => self.handle_search_docs(&args_value).await,
+            "list_docs" => self.handle_list_docs(&args_value).await,
+            "generate_docs" => self.handle_generate_docs(&args_value).await,
+            _ => Err(McpError::invalid_params(
+                format!("Unknown tool: {}", request.name),
+                None,
+            )),
+        };
 
-            match result {
-                Ok(value) => Ok(CallToolResult::success(vec![Content::text(
-                    serde_json::to_string_pretty(&value).unwrap_or_default(),
-                )])),
-                Err(e) => Ok(CallToolResult::error(vec![Content::text(format!(
-                    "Error: {}",
-                    e
-                ))])),
-            }
+        match result {
+            Ok(value) => Ok(CallToolResult::success(vec![Content::text(
+                serde_json::to_string_pretty(&value).unwrap_or_default(),
+            )])),
+            Err(e) => Ok(CallToolResult::error(vec![Content::text(format!(
+                "Error: {}",
+                e
+            ))])),
         }
     }
 }

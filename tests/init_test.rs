@@ -1,4 +1,4 @@
-use assert_cmd::Command;
+use assert_cmd::cargo::cargo_bin_cmd;
 use predicates::prelude::*;
 use tempfile::tempdir;
 
@@ -8,7 +8,7 @@ fn test_init_quiet_fails_without_valid_embedding_config() {
     let dir = tempdir().unwrap();
     let output_path = dir.path().join("indexer.toml");
 
-    let mut cmd = Command::cargo_bin("indexer").unwrap();
+    let mut cmd = cargo_bin_cmd!("indexer");
     cmd.current_dir(dir.path())
         // Clear env vars that could provide embedding config
         .env_remove("OPENAI_API_KEY")
@@ -33,7 +33,7 @@ fn test_init_quiet_fails_without_valid_embedding_config() {
 #[test]
 fn test_init_quiet_with_all_flags_parses_correctly() {
     // We can at least verify the CLI parses correctly by checking --help
-    let mut cmd = Command::cargo_bin("indexer").unwrap();
+    let mut cmd = cargo_bin_cmd!("indexer");
     cmd.arg("init").arg("--help");
 
     cmd.assert()
@@ -53,7 +53,7 @@ fn test_init_quiet_with_all_flags_parses_correctly() {
 /// Test that init command appears in main help
 #[test]
 fn test_init_in_main_help() {
-    let mut cmd = Command::cargo_bin("indexer").unwrap();
+    let mut cmd = cargo_bin_cmd!("indexer");
     cmd.arg("--help");
 
     cmd.assert()
@@ -68,7 +68,7 @@ fn test_init_quiet_partial_flags_fails() {
     let dir = tempdir().unwrap();
     let output_path = dir.path().join("indexer.toml");
 
-    let mut cmd = Command::cargo_bin("indexer").unwrap();
+    let mut cmd = cargo_bin_cmd!("indexer");
     cmd.current_dir(dir.path())
         // Clear env vars that could provide embedding config
         .env_remove("OPENAI_API_KEY")
@@ -92,7 +92,7 @@ fn test_init_quiet_partial_flags_fails() {
 /// Test that the default output path is indexer.toml
 #[test]
 fn test_init_default_output_path() {
-    let mut cmd = Command::cargo_bin("indexer").unwrap();
+    let mut cmd = cargo_bin_cmd!("indexer");
     cmd.arg("init").arg("--help");
 
     cmd.assert()

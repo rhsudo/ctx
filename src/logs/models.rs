@@ -20,7 +20,7 @@ pub enum LogLevel {
 
 impl LogLevel {
     /// Parse a log level from a string (case-insensitive)
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s.to_uppercase().as_str() {
             "TRACE" | "TRC" => Some(Self::Trace),
             "DEBUG" | "DBG" => Some(Self::Debug),
@@ -35,7 +35,7 @@ impl LogLevel {
     /// Parse numeric severity (syslog-style, lower = more severe)
     pub fn from_numeric(n: u8) -> Option<Self> {
         match n {
-            0 | 1 | 2 => Some(Self::Fatal),    // Emergency, Alert, Critical
+            0..=2 => Some(Self::Fatal),         // Emergency, Alert, Critical
             3 => Some(Self::Error),             // Error
             4 => Some(Self::Warn),              // Warning
             5 | 6 => Some(Self::Info),          // Notice, Informational
@@ -169,7 +169,7 @@ pub struct Correlation {
 }
 
 /// Result of log analysis
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LogAnalysis {
     /// One-line summary of the analysis
     pub summary: String,
@@ -185,19 +185,5 @@ pub struct LogAnalysis {
     pub cross_service_correlations: Vec<Correlation>,
     /// Suggested investigation steps
     pub investigation_steps: Vec<InvestigationStep>,
-}
-
-impl Default for LogAnalysis {
-    fn default() -> Self {
-        Self {
-            summary: String::new(),
-            timeline: Vec::new(),
-            likely_causes: Vec::new(),
-            relevant_code: Vec::new(),
-            relevant_logs: Vec::new(),
-            cross_service_correlations: Vec::new(),
-            investigation_steps: Vec::new(),
-        }
-    }
 }
 
