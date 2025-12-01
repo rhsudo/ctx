@@ -291,3 +291,183 @@ fn test_mcp_sse_server_startup() {
     });
 }
 
+// ============================================================================
+// Tests for QueryEngine and ask_codebase tool
+// ============================================================================
+
+#[test]
+fn test_query_response_serialization() {
+    let response = indexer::mcp::QueryResponse {
+        answer: "The codebase uses a modular architecture.".to_string(),
+        reasoning: "Searched for: \"architecture\"\nSearched for: \"module structure\"".to_string(),
+        references: vec![
+            indexer::search::SearchResult {
+                file_path: "src/lib.rs".to_string(),
+                start_line: 1,
+                end_line: 10,
+                language: Some("rust".to_string()),
+                content: "mod config;\nmod search;".to_string(),
+                score: 0.95,
+            }
+            .into(),
+        ],
+    };
+
+    let json = serde_json::to_value(&response).expect("Failed to serialize QueryResponse");
+
+    assert!(json["answer"].is_string());
+    assert!(json["reasoning"].is_string());
+    assert!(json["references"].is_array());
+
+    let refs = json["references"].as_array().unwrap();
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0]["file_path"], "src/lib.rs");
+    assert_eq!(refs[0]["start_line"], 1);
+    assert_eq!(refs[0]["end_line"], 10);
+}
+
+#[test]
+fn test_chat_config_defaults() {
+    let config = indexer::config::ChatConfig::default();
+
+    assert_eq!(config.model, "gpt-4o-mini");
+    assert!(config.api_base.is_none());
+    assert!(config.api_key.is_none());
+    assert_eq!(config.max_iterations, 3);
+}
+
+#[test]
+fn test_chat_config_from_toml() {
+    let toml_content = r#"
+[chat]
+model = "gpt-4"
+api_base = "http://localhost:8080/v1"
+api_key = "test-key"
+max_iterations = 5
+"#;
+
+    let config: indexer::config::Config =
+        toml::from_str(toml_content).expect("Failed to parse TOML");
+
+    let chat = config.chat.expect("Chat config should be present");
+    assert_eq!(chat.model, "gpt-4");
+    assert_eq!(chat.api_base, Some("http://localhost:8080/v1".to_string()));
+    assert_eq!(chat.api_key, Some("test-key".to_string()));
+    assert_eq!(chat.max_iterations, 5);
+}
+
+#[test]
+fn test_is_chat_configured() {
+    // Not configured (no chat section)
+    let config_no_chat = indexer::config::Config::default();
+    assert!(!config_no_chat.is_chat_configured());
+
+    // Configured with api_key
+    let toml_with_key = r#"
+[chat]
+model = "gpt-4"
+api_key = "test-key"
+"#;
+    let config_with_key: indexer::config::Config = toml::from_str(toml_with_key).unwrap();
+    assert!(config_with_key.is_chat_configured());
+
+    // Configured with api_base (local endpoint)
+    let toml_with_base = r#"
+[chat]
+model = "llama"
+api_base = "http://localhost:11434/v1"
+"#;
+    let config_with_base: indexer::config::Config = toml::from_str(toml_with_base).unwrap();
+    assert!(config_with_base.is_chat_configured());
+}
+
+#[test]
+fn test_ask_codebase_tool_parameters() {
+    // Test ask_codebase parameters structure
+    let valid_ask = json!({
+        "question": "How does authentication work in this codebase?"
+    });
+
+    assert!(valid_ask["question"].is_string());
+
+    // Question is required
+    let invalid_ask = json!({});
+    assert!(invalid_ask["question"].is_null());
+}
+
+#[test]
+fn test_config_get_set_chat_keys() {
+    let mut config = indexer::config::Config::default();
+
+    // Initially chat is None
+    assert!(config.get("chat.model").is_none());
+    assert!(config.get("chat.api_base").is_none());
+    assert!(config.get("chat.max_iterations").is_none());
+
+    // Set values
+    config.set("chat.model", "gpt-4").unwrap();
+    config.set("chat.api_base", "http://localhost:8080/v1").unwrap();
+    config.set("chat.max_iterations", "5").unwrap();
+
+    // Verify values
+    assert_eq!(config.get("chat.model"), Some("gpt-4".to_string()));
+    assert_eq!(
+        config.get("chat.api_base"),
+        Some("http://localhost:8080/v1".to_string())
+    );
+    assert_eq!(config.get("chat.max_iterations"), Some("5".to_string()));
+}
+
+/// Integration test for ask_codebase that requires chat model and Qdrant
+/// Run with: `cargo test -- --ignored`
+#[test]
+#[ignore]
+fn test_ask_codebase_integration() {
+    use tokio::runtime::Runtime;
+
+    let rt = Runtime::new().expect("Failed to create runtime");
+
+    rt.block_on(async {
+        let temp_dir = create_test_files();
+
+        // Create config with chat enabled
+        let mut config = indexer::config::Config::default();
+        config.chat = Some(indexer::config::ChatConfig::default());
+
+        // Index the test files first
+        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        pipeline
+            .index(temp_dir.path(), "ask_test", true)
+            .await
+            .expect("Indexing failed");
+
+        // Create search engine and query engine
+        let search_engine = std::sync::Arc::new(
+            indexer::search::SearchEngine::new(config.clone())
+                .await
+                .expect("Failed to create search engine"),
+        );
+
+        let query_engine = indexer::mcp::QueryEngine::new(
+            config.chat.unwrap(),
+            search_engine,
+            "ask_test".to_string(),
+        )
+        .expect("Failed to create query engine");
+
+        // Ask a question
+        let response = query_engine
+            .query("What functions are defined in the codebase?")
+            .await
+            .expect("Query failed");
+
+        // Verify response structure
+        assert!(!response.answer.is_empty(), "Answer should not be empty");
+        // Reasoning may be empty if only one search was needed
+        // References should have been collected
+        println!("Answer: {}", response.answer);
+        println!("Reasoning: {}", response.reasoning);
+        println!("References: {:?}", response.references);
+    });
+}
+

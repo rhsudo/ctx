@@ -17,6 +17,8 @@ use std::sync::Arc;
 use crate::config::Config;
 use crate::search::SearchEngine;
 
+use super::query::QueryEngine;
+
 /// MCP Server for the indexer
 pub struct McpServer {
     config: Config,
@@ -68,20 +70,35 @@ impl McpServer {
 #[derive(Clone)]
 struct McpHandler {
     search_engine: Arc<SearchEngine>,
+    query_engine: Option<Arc<QueryEngine>>,
     index_name: String,
 }
 
 impl McpHandler {
     async fn new(config: Config, index_name: String) -> Result<Self> {
-        let search_engine = Arc::new(SearchEngine::new(config).await?);
+        let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
+
+        // Create QueryEngine if chat is configured
+        let query_engine = if config.is_chat_configured() {
+            let chat_config = config.chat.clone().unwrap();
+            Some(Arc::new(QueryEngine::new(
+                chat_config,
+                search_engine.clone(),
+                index_name.clone(),
+            )?))
+        } else {
+            None
+        };
+
         Ok(Self {
             search_engine,
+            query_engine,
             index_name,
         })
     }
 
-    fn create_tools() -> Vec<Tool> {
-        vec![
+    fn create_tools(has_query_engine: bool) -> Vec<Tool> {
+        let mut tools = vec![
             Tool {
                 name: Cow::Borrowed("search_code"),
                 title: Some("Search Code".to_string()),
@@ -146,7 +163,33 @@ impl McpHandler {
                 icons: None,
                 meta: None,
             },
-        ]
+        ];
+
+        if has_query_engine {
+            tools.push(Tool {
+                name: Cow::Borrowed("ask_codebase"),
+                title: Some("Ask Codebase".to_string()),
+                description: Some(Cow::Borrowed(
+                    "Ask a natural language question about the codebase and receive a synthesized answer with reasoning and code references. Uses an internal LLM to search and analyze the code.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "question": {
+                            "type": "string",
+                            "description": "The question to ask about the codebase"
+                        }
+                    },
+                    "required": ["question"]
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            });
+        }
+
+        tools
     }
 
     async fn handle_search_code(&self, args: &Value) -> Result<Value, McpError> {
@@ -205,6 +248,37 @@ impl McpHandler {
             "count": files.len()
         }))
     }
+
+    async fn handle_ask_codebase(&self, args: &Value) -> Result<Value, McpError> {
+        let question = args
+            .get("question")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: question", None))?;
+
+        let query_engine = self.query_engine.as_ref().ok_or_else(|| {
+            McpError::internal_error(
+                "ask_codebase is not available: chat model not configured. Add [chat] section to config.",
+                None,
+            )
+        })?;
+
+        let response = query_engine
+            .query(question)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "answer": response.answer,
+            "reasoning": response.reasoning,
+            "references": response.references.iter().map(|r| json!({
+                "file_path": r.file_path,
+                "start_line": r.start_line,
+                "end_line": r.end_line,
+                "content": r.content,
+                "language": r.language
+            })).collect::<Vec<_>>()
+        }))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -240,7 +314,7 @@ impl ServerHandler for McpHandler {
     ) -> impl std::future::Future<Output = Result<ListToolsResult, McpError>> + Send + '_ {
         async move {
             Ok(ListToolsResult {
-                tools: Self::create_tools(),
+                tools: Self::create_tools(self.query_engine.is_some()),
                 next_cursor: None,
             })
         }
@@ -260,6 +334,7 @@ impl ServerHandler for McpHandler {
                 "search_code" => self.handle_search_code(&args_value).await,
                 "get_file" => self.handle_get_file(&args_value).await,
                 "list_files" => self.handle_list_files(&args_value).await,
+                "ask_codebase" => self.handle_ask_codebase(&args_value).await,
                 _ => Err(McpError::invalid_params(
                     format!("Unknown tool: {}", request.name),
                     None,

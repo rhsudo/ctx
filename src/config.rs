@@ -1,4 +1,10 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
+use async_openai::{
+    config::OpenAIConfig,
+    types::{CreateEmbeddingRequestArgs, EmbeddingInput},
+    Client,
+};
+use dialoguer::{Input, theme::ColorfulTheme};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -9,6 +15,9 @@ pub struct Config {
 
     #[serde(default)]
     pub embedding: EmbeddingConfig,
+
+    #[serde(default)]
+    pub chat: Option<ChatConfig>,
 
     #[serde(default)]
     pub qdrant: QdrantConfig,
@@ -22,6 +31,7 @@ impl Default for Config {
         Self {
             indexing: IndexingConfig::default(),
             embedding: EmbeddingConfig::default(),
+            chat: None,
             qdrant: QdrantConfig::default(),
             mcp: McpConfig::default(),
         }
@@ -155,6 +165,45 @@ fn default_vector_size() -> u64 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatConfig {
+    /// Model name for chat completions
+    #[serde(default = "default_chat_model")]
+    pub model: String,
+
+    /// API base URL for OpenAI-compatible APIs
+    /// If not set, uses OpenAI's default API
+    #[serde(default)]
+    pub api_base: Option<String>,
+
+    /// API key (can also be set via OPENAI_API_KEY env var)
+    #[serde(default)]
+    pub api_key: Option<String>,
+
+    /// Maximum iterations for the internal search loop
+    #[serde(default = "default_max_iterations")]
+    pub max_iterations: usize,
+}
+
+impl Default for ChatConfig {
+    fn default() -> Self {
+        Self {
+            model: default_chat_model(),
+            api_base: None,
+            api_key: None,
+            max_iterations: default_max_iterations(),
+        }
+    }
+}
+
+fn default_chat_model() -> String {
+    "gpt-4o-mini".to_string()
+}
+
+fn default_max_iterations() -> usize {
+    3
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QdrantConfig {
     /// Qdrant server URL
     #[serde(default = "default_qdrant_url")]
@@ -239,6 +288,185 @@ impl Config {
         // Fall back to defaults
         tracing::debug!("Using default configuration");
         Ok(Self::default())
+    }
+
+    /// Check if embeddings are properly configured (api_base must be set for local models)
+    pub fn is_embeddings_configured(&self) -> bool {
+        // If using OpenAI default (no api_base), check for API key
+        if self.embedding.api_base.is_none() {
+            return self.embedding.api_key.is_some()
+                || std::env::var("OPENAI_API_KEY").is_ok();
+        }
+        // If custom api_base is set, we're configured
+        true
+    }
+
+    /// Check if chat is properly configured for ask_codebase
+    pub fn is_chat_configured(&self) -> bool {
+        if let Some(ref chat) = self.chat {
+            // If using OpenAI default (no api_base), check for API key
+            if chat.api_base.is_none() {
+                return chat.api_key.is_some() || std::env::var("OPENAI_API_KEY").is_ok();
+            }
+            // If custom api_base is set, we're configured
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Prompt user for embeddings configuration interactively
+    pub fn prompt_embeddings_config(&mut self) -> Result<()> {
+        let theme = ColorfulTheme::default();
+
+        println!("\n🔧 Embeddings Configuration Required\n");
+
+        let api_base: String = Input::with_theme(&theme)
+            .with_prompt("Embeddings API base URL")
+            .default("http://localhost:11434/v1".to_string())
+            .interact_text()?;
+
+        let model: String = Input::with_theme(&theme)
+            .with_prompt("Embedding model name")
+            .default("nomic-embed-text".to_string())
+            .interact_text()?;
+
+        self.embedding.api_base = Some(api_base);
+        self.embedding.model = model;
+
+        Ok(())
+    }
+
+    /// Detect vector size by calling the embeddings API with a test string
+    pub async fn detect_vector_size(&mut self) -> Result<()> {
+        let client = self.create_openai_client();
+
+        println!("🔍 Detecting vector size from embedding model...");
+
+        let request = CreateEmbeddingRequestArgs::default()
+            .model(&self.embedding.model)
+            .input(EmbeddingInput::String("test".to_string()))
+            .build()?;
+
+        let response = client
+            .embeddings()
+            .create(request)
+            .await
+            .context("Failed to call embeddings API - check your API base URL and model name")?;
+
+        let embedding = response
+            .data
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("No embedding returned from API"))?;
+
+        let vector_size = embedding.embedding.len() as u64;
+        self.embedding.vector_size = vector_size;
+
+        println!("✓ Detected vector size: {}", vector_size);
+
+        Ok(())
+    }
+
+    /// Save configuration to indexer.toml in the current directory
+    pub fn save(&self) -> Result<PathBuf> {
+        let path = PathBuf::from("indexer.toml");
+        let content = toml::to_string_pretty(self)?;
+        std::fs::write(&path, &content)?;
+        println!("✓ Configuration saved to {}", path.display());
+        Ok(path)
+    }
+
+    /// Create OpenAI client with current configuration
+    fn create_openai_client(&self) -> Client<OpenAIConfig> {
+        let mut config_builder = OpenAIConfig::default();
+
+        if let Some(ref api_base) = self.embedding.api_base {
+            config_builder = config_builder.with_api_base(api_base);
+        }
+
+        if let Some(ref api_key) = self.embedding.api_key {
+            config_builder = config_builder.with_api_key(api_key);
+        }
+
+        Client::with_config(config_builder)
+    }
+
+    /// Get a config value by dot-notation key (e.g., "embedding.model")
+    pub fn get(&self, key: &str) -> Option<String> {
+        match key {
+            "embedding.model" => Some(self.embedding.model.clone()),
+            "embedding.api_base" => self.embedding.api_base.clone(),
+            "embedding.api_key" => self.embedding.api_key.clone(),
+            "embedding.vector_size" => Some(self.embedding.vector_size.to_string()),
+            "chat.model" => self.chat.as_ref().map(|c| c.model.clone()),
+            "chat.api_base" => self.chat.as_ref().and_then(|c| c.api_base.clone()),
+            "chat.api_key" => self.chat.as_ref().and_then(|c| c.api_key.clone()),
+            "chat.max_iterations" => self.chat.as_ref().map(|c| c.max_iterations.to_string()),
+            "qdrant.url" => Some(self.qdrant.url.clone()),
+            "qdrant.collection_prefix" => Some(self.qdrant.collection_prefix.clone()),
+            "indexing.chunk_size" => Some(self.indexing.chunk_size.to_string()),
+            "indexing.chunk_overlap" => Some(self.indexing.chunk_overlap.to_string()),
+            "mcp.transport" => Some(self.mcp.transport.clone()),
+            "mcp.sse_port" => Some(self.mcp.sse_port.to_string()),
+            _ => None,
+        }
+    }
+
+    /// Set a config value by dot-notation key (e.g., "embedding.model")
+    pub fn set(&mut self, key: &str, value: &str) -> Result<()> {
+        match key {
+            "embedding.model" => self.embedding.model = value.to_string(),
+            "embedding.api_base" => self.embedding.api_base = Some(value.to_string()),
+            "embedding.api_key" => self.embedding.api_key = Some(value.to_string()),
+            "embedding.vector_size" => {
+                self.embedding.vector_size = value
+                    .parse()
+                    .context("Invalid vector_size: must be a positive integer")?
+            }
+            "chat.model" => {
+                self.chat.get_or_insert_with(ChatConfig::default).model = value.to_string()
+            }
+            "chat.api_base" => {
+                self.chat.get_or_insert_with(ChatConfig::default).api_base =
+                    Some(value.to_string())
+            }
+            "chat.api_key" => {
+                self.chat.get_or_insert_with(ChatConfig::default).api_key = Some(value.to_string())
+            }
+            "chat.max_iterations" => {
+                self.chat
+                    .get_or_insert_with(ChatConfig::default)
+                    .max_iterations = value
+                    .parse()
+                    .context("Invalid max_iterations: must be a positive integer")?
+            }
+            "qdrant.url" => self.qdrant.url = value.to_string(),
+            "qdrant.collection_prefix" => self.qdrant.collection_prefix = value.to_string(),
+            "indexing.chunk_size" => {
+                self.indexing.chunk_size = value
+                    .parse()
+                    .context("Invalid chunk_size: must be a positive integer")?
+            }
+            "indexing.chunk_overlap" => {
+                self.indexing.chunk_overlap = value
+                    .parse()
+                    .context("Invalid chunk_overlap: must be a positive integer")?
+            }
+            "mcp.transport" => self.mcp.transport = value.to_string(),
+            "mcp.sse_port" => {
+                self.mcp.sse_port = value
+                    .parse()
+                    .context("Invalid sse_port: must be a valid port number")?
+            }
+            _ => anyhow::bail!("Unknown config key: {}", key),
+        }
+        Ok(())
+    }
+
+    /// Display the full configuration as TOML
+    pub fn display(&self) -> Result<String> {
+        Ok(toml::to_string_pretty(self)?)
     }
 }
 

@@ -2,7 +2,7 @@ use anyhow::Result;
 use clap::Parser;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use indexer::cli::{Cli, Commands};
+use indexer::cli::{Cli, Commands, ConfigAction};
 use indexer::config::Config;
 use indexer::indexer::{FileWatcher, IndexingPipeline, WatchEvent};
 use indexer::mcp::McpServer;
@@ -27,10 +27,13 @@ async fn main() -> Result<()> {
         .init();
 
     // Load configuration
-    let config = Config::load(cli.config.as_deref())?;
+    let mut config = Config::load(cli.config.as_deref())?;
 
     match cli.command {
         Commands::Index { path, name, force } => {
+            // Check if embeddings are configured
+            ensure_embeddings_configured(&mut config).await?;
+
             let index_name = name.unwrap_or_else(|| {
                 path.file_name()
                     .and_then(|n| n.to_str())
@@ -60,6 +63,9 @@ async fn main() -> Result<()> {
         }
 
         Commands::Search { query, limit, index } => {
+            // Check if embeddings are configured
+            ensure_embeddings_configured(&mut config).await?;
+
             let index_name = index.unwrap_or_else(|| {
                 std::env::current_dir()
                     .ok()
@@ -111,6 +117,9 @@ async fn main() -> Result<()> {
             force,
             debounce,
         } => {
+            // Check if embeddings are configured
+            ensure_embeddings_configured(&mut config).await?;
+
             let index_name = name.unwrap_or_else(|| {
                 path.file_name()
                     .and_then(|n| n.to_str())
@@ -190,7 +199,47 @@ async fn main() -> Result<()> {
 
             println!("Watcher stopped.");
         }
+
+        Commands::Config { action } => {
+            match action {
+                None => {
+                    // Display current configuration
+                    println!("{}", config.display()?);
+                }
+                Some(ConfigAction::Get { key }) => {
+                    match config.get(&key) {
+                        Some(value) => println!("{}", value),
+                        None => {
+                            eprintln!("Unknown config key: {}", key);
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                Some(ConfigAction::Set { key, value }) => {
+                    config.set(&key, &value)?;
+                    config.save()?;
+                }
+            }
+        }
     }
+
+    Ok(())
+}
+
+/// Ensure embeddings are configured, prompting the user if necessary
+async fn ensure_embeddings_configured(config: &mut Config) -> Result<()> {
+    if config.is_embeddings_configured() {
+        return Ok(());
+    }
+
+    // Prompt for configuration
+    config.prompt_embeddings_config()?;
+
+    // Detect vector size
+    config.detect_vector_size().await?;
+
+    // Save configuration
+    config.save()?;
 
     Ok(())
 }

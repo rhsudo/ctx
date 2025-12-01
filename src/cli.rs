@@ -84,5 +84,29 @@ pub enum Commands {
         #[arg(long, default_value = "500")]
         debounce: u64,
     },
+
+    /// Manage configuration settings
+    Config {
+        #[command(subcommand)]
+        action: Option<ConfigAction>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ConfigAction {
+    /// Get a configuration value
+    Get {
+        /// Configuration key (dot notation, e.g., embedding.model)
+        key: String,
+    },
+
+    /// Set a configuration value
+    Set {
+        /// Configuration key (dot notation, e.g., embedding.model)
+        key: String,
+
+        /// Value to set
+        value: String,
+    },
 }
 
