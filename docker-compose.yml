@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   qdrant:
     image: qdrant/qdrant:latest
@@ -18,20 +16,6 @@ services:
       timeout: 10s
       retries: 3
 
-  # Optional: Ollama for local embeddings
-  # Uncomment to use local embedding models instead of OpenAI
-  # ollama:
-  #   image: ollama/ollama:latest
-  #   container_name: indexer-ollama
-  #   ports:
-  #     - "11434:11434"
-  #   volumes:
-  #     - ollama_data:/root/.ollama
-  #   restart: unless-stopped
-  #   # After starting, pull an embedding model:
-  #   # docker exec -it indexer-ollama ollama pull nomic-embed-text
-
 volumes:
   qdrant_data:
-  # ollama_data:
 

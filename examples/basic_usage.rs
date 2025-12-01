@@ -25,7 +25,7 @@
 
 use indexer::config::Config;
 use indexer::indexer::{FileDiscovery, IndexingPipeline};
-use indexer::search::{format_results, SearchEngine};
+use indexer::search::SearchEngine;
 use std::env;
 use std::path::Path;
 

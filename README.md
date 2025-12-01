@@ -64,6 +64,35 @@ cargo install --path .
 make release
 ```
 
+## Examples
+
+The `examples/` folder contains runnable examples demonstrating various features:
+
+| Example | Description | External Services |
+|---------|-------------|-------------------|
+| `log_parsing` | Parse JSON/text logs, extract timestamps, levels, trace IDs | None |
+| `config_management` | Create, customize, serialize configuration | None |
+| `file_discovery` | Discover files with custom patterns | None |
+| `basic_usage` | Full indexing and search workflow | Qdrant + Embeddings |
+| `multi_collection_search` | Search across multiple indexes | Qdrant + Embeddings |
+
+**Run examples without external services:**
+
+```bash
+cargo run --example log_parsing
+cargo run --example config_management
+cargo run --example file_discovery
+cargo run --example file_discovery -- /path/to/scan
+```
+
+**Run examples with Qdrant:**
+
+```bash
+make qdrant-start  # Start Qdrant first
+cargo run --example basic_usage -- /path/to/index
+cargo run --example multi_collection_search
+```
+
 ## Usage
 
 ### Index Command
