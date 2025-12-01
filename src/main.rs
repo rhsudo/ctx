@@ -5,10 +5,11 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 use indexer::cli::{Cli, Commands, ConfigAction, PipelineType};
 use indexer::config::{Config, InitOptions};
 use indexer::debug::DebugEngine;
+use indexer::eval::{EvalSample, EvalSet, RagasEvaluator};
 use indexer::indexer::{FileWatcher, IndexingPipeline, SwiftidePipeline, WatchEvent};
 use indexer::logs::LogAnalysisEngine;
 use indexer::mcp::McpServer;
-use indexer::search::{format_results, SearchEngine};
+use indexer::search::{format_results, ReasoningPipeline, SearchEngine};
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -350,6 +351,223 @@ async fn main() -> Result<()> {
             println!("\n✓ Configuration initialized successfully!");
         }
 
+        Commands::Eval {
+            eval_set,
+            index,
+            record,
+            question,
+            ground_truth,
+            json,
+            export,
+            fastembed,
+        } => {
+            // Check if chat is configured
+            if !config.is_chat_configured() {
+                anyhow::bail!(
+                    "Eval command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                );
+            }
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            let chat_config = config.chat.clone().unwrap();
+
+            if record {
+                // Record a new ground truth sample
+                let q = question.ok_or_else(|| {
+                    anyhow::anyhow!("--question is required when recording a sample")
+                })?;
+
+                let search_engine = Arc::new(if fastembed {
+                    SearchEngine::new_with_fastembed_override(config.clone()).await?
+                } else {
+                    SearchEngine::new(config.clone()).await?
+                });
+
+                // Search for context
+                let results = search_engine.search(&index_name, &q, 10).await?;
+                let context: Vec<String> = results
+                    .iter()
+                    .map(|r| format!("{}:{}-{}\n{}", r.file_path, r.start_line, r.end_line, r.content))
+                    .collect();
+
+                let sample = EvalSample {
+                    question: q,
+                    ground_truth,
+                    context,
+                    answer: None,
+                };
+
+                // Add to eval set or create new one
+                let eval_path = eval_set.unwrap_or_else(|| std::path::PathBuf::from("eval_set.json"));
+                let mut set = if eval_path.exists() {
+                    EvalSet::load(&eval_path)?
+                } else {
+                    EvalSet::new(&index_name)
+                };
+
+                set.add_sample(sample);
+                set.save(&eval_path)?;
+                println!("✓ Sample recorded to {}", eval_path.display());
+            } else {
+                // Run evaluation
+                let eval_path = eval_set.ok_or_else(|| {
+                    anyhow::anyhow!("--eval-set is required to run evaluation")
+                })?;
+
+                if !eval_path.exists() {
+                    anyhow::bail!("Evaluation set not found: {}", eval_path.display());
+                }
+
+                let set = EvalSet::load(&eval_path)?;
+                let evaluator = RagasEvaluator::new(&chat_config)?;
+
+                if !json {
+                    eprintln!(
+                        "📊 Evaluating {} samples from '{}'...\n",
+                        set.samples.len(),
+                        set.name
+                    );
+                }
+
+                // Run evaluation with answer generation
+                let search_engine = Arc::new(if fastembed {
+                    SearchEngine::new_with_fastembed_override(config.clone()).await?
+                } else {
+                    SearchEngine::new(config.clone()).await?
+                });
+
+                let reasoning_pipeline = ReasoningPipeline::new(
+                    chat_config.clone(),
+                    config.reasoning.clone(),
+                    search_engine,
+                    index_name,
+                )?;
+
+                // Generate answers for samples that don't have them
+                let mut samples_with_answers: Vec<EvalSample> = Vec::new();
+                for sample in &set.samples {
+                    let mut s = sample.clone();
+                    if s.answer.is_none() {
+                        let answer = reasoning_pipeline
+                            .reason(&s.question, false, false, 10)
+                            .await?;
+                        s.answer = Some(answer.answer);
+                        s.context = answer
+                            .context
+                            .iter()
+                            .map(|r| format!("{}:{}\n{}", r.file_path, r.start_line, r.content))
+                            .collect();
+                    }
+                    samples_with_answers.push(s);
+                }
+
+                let (results, aggregate) = evaluator.evaluate_batch(&samples_with_answers).await
+                    .map(|results| {
+                        let n = results.len() as f64;
+                        let aggregate = indexer::eval::EvalMetrics {
+                            context_relevance: results.iter().map(|r| r.metrics.context_relevance).sum::<f64>() / n,
+                            faithfulness: results.iter().map(|r| r.metrics.faithfulness).sum::<f64>() / n,
+                            answer_relevance: results.iter().map(|r| r.metrics.answer_relevance).sum::<f64>() / n,
+                            overall: results.iter().map(|r| r.metrics.overall).sum::<f64>() / n,
+                        };
+                        (results, aggregate)
+                    })?;
+
+                if let Some(export_path) = export {
+                    let ragas_json = RagasEvaluator::export_ragas_json(&results)?;
+                    std::fs::write(&export_path, ragas_json)?;
+                    println!("✓ Results exported to {}", export_path.display());
+                }
+
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                        "results": results,
+                        "aggregate": aggregate
+                    }))?);
+                } else {
+                    print_eval_results(&results, &aggregate);
+                }
+            }
+        }
+
+        Commands::Ask {
+            question,
+            index,
+            limit,
+            hyde,
+            expand,
+            no_reasoning,
+            json,
+            fastembed,
+        } => {
+            // Check if chat is configured (required for reasoning)
+            if !no_reasoning && !config.is_chat_configured() {
+                anyhow::bail!(
+                    "Ask command requires chat configuration. Run `indexer init` or add [chat] section to config, or use --no-reasoning for raw search."
+                );
+            }
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            if !json {
+                eprintln!("🔍 Searching index '{}' for: {}\n", index_name, question);
+            }
+
+            let search_engine = Arc::new(if fastembed {
+                SearchEngine::new_with_fastembed_override(config.clone()).await?
+            } else {
+                SearchEngine::new(config.clone()).await?
+            });
+
+            if no_reasoning {
+                // Raw search mode
+                let results = search_engine.search(&index_name, &question, limit).await?;
+
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&results)?);
+                } else if results.is_empty() {
+                    println!("No results found for: {}", question);
+                } else {
+                    println!("Found {} results:\n", results.len());
+                    print!("{}", format_results(&results));
+                }
+            } else {
+                // Use reasoning pipeline
+                let chat_config = config.chat.clone().unwrap();
+                let reasoning_config = config.reasoning.clone();
+
+                // Override settings from CLI flags
+                let use_hyde = hyde || config.query.advanced.hyde;
+                let use_expand = expand || config.query.advanced.subquestions;
+
+                let pipeline = ReasoningPipeline::new(
+                    chat_config,
+                    reasoning_config,
+                    search_engine,
+                    index_name,
+                )?;
+
+                let answer = pipeline.reason(&question, use_hyde, use_expand, limit).await?;
+
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&answer)?);
+                } else {
+                    print_reasoning_answer(&answer);
+                }
+            }
+        }
+
         Commands::Debug {
             description,
             file,
@@ -689,6 +907,83 @@ fn print_log_analysis(analysis: &indexer::logs::LogAnalysis) {
             if !step.rationale.is_empty() {
                 println!("   {}", step.rationale.dimmed());
             }
+        }
+    }
+
+    println!("\n{}", "═".repeat(60).bright_blue());
+}
+
+/// Print evaluation results in a human-readable format
+fn print_eval_results(results: &[indexer::eval::EvalResult], aggregate: &indexer::eval::EvalMetrics) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!("{}", " Evaluation Results ".bright_blue().bold());
+    println!("{}", "═".repeat(60).bright_blue());
+
+    // Print individual results
+    for (i, result) in results.iter().enumerate() {
+        println!("\n{}. {}", i + 1, result.sample.question.bold());
+        println!("   Context Relevance: {:.1}%", result.metrics.context_relevance * 100.0);
+        println!("   Faithfulness:      {:.1}%", result.metrics.faithfulness * 100.0);
+        println!("   Answer Relevance:  {:.1}%", result.metrics.answer_relevance * 100.0);
+        println!("   Overall:           {:.1}%", result.metrics.overall * 100.0);
+    }
+
+    // Print aggregate metrics
+    println!("\n{}", "─".repeat(60));
+    println!("{}", "Aggregate Metrics".bold().underline());
+    println!("Context Relevance: {:.1}%", aggregate.context_relevance * 100.0);
+    println!("Faithfulness:      {:.1}%", aggregate.faithfulness * 100.0);
+    println!("Answer Relevance:  {:.1}%", aggregate.answer_relevance * 100.0);
+    println!("{}: {:.1}%", "Overall".bold(), aggregate.overall * 100.0);
+
+    println!("\n{}", "═".repeat(60).bright_blue());
+}
+
+/// Print reasoning answer in a human-readable format
+fn print_reasoning_answer(answer: &indexer::search::ReasoningAnswer) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!("{}", " Answer ".bright_blue().bold());
+    println!("{}", "═".repeat(60).bright_blue());
+
+    // Answer
+    println!("\n{}", answer.answer);
+
+    // Sub-questions (if any)
+    if !answer.sub_questions.is_empty() {
+        println!("\n{}", "Sub-questions explored".bold().underline());
+        for (i, q) in answer.sub_questions.iter().enumerate() {
+            println!("{}. {}", i + 1, q.dimmed());
+        }
+    }
+
+    // HyDE info
+    if answer.used_hyde {
+        println!("\n{}", "HyDE".bold().underline());
+        if let Some(ref doc) = answer.hypothetical_doc {
+            let preview: String = doc.chars().take(200).collect();
+            println!("{}", format!("Generated hypothetical code for retrieval: {}...", preview).dimmed());
+        }
+    }
+
+    // Context sources
+    if !answer.context.is_empty() {
+        println!("\n{}", "Sources".bold().underline());
+        for (i, result) in answer.context.iter().take(5).enumerate() {
+            println!(
+                "{}. {}:{}-{} [score: {:.3}]",
+                i + 1,
+                result.file_path.cyan(),
+                result.start_line,
+                result.end_line,
+                result.score
+            );
+        }
+        if answer.context.len() > 5 {
+            println!("   ... and {} more sources", answer.context.len() - 5);
         }
     }
 

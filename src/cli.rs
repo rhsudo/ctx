@@ -165,6 +165,40 @@ pub enum Commands {
         output: PathBuf,
     },
 
+    /// Ask a question about the codebase and get an AI-generated answer
+    Ask {
+        /// The question to ask about the codebase
+        question: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Maximum number of code chunks to retrieve for context
+        #[arg(short, long, default_value = "10")]
+        limit: usize,
+
+        /// Enable HyDE (Hypothetical Document Embeddings) for better retrieval
+        #[arg(long)]
+        hyde: bool,
+
+        /// Enable sub-question generation for complex queries
+        #[arg(long)]
+        expand: bool,
+
+        /// Skip LLM reasoning and return raw search results
+        #[arg(long)]
+        no_reasoning: bool,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+
+        /// Use FastEmbed for local embedding generation (opt-in)
+        #[arg(long)]
+        fastembed: bool,
+    },
+
     /// Debug an issue by analyzing error messages or symptoms
     Debug {
         /// Description of the issue or symptom (e.g., "users getting 401 after login")
@@ -188,6 +222,41 @@ pub enum Commands {
         json: bool,
 
         /// Use FastEmbed for local embedding generation (opt-in)
+        #[arg(long)]
+        fastembed: bool,
+    },
+
+    /// Evaluate RAG quality using RAGAS metrics
+    Eval {
+        /// Path to evaluation set JSON file
+        #[arg(short, long)]
+        eval_set: Option<PathBuf>,
+
+        /// Index name to evaluate against (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Record a new ground truth sample
+        #[arg(long)]
+        record: bool,
+
+        /// Question to record (with --record)
+        #[arg(long)]
+        question: Option<String>,
+
+        /// Ground truth answer (with --record)
+        #[arg(long)]
+        ground_truth: Option<String>,
+
+        /// Output results as JSON
+        #[arg(long)]
+        json: bool,
+
+        /// Export results in RAGAS-compatible format
+        #[arg(long)]
+        export: Option<PathBuf>,
+
+        /// Use FastEmbed for local embedding generation
         #[arg(long)]
         fastembed: bool,
     },

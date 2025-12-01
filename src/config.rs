@@ -26,6 +26,9 @@ pub struct Config {
     pub query: QueryConfig,
 
     #[serde(default)]
+    pub reasoning: ReasoningConfig,
+
+    #[serde(default)]
     pub mcp: McpConfig,
 
     #[serde(default)]
@@ -40,6 +43,7 @@ impl Default for Config {
             chat: None,
             qdrant: QdrantConfig::default(),
             query: QueryConfig::default(),
+            reasoning: ReasoningConfig::default(),
             mcp: McpConfig::default(),
             logs: LogsConfig::default(),
         }
@@ -92,6 +96,16 @@ pub struct AdvancedIndexingConfig {
     /// Enable sparse embeddings for hybrid search (Phase 2)
     #[serde(default)]
     pub sparse_embeddings: bool,
+
+    /// Enable LLM-generated Q&A pairs as metadata (Phase 3, requires LLM at index time)
+    /// Creates question-answer pairs for each chunk to improve retrieval
+    #[serde(default)]
+    pub metadata_qa: bool,
+
+    /// Enable LLM-generated keywords as metadata (Phase 3, requires LLM at index time)
+    /// Extracts searchable keywords from each chunk
+    #[serde(default)]
+    pub metadata_keywords: bool,
 }
 
 impl Default for AdvancedIndexingConfig {
@@ -102,6 +116,8 @@ impl Default for AdvancedIndexingConfig {
             generate_outline: true,
             outline_min_file_size: default_outline_min_size(),
             sparse_embeddings: false,
+            metadata_qa: false,
+            metadata_keywords: false,
         }
     }
 }
@@ -305,14 +321,93 @@ pub struct QueryConfig {
     /// Requires sparse_embeddings to be enabled during indexing
     #[serde(default)]
     pub hybrid_search: bool,
+
+    /// Advanced query transformations configuration (Phase 3)
+    #[serde(default)]
+    pub advanced: AdvancedQueryConfig,
+}
+
+/// Advanced query transformation features (Phase 3)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdvancedQueryConfig {
+    /// Enable sub-question generation for complex queries (requires LLM)
+    /// Breaks down complex questions into simpler sub-queries
+    #[serde(default)]
+    pub subquestions: bool,
+
+    /// Enable HyDE (Hypothetical Document Embeddings) transformation (requires LLM)
+    /// Generates hypothetical code snippets to improve retrieval
+    #[serde(default)]
+    pub hyde: bool,
+
+    /// Enable response summarization (requires LLM)
+    /// Summarizes retrieved context before answering
+    #[serde(default)]
+    pub summarize_context: bool,
+}
+
+impl Default for AdvancedQueryConfig {
+    fn default() -> Self {
+        Self {
+            subquestions: false,
+            hyde: false,
+            summarize_context: false,
+        }
+    }
 }
 
 impl Default for QueryConfig {
     fn default() -> Self {
         Self {
             hybrid_search: false,
+            advanced: AdvancedQueryConfig::default(),
         }
     }
+}
+
+/// RAG reasoning pipeline configuration (Phase 4)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReasoningConfig {
+    /// Enable RAG answer generation for ask_codebase
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// Model to use for reasoning/answer generation
+    /// If not set, uses the chat model
+    #[serde(default)]
+    pub prompt_model: Option<String>,
+
+    /// Maximum number of context chunks to include in reasoning
+    #[serde(default = "default_max_context_chunks")]
+    pub max_context_chunks: usize,
+
+    /// Maximum token budget for context (approximate)
+    #[serde(default = "default_max_context_tokens")]
+    pub max_context_tokens: usize,
+
+    /// Custom system prompt for answer generation
+    #[serde(default)]
+    pub system_prompt: Option<String>,
+}
+
+impl Default for ReasoningConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            prompt_model: None,
+            max_context_chunks: default_max_context_chunks(),
+            max_context_tokens: default_max_context_tokens(),
+            system_prompt: None,
+        }
+    }
+}
+
+fn default_max_context_chunks() -> usize {
+    10
+}
+
+fn default_max_context_tokens() -> usize {
+    8000
 }
 
 impl Default for QdrantConfig {

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use crate::config::Config;
 use crate::debug::DebugEngine;
 use crate::logs::{LogAnalysisEngine, LogParser};
-use crate::search::{CollectionType, QueryContext, SearchEngine};
+use crate::search::{CollectionType, QueryContext, ReasoningPipeline, SearchEngine};
 
 use super::query::QueryEngine;
 
@@ -73,10 +73,12 @@ impl McpServer {
 struct McpHandler {
     search_engine: Arc<SearchEngine>,
     query_engine: Option<Arc<QueryEngine>>,
+    reasoning_pipeline: Option<Arc<ReasoningPipeline>>,
     debug_engine: Option<Arc<DebugEngine>>,
     log_analysis_engine: Option<Arc<LogAnalysisEngine>>,
     log_parser: Arc<LogParser>,
     index_name: String,
+    config: Config,
 }
 
 impl McpHandler {
@@ -84,11 +86,17 @@ impl McpHandler {
         let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
         let log_parser = Arc::new(LogParser::default());
 
-        // Create QueryEngine, DebugEngine, and LogAnalysisEngine if chat is configured
-        let (query_engine, debug_engine, log_analysis_engine) = if config.is_chat_configured() {
+        // Create QueryEngine, ReasoningPipeline, DebugEngine, and LogAnalysisEngine if chat is configured
+        let (query_engine, reasoning_pipeline, debug_engine, log_analysis_engine) = if config.is_chat_configured() {
             let chat_config = config.chat.clone().unwrap();
             let query = Some(Arc::new(QueryEngine::new(
                 chat_config.clone(),
+                search_engine.clone(),
+                index_name.clone(),
+            )?));
+            let reasoning = Some(Arc::new(ReasoningPipeline::new(
+                chat_config.clone(),
+                config.reasoning.clone(),
                 search_engine.clone(),
                 index_name.clone(),
             )?));
@@ -102,18 +110,20 @@ impl McpHandler {
                 search_engine.clone(),
                 vec![index_name.clone()],
             )?));
-            (query, debug, log_analysis)
+            (query, reasoning, debug, log_analysis)
         } else {
-            (None, None, None)
+            (None, None, None, None)
         };
 
         Ok(Self {
             search_engine,
             query_engine,
+            reasoning_pipeline,
             debug_engine,
             log_analysis_engine,
             log_parser,
             index_name,
+            config,
         })
     }
 
@@ -219,6 +229,18 @@ impl McpHandler {
                         "question": {
                             "type": "string",
                             "description": "The question to ask about the codebase"
+                        },
+                        "hyde": {
+                            "type": "boolean",
+                            "description": "Enable HyDE (Hypothetical Document Embeddings) for improved retrieval (default: false)"
+                        },
+                        "expand": {
+                            "type": "boolean",
+                            "description": "Enable sub-question generation for complex queries (default: false)"
+                        },
+                        "use_reasoning_pipeline": {
+                            "type": "boolean",
+                            "description": "Use the direct reasoning pipeline instead of tool-based search (default: false)"
                         }
                     },
                     "required": ["question"]
@@ -394,6 +416,48 @@ impl McpHandler {
             .and_then(|v| v.as_str())
             .ok_or_else(|| McpError::invalid_params("Missing required parameter: question", None))?;
 
+        let use_hyde = args.get("hyde").and_then(|v| v.as_bool()).unwrap_or(false)
+            || self.config.query.advanced.hyde;
+        let use_expand = args.get("expand").and_then(|v| v.as_bool()).unwrap_or(false)
+            || self.config.query.advanced.subquestions;
+        let use_reasoning_pipeline = args
+            .get("use_reasoning_pipeline")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+            || self.config.reasoning.enabled;
+
+        // Use reasoning pipeline if requested or if HyDE/expand are enabled
+        if use_reasoning_pipeline || use_hyde || use_expand {
+            let reasoning_pipeline = self.reasoning_pipeline.as_ref().ok_or_else(|| {
+                McpError::internal_error(
+                    "Reasoning pipeline is not available: chat model not configured. Add [chat] section to config.",
+                    None,
+                )
+            })?;
+
+            let limit = self.config.reasoning.max_context_chunks;
+            let answer = reasoning_pipeline
+                .reason(question, use_hyde, use_expand, limit)
+                .await
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+            return Ok(json!({
+                "answer": answer.answer,
+                "sub_questions": answer.sub_questions,
+                "used_hyde": answer.used_hyde,
+                "hypothetical_doc": answer.hypothetical_doc,
+                "references": answer.context.iter().map(|r| json!({
+                    "file_path": r.file_path,
+                    "start_line": r.start_line,
+                    "end_line": r.end_line,
+                    "content": r.content,
+                    "language": r.language,
+                    "score": r.score
+                })).collect::<Vec<_>>()
+            }));
+        }
+
+        // Use legacy query engine (tool-based search)
         let query_engine = self.query_engine.as_ref().ok_or_else(|| {
             McpError::internal_error(
                 "ask_codebase is not available: chat model not configured. Add [chat] section to config.",

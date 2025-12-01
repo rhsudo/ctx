@@ -3,6 +3,7 @@
 //! This module provides search functionality using Swiftide's query pipeline
 //! for consistent embedding handling between indexing and querying.
 
+mod reasoning;
 mod strategy;
 mod swiftide_search;
 
@@ -16,6 +17,9 @@ pub use strategy::{
 
 // Re-export SwiftideSearchEngine as the primary search engine
 pub use swiftide_search::SwiftideSearchEngine;
+
+// Re-export reasoning pipeline (Phase 3/4)
+pub use reasoning::{ReasoningAnswer, ReasoningPipeline, TransformedQuery};
 
 /// A search result with metadata and score
 #[derive(Debug, Clone, Serialize, Deserialize)]

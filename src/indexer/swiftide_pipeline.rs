@@ -194,15 +194,38 @@ impl SwiftidePipeline {
 
         // Log which advanced features are enabled
         tracing::info!(
-            "Advanced indexing: code_chunking={}, refs_defs={}, outline={}, sparse={}",
+            "Advanced indexing: code_chunking={}, refs_defs={}, outline={}, sparse={}, metadata_qa={}, metadata_keywords={}",
             advanced.code_chunking,
             advanced.extract_refs_defs,
             advanced.generate_outline,
-            advanced.sparse_embeddings
+            advanced.sparse_embeddings,
+            advanced.metadata_qa,
+            advanced.metadata_keywords
         );
+
+        // Note: metadata_qa and metadata_keywords require LLM at index time
+        // These are opt-in features that require chat configuration
+        if advanced.metadata_qa || advanced.metadata_keywords {
+            tracing::info!(
+                "LLM metadata features enabled (metadata_qa={}, metadata_keywords={}). \
+                These require an LLM client during indexing.",
+                advanced.metadata_qa,
+                advanced.metadata_keywords
+            );
+            // TODO: Integrate Swiftide's MetadataQACode and MetadataKeywords transformers
+            // when they become available, or implement custom LLM-based transformers
+        }
 
         // Start with file loader
         let pipeline = indexing::Pipeline::from_loader(FileLoader::new(root));
+
+        // Extract file-level outline BEFORE chunking (needs full file)
+        let pipeline = if advanced.generate_outline {
+            let min_size = advanced.outline_min_file_size;
+            pipeline.then(OutlineExtractor::new(min_size))
+        } else {
+            pipeline
+        };
 
         // Apply chunking strategy based on configuration
         // We use a custom chunker that selects ChunkCode or ChunkText per file
@@ -212,22 +235,20 @@ impl SwiftidePipeline {
             pipeline.then_chunk(ChunkText::from_max_characters(chunk_size))
         };
 
+        // Log and filter out errors from chunking - don't abort the pipeline for one bad file
+        let pipeline = pipeline
+            .log_errors()
+            .filter_errors();
+
         // Track chunks
         let pipeline = pipeline.then(move |node| {
             chunks_counter.fetch_add(1, Ordering::Relaxed);
             Ok(node)
         });
 
-        // Add metadata extractors if enabled (Phase 1)
+        // Add refs/defs extraction after chunking (works on code fragments)
         let pipeline = if advanced.extract_refs_defs {
             pipeline.then(MetadataExtractor::new())
-        } else {
-            pipeline
-        };
-
-        let pipeline = if advanced.generate_outline {
-            let min_size = advanced.outline_min_file_size;
-            pipeline.then(OutlineExtractor::new(min_size))
         } else {
             pipeline
         };
@@ -341,27 +362,42 @@ impl ChunkerTransformer for AdaptiveCodeChunker {
     async fn transform_node(&self, node: Node) -> IndexingStream {
         // Detect language from file path
         if let Some(lang) = detect_language(&node.path) {
-            // Use ChunkCode for supported languages
-            match ChunkCode::try_for_language_and_chunk_size(lang, 200..self.chunk_size) {
-                Ok(chunker) => {
-                    tracing::debug!(
-                        "Using AST-based chunking for {} ({})",
-                        node.path.display(),
-                        lang
-                    );
-                    return chunker.transform_node(node).await;
+            // Check if file content looks valid for AST parsing
+            // Skip AST chunking for very small files or files that might cause issues
+            let content = &node.chunk;
+            let should_try_ast = content.len() >= 10 && !content.trim().is_empty();
+
+            if should_try_ast {
+                // Use ChunkCode for supported languages
+                match ChunkCode::try_for_language_and_chunk_size(lang, 200..self.chunk_size) {
+                    Ok(chunker) => {
+                        tracing::debug!(
+                            "Using AST-based chunking for {} ({})",
+                            node.path.display(),
+                            lang
+                        );
+                        // Note: If AST chunking fails mid-stream, the error will propagate.
+                        // This is acceptable - we handle setup failures, runtime failures
+                        // indicate genuine issues that should be reported.
+                        return chunker.transform_node(node).await;
+                    }
+                    Err(e) => {
+                        tracing::debug!(
+                            "Failed to create ChunkCode for {}: {}, falling back to text chunking",
+                            node.path.display(),
+                            e
+                        );
+                    }
                 }
-                Err(e) => {
-                    tracing::warn!(
-                        "Failed to create ChunkCode for {}: {}, falling back to text chunking",
-                        node.path.display(),
-                        e
-                    );
-                }
+            } else {
+                tracing::debug!(
+                    "Skipping AST chunking for {} (content too small or empty)",
+                    node.path.display()
+                );
             }
         }
 
-        // Fall back to text chunking for unsupported languages
+        // Fall back to text chunking for unsupported languages or failed AST setup
         tracing::debug!("Using text chunking for {}", node.path.display());
         ChunkText::from_max_characters(self.chunk_size)
             .transform_node(node)
@@ -392,7 +428,18 @@ impl Transformer for MetadataExtractor {
         if let Some(lang) = detect_language(&node.path) {
             match MetadataRefsDefsCode::try_from_language(lang) {
                 Ok(extractor) => {
-                    return extractor.transform_node(node).await;
+                    // Try extraction, but return node unchanged on error
+                    match extractor.transform_node(node.clone()).await {
+                        Ok(transformed) => return Ok(transformed),
+                        Err(e) => {
+                            tracing::warn!(
+                                "Refs/defs extraction failed for {}: {}, continuing without metadata",
+                                node.path.display(),
+                                e
+                            );
+                            return Ok(node);
+                        }
+                    }
                 }
                 Err(e) => {
                     tracing::debug!(
@@ -438,7 +485,18 @@ impl Transformer for OutlineExtractor {
         if let Some(lang) = detect_language(&node.path) {
             match OutlineCodeTreeSitter::try_for_language(lang, Some(self.min_file_size)) {
                 Ok(outliner) => {
-                    return outliner.transform_node(node).await;
+                    // Try outline extraction, but return node unchanged on error
+                    match outliner.transform_node(node.clone()).await {
+                        Ok(transformed) => return Ok(transformed),
+                        Err(e) => {
+                            tracing::warn!(
+                                "Outline extraction failed for {}: {}, continuing without outline",
+                                node.path.display(),
+                                e
+                            );
+                            return Ok(node);
+                        }
+                    }
                 }
                 Err(e) => {
                     tracing::debug!(

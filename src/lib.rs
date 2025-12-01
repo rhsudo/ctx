@@ -29,6 +29,7 @@
 pub mod cli;
 pub mod config;
 pub mod debug;
+pub mod eval;
 pub mod indexer;
 pub mod logs;
 pub mod mcp;

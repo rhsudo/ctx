@@ -6,11 +6,14 @@ A fast, efficient codebase indexing tool with MCP server for LLM integration.
 
 - **Semantic Search**: Index your codebase and search using natural language queries
 - **Smart Chunking**: Swiftide-powered semantic chunking for better code understanding
+- **RAG Reasoning**: Ask questions about your codebase and get AI-generated answers with code citations
+- **HyDE & Sub-questions**: Advanced query transformations for better retrieval
 - **MCP Server**: Expose search capabilities to LLMs via the Model Context Protocol
 - **Multiple Transports**: Support for stdio and SSE transports
 - **Local & Cloud Embeddings**: Works with OpenAI, FastEmbed (local), or any OpenAI-compatible endpoint
 - **Configurable**: TOML configuration for customizing indexing behavior
 - **Pipeline Selection**: Choose between streaming (Swiftide) or primitive (line-based) indexing
+- **RAG Evaluation**: RAGAS-style metrics for benchmarking RAG quality
 
 ## Prerequisites
 
@@ -171,6 +174,94 @@ Options:
   -v, --verbose        Enable verbose output
 ```
 
+### Ask Command
+
+Ask natural language questions about your codebase and get AI-generated answers with code citations.
+
+```bash
+indexer ask <QUESTION> [OPTIONS]
+
+Arguments:
+  <QUESTION>           The question to ask about the codebase
+
+Options:
+  -i, --index <NAME>   Index name to search (defaults to current directory)
+  -l, --limit <N>      Maximum context chunks (default: 10)
+      --hyde           Enable HyDE for improved retrieval
+      --expand         Enable sub-question generation for complex queries
+      --no-reasoning   Skip LLM reasoning, return raw search results
+      --fastembed      Use FastEmbed for local embedding generation
+      --json           Output as JSON
+  -c, --config <FILE>  Path to configuration file
+  -v, --verbose        Enable verbose output
+```
+
+**Examples:**
+
+```bash
+# Ask a simple question
+indexer ask "How does authentication work?"
+
+# Use HyDE for better retrieval on conceptual questions
+indexer ask "What design patterns are used for data access?" --hyde
+
+# Break down complex questions into sub-questions
+indexer ask "Explain the full request lifecycle from HTTP to database" --expand
+
+# Get JSON output with all metadata
+indexer ask "Where are user passwords validated?" --json
+
+# Raw search mode (skip LLM answer generation)
+indexer ask "error handling" --no-reasoning
+```
+
+**Output includes:**
+- AI-generated answer based on retrieved code
+- Sub-questions explored (if `--expand` enabled)
+- HyDE information (if `--hyde` enabled)
+- Source code references with file paths and line numbers
+
+### Eval Command
+
+Evaluate RAG quality using RAGAS-style metrics (context relevance, faithfulness, answer relevance).
+
+```bash
+indexer eval [OPTIONS]
+
+Options:
+  -e, --eval-set <FILE>  Path to evaluation set JSON file
+  -i, --index <NAME>     Index name to evaluate against
+      --record           Record a new ground truth sample
+      --question <Q>     Question to record (with --record)
+      --ground-truth <A> Ground truth answer (with --record)
+      --fastembed        Use FastEmbed for local embedding generation
+      --json             Output results as JSON
+      --export <FILE>    Export results in RAGAS-compatible format
+  -c, --config <FILE>    Path to configuration file
+  -v, --verbose          Enable verbose output
+```
+
+**Examples:**
+
+```bash
+# Record a ground truth sample
+indexer eval --record --question "How does auth work?" --ground-truth "JWT tokens with bcrypt"
+
+# Run evaluation on a set
+indexer eval --eval-set eval_set.json
+
+# Export results for external analysis
+indexer eval --eval-set eval_set.json --export ragas_results.json
+
+# Get JSON output
+indexer eval --eval-set eval_set.json --json
+```
+
+**Evaluation metrics:**
+- **Context Relevance**: Are retrieved chunks relevant to the question?
+- **Faithfulness**: Is the answer grounded in the context?
+- **Answer Relevance**: Does the answer address the question?
+
 ### Debug Command
 
 Analyze error messages, stack traces, or symptom descriptions to identify root causes in your codebase.
@@ -316,6 +407,35 @@ collection_prefix = "indexer"
 [mcp]
 transport = "stdio"
 sse_port = 8080
+
+# Chat/LLM configuration (required for ask, debug, analyze, eval)
+[chat]
+model = "gpt-4o-mini"
+# api_base = "http://localhost:11434/v1"  # For Ollama
+# api_key = "ollama"
+max_iterations = 3
+
+# Advanced query transformations (Phase 3)
+[query.advanced]
+subquestions = false  # Enable sub-question generation
+hyde = false          # Enable HyDE transformation
+summarize_context = false  # Enable context summarization
+
+# RAG reasoning pipeline (Phase 4)
+[reasoning]
+enabled = false           # Enable by default for ask_codebase
+prompt_model = "gpt-4o"   # Model for answer generation (defaults to chat model)
+max_context_chunks = 10   # Maximum chunks to include in context
+max_context_tokens = 8000 # Token budget for context
+
+# Advanced indexing features
+[indexing.advanced]
+code_chunking = true      # AST-based code chunking
+extract_refs_defs = true  # Extract function/class references
+generate_outline = true   # Generate code outlines
+sparse_embeddings = false # Enable hybrid search
+metadata_qa = false       # LLM-generated Q&A pairs (requires LLM at index time)
+metadata_keywords = false # LLM-generated keywords (requires LLM at index time)
 ```
 
 ### Embedding Providers
@@ -422,6 +542,22 @@ List all indexed files, optionally filtered by pattern.
 - `pattern` (optional): Glob pattern to filter files (e.g., `*.rs`, `**/test/**`)
 
 **Returns:** Array of file paths.
+
+### ask_codebase
+
+Ask a natural language question about the codebase and receive an AI-generated answer with code citations.
+
+**Parameters:**
+- `question` (required): The question to ask about the codebase
+- `hyde` (optional): Enable HyDE for improved retrieval (default: false)
+- `expand` (optional): Enable sub-question generation (default: false)
+- `use_reasoning_pipeline` (optional): Use direct reasoning pipeline (default: false)
+
+**Returns:** Structured response including:
+- `answer`: AI-generated answer to the question
+- `sub_questions`: Sub-questions explored (if expand enabled)
+- `used_hyde`: Whether HyDE was used
+- `references`: Code references with file paths, line numbers, and content
 
 ### debug_issue
 

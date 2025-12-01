@@ -12,7 +12,7 @@
 //! cargo run --example config_management
 //! ```
 
-use indexer::config::{Config, EmbeddingConfig, IndexingConfig};
+use indexer::config::Config;
 
 fn main() -> anyhow::Result<()> {
     println!("=== Configuration Management Example ===\n");
@@ -30,18 +30,14 @@ fn main() -> anyhow::Result<()> {
     // Example 2: Custom configuration
     println!("2. Custom configuration for local Ollama:");
     let mut custom_config = Config::default();
-    custom_config.embedding = EmbeddingConfig {
-        model: "nomic-embed-text".to_string(),
-        api_base: Some("http://localhost:11434/v1".to_string()),
-        api_key: Some("ollama".to_string()),
-        vector_size: 768,
-    };
-    custom_config.indexing = IndexingConfig {
-        chunk_size: 500,
-        chunk_overlap: 100,
-        file_patterns: vec!["*.rs".to_string(), "*.py".to_string()],
-        ignore_patterns: vec!["target/".to_string(), ".git/".to_string()],
-    };
+    custom_config.embedding.model = "nomic-embed-text".to_string();
+    custom_config.embedding.api_base = Some("http://localhost:11434/v1".to_string());
+    custom_config.embedding.api_key = Some("ollama".to_string());
+    custom_config.embedding.vector_size = 768;
+    custom_config.indexing.chunk_size = 500;
+    custom_config.indexing.chunk_overlap = 100;
+    custom_config.indexing.file_patterns = vec!["*.rs".to_string(), "*.py".to_string()];
+    custom_config.indexing.ignore_patterns = vec!["target/".to_string(), ".git/".to_string()];
 
     println!("  Embedding model: {}", custom_config.embedding.model);
     println!("  API base: {:?}", custom_config.embedding.api_base);
