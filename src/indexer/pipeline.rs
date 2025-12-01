@@ -1,0 +1,366 @@
+use anyhow::Result;
+use async_openai::{
+    config::OpenAIConfig,
+    types::{CreateEmbeddingRequestArgs, EmbeddingInput},
+    Client,
+};
+use indicatif::{ProgressBar, ProgressStyle};
+use qdrant_client::qdrant::{
+    Condition, CreateCollectionBuilder, DeletePointsBuilder, Distance, Filter, PointStruct,
+    UpsertPointsBuilder, VectorParamsBuilder,
+};
+use qdrant_client::Qdrant;
+use std::path::Path;
+use std::time::Instant;
+
+use crate::config::Config;
+
+use super::{ChunkMetadata, FileDiscovery, IndexingSummary};
+
+/// Handles the indexing pipeline
+pub struct IndexingPipeline {
+    config: Config,
+}
+
+impl IndexingPipeline {
+    pub fn new(config: Config) -> Self {
+        Self { config }
+    }
+
+    /// Create OpenAI client with custom configuration
+    fn create_openai_client(&self) -> Client<OpenAIConfig> {
+        let mut config_builder = OpenAIConfig::default();
+
+        // Set custom API base if configured
+        if let Some(ref api_base) = self.config.embedding.api_base {
+            config_builder = config_builder.with_api_base(api_base);
+        }
+
+        // Set custom API key if configured
+        if let Some(ref api_key) = self.config.embedding.api_key {
+            config_builder = config_builder.with_api_key(api_key);
+        }
+
+        Client::with_config(config_builder)
+    }
+
+    /// Index a directory and store vectors in Qdrant
+    pub async fn index(&self, root: &Path, index_name: &str, force: bool) -> Result<IndexingSummary> {
+        let start = Instant::now();
+
+        // Discover files
+        let discovery = FileDiscovery::new(self.config.indexing.clone());
+        let files = discovery.discover(root)?;
+
+        if files.is_empty() {
+            return Ok(IndexingSummary {
+                files_processed: 0,
+                chunks_created: 0,
+                errors: vec!["No files found to index".to_string()],
+                duration_secs: start.elapsed().as_secs_f64(),
+            });
+        }
+
+        // Set up progress bar
+        let progress = ProgressBar::new(files.len() as u64);
+        progress.set_style(
+            ProgressStyle::default_bar()
+                .template("{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} files ({eta})")?
+                .progress_chars("#>-"),
+        );
+
+        // Set up Qdrant client
+        let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
+        let qdrant_client = Qdrant::from_url(&self.config.qdrant.url).build()?;
+
+        // Create or recreate collection
+        self.ensure_collection(&qdrant_client, &collection_name, force)
+            .await?;
+
+        // Set up OpenAI-compatible client for embeddings
+        let openai_client = self.create_openai_client();
+
+        // Log embedding configuration
+        if let Some(ref api_base) = self.config.embedding.api_base {
+            tracing::info!("Using custom embedding endpoint: {}", api_base);
+        }
+        tracing::info!(
+            "Using embedding model: {} (vector size: {})",
+            self.config.embedding.model,
+            self.config.embedding.vector_size
+        );
+
+        // Process files
+        let mut errors = Vec::new();
+        let mut chunks_created = 0u64;
+
+        for file in &files {
+            match self
+                .process_file(file, &openai_client, &qdrant_client, &collection_name)
+                .await
+            {
+                Ok(count) => chunks_created += count,
+                Err(e) => {
+                    errors.push(format!("{}: {}", file.display(), e));
+                }
+            }
+            progress.inc(1);
+        }
+
+        progress.finish_with_message("Indexing complete");
+
+        Ok(IndexingSummary {
+            files_processed: files.len() as u64,
+            chunks_created,
+            errors,
+            duration_secs: start.elapsed().as_secs_f64(),
+        })
+    }
+
+    async fn ensure_collection(
+        &self,
+        client: &Qdrant,
+        collection_name: &str,
+        force: bool,
+    ) -> Result<()> {
+        let collections = client.list_collections().await?;
+        let exists = collections
+            .collections
+            .iter()
+            .any(|c| c.name == collection_name);
+
+        if exists && force {
+            tracing::info!("Deleting existing collection: {}", collection_name);
+            client.delete_collection(collection_name).await?;
+        }
+
+        if !exists || force {
+            tracing::info!("Creating collection: {}", collection_name);
+            let vector_size = self.config.embedding.vector_size;
+            client
+                .create_collection(
+                    CreateCollectionBuilder::new(collection_name)
+                        .vectors_config(VectorParamsBuilder::new(vector_size, Distance::Cosine)),
+                )
+                .await?;
+        }
+
+        Ok(())
+    }
+
+    async fn process_file(
+        &self,
+        path: &Path,
+        openai: &Client<OpenAIConfig>,
+        qdrant: &Qdrant,
+        collection_name: &str,
+    ) -> Result<u64> {
+        // Read file content
+        let content = tokio::fs::read_to_string(path).await?;
+        let lines: Vec<&str> = content.lines().collect();
+
+        // Detect language from extension
+        let language = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| match e {
+                "rs" => "rust",
+                "py" => "python",
+                "ts" | "tsx" => "typescript",
+                "js" | "jsx" => "javascript",
+                "go" => "go",
+                "java" => "java",
+                "c" | "h" => "c",
+                "cpp" | "hpp" | "cc" => "cpp",
+                "rb" => "ruby",
+                _ => e,
+            })
+            .map(String::from);
+
+        // Chunk the content
+        let chunks = self.chunk_content(&content, &lines);
+
+        if chunks.is_empty() {
+            return Ok(0);
+        }
+
+        // Generate embeddings in batches
+        let mut points = Vec::new();
+        let chunk_texts: Vec<String> = chunks.iter().map(|(text, _, _)| text.clone()).collect();
+
+        // Generate embeddings for all chunks at once (more efficient)
+        let embeddings = self.generate_embeddings(openai, &chunk_texts).await?;
+
+        for ((chunk_content, start_line, end_line), embedding) in chunks.iter().zip(embeddings) {
+            // Create metadata
+            let metadata = ChunkMetadata {
+                file_path: path.to_string_lossy().to_string(),
+                content: chunk_content.clone(),
+                start_line: *start_line,
+                end_line: *end_line,
+                language: language.clone(),
+            };
+
+            // Create point
+            let point = PointStruct::new(
+                uuid::Uuid::new_v4().to_string(),
+                embedding,
+                serde_json::to_value(&metadata)?
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            points.push(point);
+        }
+
+        // Upsert points
+        if !points.is_empty() {
+            qdrant
+                .upsert_points(UpsertPointsBuilder::new(collection_name, points.clone()))
+                .await?;
+        }
+
+        Ok(points.len() as u64)
+    }
+
+    /// Delete all chunks for a specific file from the index
+    pub async fn delete_file_chunks(&self, file_path: &Path, index_name: &str) -> Result<u64> {
+        let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
+        let qdrant_client = Qdrant::from_url(&self.config.qdrant.url).build()?;
+
+        // Check if collection exists
+        let collections = qdrant_client.list_collections().await?;
+        let exists = collections
+            .collections
+            .iter()
+            .any(|c| c.name == collection_name);
+
+        if !exists {
+            return Ok(0);
+        }
+
+        let file_path_str = file_path.to_string_lossy().to_string();
+        tracing::debug!("Deleting chunks for file: {}", file_path_str);
+
+        // Delete points matching the file_path
+        let filter = Filter::must([Condition::matches("file_path", file_path_str.clone())]);
+
+        qdrant_client
+            .delete_points(DeletePointsBuilder::new(&collection_name).points(filter))
+            .await?;
+
+        Ok(1) // We don't get the count of deleted points back, return 1 to indicate success
+    }
+
+    /// Re-index a single file (delete old chunks then insert new)
+    pub async fn index_single_file(&self, file_path: &Path, index_name: &str) -> Result<u64> {
+        let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
+        let qdrant_client = Qdrant::from_url(&self.config.qdrant.url).build()?;
+
+        // Ensure collection exists
+        self.ensure_collection(&qdrant_client, &collection_name, false)
+            .await?;
+
+        // Delete existing chunks for this file
+        self.delete_file_chunks(file_path, index_name).await?;
+
+        // Create OpenAI client
+        let openai_client = self.create_openai_client();
+
+        // Process the file
+        let chunks_created = self
+            .process_file(file_path, &openai_client, &qdrant_client, &collection_name)
+            .await?;
+
+        tracing::info!(
+            "Re-indexed {}: {} chunks",
+            file_path.display(),
+            chunks_created
+        );
+
+        Ok(chunks_created)
+    }
+
+    /// Remove a file from the index (for deletion events)
+    pub async fn remove_file_from_index(&self, file_path: &Path, index_name: &str) -> Result<()> {
+        self.delete_file_chunks(file_path, index_name).await?;
+        tracing::info!("Removed {} from index", file_path.display());
+        Ok(())
+    }
+
+    async fn generate_embeddings(
+        &self,
+        client: &Client<OpenAIConfig>,
+        texts: &[String],
+    ) -> Result<Vec<Vec<f32>>> {
+        if texts.is_empty() {
+            return Ok(vec![]);
+        }
+
+        let request = CreateEmbeddingRequestArgs::default()
+            .model(&self.config.embedding.model)
+            .input(EmbeddingInput::StringArray(texts.to_vec()))
+            .build()?;
+
+        let response = client.embeddings().create(request).await?;
+
+        let mut embeddings: Vec<(usize, Vec<f32>)> = response
+            .data
+            .into_iter()
+            .map(|e| (e.index as usize, e.embedding))
+            .collect();
+
+        // Sort by index to maintain order
+        embeddings.sort_by_key(|(i, _)| *i);
+
+        Ok(embeddings.into_iter().map(|(_, e)| e).collect())
+    }
+
+    fn chunk_content(&self, _content: &str, lines: &[&str]) -> Vec<(String, u32, u32)> {
+        let chunk_size = self.config.indexing.chunk_size;
+        let overlap = self.config.indexing.chunk_overlap;
+
+        let mut chunks = Vec::new();
+        let mut current_chunk = String::new();
+        let mut chunk_start_line = 1u32;
+        let mut current_line = 1u32;
+
+        for line in lines {
+            let line_with_newline = format!("{}\n", line);
+
+            if current_chunk.len() + line_with_newline.len() > chunk_size && !current_chunk.is_empty()
+            {
+                // Save current chunk
+                chunks.push((
+                    current_chunk.trim().to_string(),
+                    chunk_start_line,
+                    current_line - 1,
+                ));
+
+                // Start new chunk with overlap (ensure we slice at a valid UTF-8 boundary)
+                let overlap_bytes = overlap.min(current_chunk.len());
+                let mut slice_start = current_chunk.len() - overlap_bytes;
+                // Find nearest valid UTF-8 character boundary
+                while slice_start > 0 && !current_chunk.is_char_boundary(slice_start) {
+                    slice_start += 1;
+                }
+                current_chunk = current_chunk[slice_start..].to_string();
+                chunk_start_line = current_line.saturating_sub((overlap_bytes / 50) as u32).max(1);
+            }
+
+            current_chunk.push_str(&line_with_newline);
+            current_line += 1;
+        }
+
+        // Don't forget the last chunk
+        if !current_chunk.trim().is_empty() {
+            chunks.push((
+                current_chunk.trim().to_string(),
+                chunk_start_line,
+                current_line - 1,
+            ));
+        }
+
+        chunks
+    }
+}

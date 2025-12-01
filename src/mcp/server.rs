@@ -1,0 +1,285 @@
+use anyhow::Result;
+use rmcp::{
+    model::{
+        CallToolRequestParam, CallToolResult, Content, Implementation, ListToolsResult,
+        PaginatedRequestParam, ServerCapabilities, ServerInfo, Tool, ToolsCapability,
+    },
+    serve_server,
+    service::RequestContext,
+    transport::{io::stdio, sse_server::SseServer},
+    ErrorData as McpError, RoleServer, ServerHandler,
+};
+use serde_json::{json, Map, Value};
+use std::borrow::Cow;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use crate::config::Config;
+use crate::search::SearchEngine;
+
+/// MCP Server for the indexer
+pub struct McpServer {
+    config: Config,
+    index_name: String,
+}
+
+impl McpServer {
+    pub fn new(config: Config, index_name: String) -> Self {
+        Self { config, index_name }
+    }
+
+    /// Start the MCP server with stdio transport
+    pub async fn serve_stdio(&self) -> Result<()> {
+        tracing::info!("Starting MCP server with stdio transport");
+
+        let handler = McpHandler::new(self.config.clone(), self.index_name.clone()).await?;
+        let transport = stdio();
+
+        let server = serve_server(handler, transport).await?;
+        server.waiting().await?;
+
+        Ok(())
+    }
+
+    /// Start the MCP server with SSE transport
+    pub async fn serve_sse(&self, port: u16) -> Result<()> {
+        tracing::info!("Starting MCP server with SSE transport on port {}", port);
+
+        let config = self.config.clone();
+        let index_name = self.index_name.clone();
+
+        let addr: SocketAddr = format!("127.0.0.1:{}", port).parse()?;
+        let sse_server = SseServer::serve(addr).await?;
+
+        let ct = sse_server.with_service(move || {
+            // Note: This creates a new handler for each connection
+            let config = config.clone();
+            let index_name = index_name.clone();
+            futures::executor::block_on(async { McpHandler::new(config, index_name).await.unwrap() })
+        });
+
+        // Wait for cancellation
+        ct.cancelled().await;
+        Ok(())
+    }
+}
+
+/// Handler for MCP requests
+#[derive(Clone)]
+struct McpHandler {
+    search_engine: Arc<SearchEngine>,
+    index_name: String,
+}
+
+impl McpHandler {
+    async fn new(config: Config, index_name: String) -> Result<Self> {
+        let search_engine = Arc::new(SearchEngine::new(config).await?);
+        Ok(Self {
+            search_engine,
+            index_name,
+        })
+    }
+
+    fn create_tools() -> Vec<Tool> {
+        vec![
+            Tool {
+                name: Cow::Borrowed("search_code"),
+                title: Some("Search Code".to_string()),
+                description: Some(Cow::Borrowed(
+                    "Search the indexed codebase using semantic similarity. Returns relevant code chunks with file paths and line numbers.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "The search query - describe what you're looking for"
+                        },
+                        "limit": {
+                            "type": "number",
+                            "description": "Maximum number of results to return (default: 10)"
+                        }
+                    },
+                    "required": ["query"]
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            },
+            Tool {
+                name: Cow::Borrowed("get_file"),
+                title: Some("Get File".to_string()),
+                description: Some(Cow::Borrowed("Get the full content of a file by its path.")),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "The file path to read"
+                        }
+                    },
+                    "required": ["path"]
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            },
+            Tool {
+                name: Cow::Borrowed("list_files"),
+                title: Some("List Files".to_string()),
+                description: Some(Cow::Borrowed(
+                    "List all indexed files, optionally filtered by a glob pattern.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "pattern": {
+                            "type": "string",
+                            "description": "Optional glob pattern to filter files (e.g., '*.rs', '**/test/**')"
+                        }
+                    }
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            },
+        ]
+    }
+
+    async fn handle_search_code(&self, args: &Value) -> Result<Value, McpError> {
+        let query = args.get("query").and_then(|v| v.as_str()).ok_or_else(|| {
+            McpError::invalid_params("Missing required parameter: query", None)
+        })?;
+
+        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+
+        let results = self
+            .search_engine
+            .search(&self.index_name, query, limit)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "results": results.iter().map(|r| json!({
+                "file_path": r.file_path,
+                "start_line": r.start_line,
+                "end_line": r.end_line,
+                "language": r.language,
+                "content": r.content,
+                "score": r.score
+            })).collect::<Vec<_>>()
+        }))
+    }
+
+    async fn handle_get_file(&self, args: &Value) -> Result<Value, McpError> {
+        let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| {
+            McpError::invalid_params("Missing required parameter: path", None)
+        })?;
+
+        let content = self
+            .search_engine
+            .get_file(path)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "path": path,
+            "content": content
+        }))
+    }
+
+    async fn handle_list_files(&self, args: &Value) -> Result<Value, McpError> {
+        let pattern = args.get("pattern").and_then(|v| v.as_str());
+
+        let files = self
+            .search_engine
+            .list_files(&self.index_name, pattern)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "files": files,
+            "count": files.len()
+        }))
+    }
+}
+
+impl ServerHandler for McpHandler {
+    fn get_info(&self) -> ServerInfo {
+        ServerInfo {
+            protocol_version: Default::default(),
+            capabilities: ServerCapabilities {
+                tools: Some(ToolsCapability {
+                    list_changed: Some(false),
+                }),
+                ..Default::default()
+            },
+            server_info: Implementation {
+                name: "indexer".to_string(),
+                title: Some("Codebase Indexer".to_string()),
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                icons: None,
+                website_url: None,
+            },
+            instructions: Some(
+                "This server provides tools to search an indexed codebase. \
+                 Use search_code for semantic search, get_file to read files, \
+                 and list_files to see what's indexed."
+                    .to_string(),
+            ),
+        }
+    }
+
+    fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParam>,
+        _context: RequestContext<RoleServer>,
+    ) -> impl std::future::Future<Output = Result<ListToolsResult, McpError>> + Send + '_ {
+        async move {
+            Ok(ListToolsResult {
+                tools: Self::create_tools(),
+                next_cursor: None,
+            })
+        }
+    }
+
+    fn call_tool(
+        &self,
+        request: CallToolRequestParam,
+        _context: RequestContext<RoleServer>,
+    ) -> impl std::future::Future<Output = Result<CallToolResult, McpError>> + Send + '_ {
+        async move {
+            let args = request.arguments.unwrap_or_default();
+            let args_value: Value = serde_json::to_value(&args)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+            let result = match request.name.as_ref() {
+                "search_code" => self.handle_search_code(&args_value).await,
+                "get_file" => self.handle_get_file(&args_value).await,
+                "list_files" => self.handle_list_files(&args_value).await,
+                _ => Err(McpError::invalid_params(
+                    format!("Unknown tool: {}", request.name),
+                    None,
+                )),
+            };
+
+            match result {
+                Ok(value) => Ok(CallToolResult::success(vec![Content::text(
+                    serde_json::to_string_pretty(&value).unwrap_or_default(),
+                )])),
+                Err(e) => Ok(CallToolResult::error(vec![Content::text(format!(
+                    "Error: {}",
+                    e
+                ))])),
+            }
+        }
+    }
+}
+
+/// Helper to create a JSON schema object from a serde_json Value
+fn create_schema(schema: Value) -> Map<String, Value> {
+    schema.as_object().cloned().unwrap_or_default()
+}

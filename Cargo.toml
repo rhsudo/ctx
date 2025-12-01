@@ -1,0 +1,48 @@
+[package]
+name = "indexer"
+version = "0.1.0"
+edition = "2021"
+description = "A codebase indexing tool with MCP server for LLM integration"
+license = "MIT"
+
+[dependencies]
+# CLI
+clap = { version = "4", features = ["derive", "env"] }
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# OpenAI for embeddings
+async-openai = "0.27"
+
+# Vector store
+qdrant-client = "1"
+
+# MCP server
+rmcp = { version = "0.9", features = ["server", "transport-sse-server", "transport-io"] }
+
+# Configuration
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+# Error handling
+anyhow = "1"
+thiserror = "1"
+
+# Utilities
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+indicatif = "0.17"
+ignore = "0.4"
+serde_json = "1"
+async-trait = "0.1"
+futures = "0.3"
+uuid = { version = "1", features = ["v4"] }
+
+# File watching
+notify = "6"
+notify-debouncer-mini = "0.4"
+ctrlc = "3"
+
+[dev-dependencies]
+tempfile = "3"

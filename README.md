@@ -1,0 +1,319 @@
+# Indexer
+
+A fast, efficient codebase indexing tool with MCP server for LLM integration.
+
+## Features
+
+- **Semantic Search**: Index your codebase and search using natural language queries
+- **MCP Server**: Expose search capabilities to LLMs via the Model Context Protocol
+- **Multiple Transports**: Support for stdio and SSE transports
+- **Local & Cloud Embeddings**: Works with OpenAI or any OpenAI-compatible endpoint (Ollama, LM Studio, vLLM)
+- **Configurable**: TOML configuration for customizing indexing behavior
+
+## Prerequisites
+
+- Rust 1.70+
+- [Qdrant](https://qdrant.tech/) vector database (Docker Compose included)
+- OpenAI API key OR a local OpenAI-compatible endpoint (e.g., Ollama)
+
+## Quick Start
+
+### 1. Setup
+
+```bash
+# Build and start Qdrant
+make setup
+```
+
+### 2. Configure Embeddings
+
+**Option A: OpenAI (default)**
+```bash
+export OPENAI_API_KEY="your-api-key"
+```
+
+**Option B: Local Ollama**
+```bash
+# Start Ollama and pull an embedding model
+ollama pull nomic-embed-text
+
+# Create config for local embeddings
+make config-ollama
+```
+
+### 3. Index & Search
+
+```bash
+# Index a project
+make index PATH_TO_INDEX=/path/to/your/project
+
+# Search
+make search QUERY="function that handles user authentication"
+
+# Start MCP server
+make serve
+```
+
+## Installation
+
+```bash
+# From source
+cargo install --path .
+
+# Or just build
+make release
+```
+
+## Usage
+
+### Index Command
+
+```bash
+indexer index <PATH> [OPTIONS]
+
+Arguments:
+  <PATH>  Path to the directory to index
+
+Options:
+  -n, --name <NAME>    Name for this index (defaults to directory name)
+  -f, --force          Force re-index even if already indexed
+  -c, --config <FILE>  Path to configuration file
+  -v, --verbose        Enable verbose output
+```
+
+### Search Command
+
+```bash
+indexer search <QUERY> [OPTIONS]
+
+Arguments:
+  <QUERY>  Search query
+
+Options:
+  -l, --limit <N>      Maximum results (default: 10)
+  -i, --index <NAME>   Index name to search
+  -c, --config <FILE>  Path to configuration file
+  -v, --verbose        Enable verbose output
+```
+
+### Serve Command
+
+```bash
+indexer serve [OPTIONS]
+
+Options:
+      --stdio          Use stdio transport (default)
+      --sse            Use SSE transport
+      --port <PORT>    Port for SSE server (default: 8080)
+  -i, --index <NAME>   Index name to serve
+  -c, --config <FILE>  Path to configuration file
+  -v, --verbose        Enable verbose output
+```
+
+## Configuration
+
+Create an `indexer.toml` file or run `make config`:
+
+```toml
+[indexing]
+chunk_size = 1000
+chunk_overlap = 200
+file_patterns = ["*.rs", "*.py", "*.ts", "*.js", "*.go"]
+ignore_patterns = ["target/", "node_modules/", ".git/"]
+
+[embedding]
+# OpenAI (default)
+model = "text-embedding-3-small"
+vector_size = 1536
+
+# For local OpenAI-compatible endpoint (e.g., Ollama, LM Studio, vLLM):
+# api_base = "http://localhost:11434/v1"
+# api_key = "ollama"  # Some endpoints require any non-empty key
+# model = "nomic-embed-text"
+# vector_size = 768
+
+[qdrant]
+url = "http://localhost:6334"
+collection_prefix = "indexer"
+
+[mcp]
+transport = "stdio"
+sse_port = 8080
+```
+
+### Local Embedding Endpoints
+
+The indexer supports any OpenAI-compatible embedding API:
+
+| Provider | API Base | Example Model | Vector Size |
+|----------|----------|---------------|-------------|
+| OpenAI | (default) | text-embedding-3-small | 1536 |
+| Ollama | http://localhost:11434/v1 | nomic-embed-text | 768 |
+| LM Studio | http://localhost:1234/v1 | (varies) | (varies) |
+| vLLM | http://localhost:8000/v1 | (varies) | (varies) |
+
+**Ollama example:**
+```toml
+[embedding]
+api_base = "http://localhost:11434/v1"
+api_key = "ollama"
+model = "nomic-embed-text"
+vector_size = 768
+```
+
+### Configuration Loading
+
+Configuration is loaded from (in order):
+1. Path specified via `--config`
+2. `indexer.toml` in current directory
+3. `.indexer.toml` in current directory
+4. `~/.config/indexer/config.toml`
+
+## Docker
+
+### Qdrant
+
+```bash
+# Start Qdrant
+make qdrant-start
+
+# Check status
+make qdrant-status
+
+# View logs
+make qdrant-logs
+
+# Stop
+make qdrant-stop
+```
+
+Or manually:
+```bash
+docker compose up -d qdrant
+```
+
+### Ollama (Optional)
+
+For local embeddings without OpenAI:
+
+```bash
+# Start Ollama
+docker compose up -d ollama
+
+# Pull embedding model
+docker exec -it indexer-ollama ollama pull nomic-embed-text
+```
+
+## MCP Tools
+
+The MCP server exposes the following tools:
+
+### search_code
+
+Search the indexed codebase using semantic similarity.
+
+**Parameters:**
+- `query` (required): Natural language search query
+- `limit` (optional): Maximum number of results (default: 10)
+
+**Returns:** Array of results with file path, line numbers, content, and relevance score.
+
+### get_file
+
+Get the full content of a file by its path.
+
+**Parameters:**
+- `path` (required): File path to read
+
+**Returns:** Full file content.
+
+### list_files
+
+List all indexed files, optionally filtered by pattern.
+
+**Parameters:**
+- `pattern` (optional): Glob pattern to filter files (e.g., `*.rs`, `**/test/**`)
+
+**Returns:** Array of file paths.
+
+## MCP Integration
+
+### Claude Desktop
+
+Add to your Claude Desktop configuration (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "indexer": {
+      "command": "indexer",
+      "args": ["serve", "--stdio", "--index", "my-project"]
+    }
+  }
+}
+```
+
+### Cursor
+
+Configure in Cursor MCP settings to use the indexer binary with stdio transport.
+
+## Makefile Targets
+
+```bash
+make help          # Show all available targets
+
+# Build
+make build         # Debug build
+make release       # Release build
+make install       # Install to ~/.cargo/bin
+
+# Development
+make test          # Run tests
+make fmt           # Format code
+make lint          # Run clippy
+
+# Docker
+make qdrant-start  # Start Qdrant
+make qdrant-stop   # Stop Qdrant
+make ollama-start  # Start Ollama (optional)
+
+# Workflow
+make setup         # Full setup (build + qdrant)
+make config        # Create example config
+make config-ollama # Create Ollama config
+make index PATH_TO_INDEX=./project
+make search QUERY="your query"
+make serve         # Start MCP server
+```
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                      CLI (clap)                         │
+│  ┌─────────┐  ┌─────────┐  ┌─────────────────────────┐ │
+│  │  index  │  │ search  │  │         serve           │ │
+│  └────┬────┘  └────┬────┘  └───────────┬─────────────┘ │
+└───────┼────────────┼───────────────────┼───────────────┘
+        │            │                   │
+        ▼            ▼                   ▼
+┌───────────────────────────┐   ┌───────────────────────┐
+│   Indexing Pipeline       │   │     MCP Server        │
+│                           │   │     (rmcp)            │
+│  ┌─────────────────────┐  │   │                       │
+│  │  File Discovery     │  │   │  ┌─────────────────┐  │
+│  │  Code Chunking      │  │   │  │  stdio transport│  │
+│  │  Embeddings (API)   │  │   │  │  SSE transport  │  │
+│  └──────────┬──────────┘  │   │  └─────────────────┘  │
+└─────────────┼─────────────┘   └───────────────────────┘
+              │                             │
+              ▼                             ▼
+        ┌───────────────────────────────────────┐
+        │              Qdrant                   │
+        │         (Vector Store)               │
+        └───────────────────────────────────────┘
+```
+
+## License
+
+MIT
