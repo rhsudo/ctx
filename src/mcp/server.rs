@@ -19,6 +19,7 @@ use crate::debug::DebugEngine;
 use crate::docgen::DocgenEngine;
 use crate::logs::{LogAnalysisEngine, LogParser};
 use crate::search::{CollectionType, QueryContext, ReasoningPipeline, SearchEngine};
+use crate::symbols::{SymbolIndex, SymbolKind, SymbolQuery};
 
 use super::query::QueryEngine;
 
@@ -535,6 +536,42 @@ impl McpHandler {
                 meta: None,
             });
         }
+
+        // Add find_symbol tool (always available for indexed codebases)
+        tools.push(Tool {
+            name: Cow::Borrowed("find_symbol"),
+            title: Some("Find Symbol".to_string()),
+            description: Some(Cow::Borrowed(
+                "Search for code symbols (functions, methods, classes, structs, traits, etc.) by name. Returns symbol definitions with file paths, line numbers, and signatures.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Symbol name to search for (supports partial matching)"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["function", "method", "class", "struct", "trait", "interface", "type", "constant", "variable", "module", "enum", "field"],
+                        "description": "Filter by symbol kind"
+                    },
+                    "file": {
+                        "type": "string",
+                        "description": "Filter to symbols in a specific file path"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of results to return (default: 20)"
+                    }
+                },
+                "required": ["name"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
 
         tools
     }
@@ -1197,6 +1234,56 @@ impl McpHandler {
             "dry_run": dry_run
         }))
     }
+
+    async fn handle_find_symbol(&self, args: &Value) -> Result<Value, McpError> {
+        let name = args
+            .get("name")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: name", None))?;
+
+        let kind_str = args.get("kind").and_then(|v| v.as_str());
+        let file = args.get("file").and_then(|v| v.as_str());
+        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+
+        let symbol_index = SymbolIndex::new(self.config.clone(), &self.index_name)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let mut query = SymbolQuery::new().name(name);
+
+        if let Some(kind) = kind_str {
+            if let Some(symbol_kind) = SymbolKind::from_str(kind) {
+                query = query.kind(symbol_kind);
+            }
+        }
+
+        if let Some(file_path) = file {
+            query = query.file(file_path);
+        }
+
+        query = query.limit(limit);
+
+        let results = symbol_index
+            .search(&query)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "symbols": results.iter().map(|r| json!({
+                "name": r.symbol.name,
+                "qualified_name": r.symbol.qualified_name,
+                "kind": r.symbol.kind.as_str(),
+                "file_path": r.symbol.file_path,
+                "start_line": r.symbol.start_line,
+                "end_line": r.symbol.end_line,
+                "signature": r.symbol.signature,
+                "containing_type": r.symbol.containing_type,
+                "visibility": r.symbol.visibility.as_str(),
+                "score": r.score
+            })).collect::<Vec<_>>(),
+            "count": results.len()
+        }))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -1264,6 +1351,7 @@ impl ServerHandler for McpHandler {
             "search_docs" => self.handle_search_docs(&args_value).await,
             "list_docs" => self.handle_list_docs(&args_value).await,
             "generate_docs" => self.handle_generate_docs(&args_value).await,
+            "find_symbol" => self.handle_find_symbol(&args_value).await,
             _ => Err(McpError::invalid_params(
                 format!("Unknown tool: {}", request.name),
                 None,

@@ -56,6 +56,7 @@ impl IndexingPipeline {
             return Ok(IndexingSummary {
                 files_processed: 0,
                 chunks_created: 0,
+                symbols_extracted: 0,
                 errors: vec!["No files found to index".to_string()],
                 duration_secs: start.elapsed().as_secs_f64(),
             });
@@ -112,6 +113,7 @@ impl IndexingPipeline {
         Ok(IndexingSummary {
             files_processed: files.len() as u64,
             chunks_created,
+            symbols_extracted: 0, // Primitive pipeline doesn't extract symbols
             errors,
             duration_secs: start.elapsed().as_secs_f64(),
         })

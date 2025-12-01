@@ -11,6 +11,7 @@ use indexer::indexer::{FileWatcher, IndexingPipeline, SwiftidePipeline, WatchEve
 use indexer::logs::LogAnalysisEngine;
 use indexer::mcp::McpServer;
 use indexer::search::{format_results, ReasoningPipeline, SearchEngine};
+use indexer::symbols::{SymbolIndex, SymbolKind, SymbolQuery};
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1200,6 +1201,71 @@ async fn main() -> Result<()> {
                 println!("  Total words: {}", result.total_word_count);
             }
         }
+
+        Commands::Symbols {
+            name,
+            index,
+            kind,
+            file,
+            definitions_only,
+            references_only,
+            limit,
+            json,
+        } => {
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            if !json {
+                eprintln!("🔍 Searching for symbol '{}' in index '{}'...\n", name, index_name);
+            }
+
+            let symbol_index = SymbolIndex::new(config.clone(), &index_name).await?;
+
+            // Build the query
+            let mut query = SymbolQuery::new().name(&name);
+
+            if let Some(kind_str) = kind {
+                if let Some(symbol_kind) = parse_symbol_kind(&kind_str) {
+                    query = query.kind(symbol_kind);
+                } else {
+                    anyhow::bail!(
+                        "Invalid symbol kind '{}'. Valid kinds: function, method, class, struct, trait, interface, type, constant, variable, module",
+                        kind_str
+                    );
+                }
+            }
+
+            if let Some(file_path) = file {
+                query = query.file(&file_path);
+            }
+
+            if definitions_only {
+                query = query.definitions_only();
+            }
+
+            if references_only {
+                query = query.references_only();
+            }
+
+            query = query.limit(limit);
+
+            let results = symbol_index.search(&query).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&results)?);
+            } else if results.is_empty() {
+                println!("No symbols found matching '{}'", name);
+            } else {
+                println!("Found {} symbol(s):\n", results.len());
+                print_symbol_results(&results);
+            }
+        }
     }
 
     Ok(())
@@ -1735,4 +1801,56 @@ fn print_docs_summary(summary: &indexer::docs::DocsSummary) {
     }
 
     println!("\n{}", "═".repeat(60).bright_blue());
+}
+
+/// Parse a symbol kind string into a SymbolKind enum
+fn parse_symbol_kind(kind: &str) -> Option<SymbolKind> {
+    match kind.to_lowercase().as_str() {
+        "function" | "fn" | "func" => Some(SymbolKind::Function),
+        "method" => Some(SymbolKind::Method),
+        "class" => Some(SymbolKind::Class),
+        "struct" => Some(SymbolKind::Struct),
+        "trait" => Some(SymbolKind::Trait),
+        "interface" => Some(SymbolKind::Interface),
+        "type" | "typedef" | "typealias" => Some(SymbolKind::Type),
+        "constant" | "const" => Some(SymbolKind::Constant),
+        "variable" | "var" | "let" => Some(SymbolKind::Variable),
+        "module" | "mod" | "namespace" => Some(SymbolKind::Module),
+        "enum" => Some(SymbolKind::Enum),
+        "field" | "property" => Some(SymbolKind::Field),
+        _ => None,
+    }
+}
+
+/// Print symbol search results in a human-readable format
+fn print_symbol_results(results: &[indexer::symbols::SymbolSearchResult]) {
+    use colored::Colorize;
+
+    for result in results {
+        let symbol = &result.symbol;
+        let kind_str = symbol.kind.as_str();
+        let visibility_str = symbol.visibility.as_str();
+
+        let location = format!("{}:{}-{}", symbol.file_path, symbol.start_line, symbol.end_line);
+
+        println!(
+            "{} {} {} [score: {:.3}]",
+            kind_str.cyan(),
+            symbol.qualified_name.bold(),
+            visibility_str.dimmed(),
+            result.score
+        );
+        println!("  📍 {}", location.dimmed());
+
+        if let Some(ref sig) = symbol.signature {
+            let sig_preview: String = sig.chars().take(80).collect();
+            println!("  📝 {}", sig_preview);
+        }
+
+        if let Some(ref containing) = symbol.containing_type {
+            println!("  📦 in {}", containing.dimmed());
+        }
+
+        println!();
+    }
 }

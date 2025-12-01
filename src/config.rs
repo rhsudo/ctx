@@ -39,6 +39,9 @@ pub struct Config {
 
     #[serde(default)]
     pub docs: DocsConfig,
+
+    #[serde(default)]
+    pub symbols: SymbolsConfig,
 }
 
 
@@ -714,6 +717,41 @@ fn default_docs_exclude_paths() -> Vec<String> {
 
 fn default_docs_collection_prefix() -> String {
     "indexer_docs".to_string()
+}
+
+/// Symbol index configuration for code intelligence features
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SymbolsConfig {
+    /// Enable symbol extraction during indexing
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Extract function/method call relationships (Phase 2)
+    #[serde(default = "default_true")]
+    pub extract_calls: bool,
+
+    /// Extract type hierarchy relationships (Phase 4)
+    #[serde(default = "default_true")]
+    pub extract_types: bool,
+
+    /// Collection suffix for symbol indexes
+    #[serde(default = "default_symbols_collection_suffix")]
+    pub collection_suffix: String,
+}
+
+impl Default for SymbolsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            extract_calls: true,
+            extract_types: true,
+            collection_suffix: default_symbols_collection_suffix(),
+        }
+    }
+}
+
+fn default_symbols_collection_suffix() -> String {
+    "symbols".to_string()
 }
 
 impl Config {

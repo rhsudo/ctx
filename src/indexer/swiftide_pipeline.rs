@@ -18,6 +18,7 @@ use swiftide::integrations::treesitter::transformers::{
 use swiftide::traits::{ChunkerTransformer, EmbeddingModel, Transformer, WithIndexingDefaults};
 
 use crate::config::{Config, EmbeddingProvider};
+use crate::symbols::SymbolExtractor;
 
 use super::language_detection::detect_language;
 use super::{FileDiscovery, IndexingSummary};
@@ -49,6 +50,7 @@ impl SwiftidePipeline {
             return Ok(IndexingSummary {
                 files_processed: 0,
                 chunks_created: 0,
+                symbols_extracted: 0,
                 errors: vec!["No files found to index".to_string()],
                 duration_secs: start.elapsed().as_secs_f64(),
             });
@@ -104,6 +106,7 @@ impl SwiftidePipeline {
         Ok(IndexingSummary {
             files_processed: files_count as u64,
             chunks_created: chunks_created.load(Ordering::Relaxed),
+            symbols_extracted: 0, // TODO: Track symbols extracted during pipeline
             errors: final_errors,
             duration_secs: start.elapsed().as_secs_f64(),
         })
@@ -191,16 +194,18 @@ impl SwiftidePipeline {
     ) -> Result<()> {
         let advanced = &self.config.indexing.advanced;
         let chunk_size = self.config.indexing.chunk_size;
+        let symbols_enabled = self.config.symbols.enabled;
 
         // Log which advanced features are enabled
         tracing::info!(
-            "Advanced indexing: code_chunking={}, refs_defs={}, outline={}, sparse={}, metadata_qa={}, metadata_keywords={}",
+            "Advanced indexing: code_chunking={}, refs_defs={}, outline={}, sparse={}, metadata_qa={}, metadata_keywords={}, symbols={}",
             advanced.code_chunking,
             advanced.extract_refs_defs,
             advanced.generate_outline,
             advanced.sparse_embeddings,
             advanced.metadata_qa,
-            advanced.metadata_keywords
+            advanced.metadata_keywords,
+            symbols_enabled
         );
 
         // Note: metadata_qa and metadata_keywords require LLM at index time
@@ -249,6 +254,13 @@ impl SwiftidePipeline {
         // Add refs/defs extraction after chunking (works on code fragments)
         let pipeline = if advanced.extract_refs_defs {
             pipeline.then(MetadataExtractor::new())
+        } else {
+            pipeline
+        };
+
+        // Add symbol extraction if enabled (Phase 1 code intelligence)
+        let pipeline = if symbols_enabled {
+            pipeline.then(SymbolExtractor::new())
         } else {
             pipeline
         };

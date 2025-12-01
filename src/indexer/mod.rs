@@ -26,6 +26,7 @@ pub struct ChunkMetadata {
 pub struct IndexingSummary {
     pub files_processed: u64,
     pub chunks_created: u64,
+    pub symbols_extracted: u64,
     pub errors: Vec<String>,
     pub duration_secs: f64,
 }

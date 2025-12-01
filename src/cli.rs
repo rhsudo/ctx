@@ -382,6 +382,40 @@ pub enum Commands {
         #[arg(long)]
         autoaccept: bool,
     },
+
+    /// Search for symbols (functions, classes, structs, etc.) in the indexed codebase
+    Symbols {
+        /// Symbol name to search for
+        name: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Filter by symbol kind (function, method, class, struct, trait, interface, type, constant, variable, module)
+        #[arg(short, long)]
+        kind: Option<String>,
+
+        /// Filter to search within specific file
+        #[arg(short, long)]
+        file: Option<String>,
+
+        /// Only show definitions (not references)
+        #[arg(long)]
+        definitions_only: bool,
+
+        /// Only show references (not definitions)
+        #[arg(long)]
+        references_only: bool,
+
+        /// Maximum number of results to return
+        #[arg(short, long, default_value = "20")]
+        limit: usize,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
