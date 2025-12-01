@@ -3,7 +3,7 @@ use clap::Parser;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 use indexer::cli::{Cli, Commands, ConfigAction};
-use indexer::config::Config;
+use indexer::config::{Config, InitOptions};
 use indexer::indexer::{FileWatcher, IndexingPipeline, WatchEvent};
 use indexer::mcp::McpServer;
 use indexer::search::{format_results, SearchEngine};
@@ -89,6 +89,7 @@ async fn main() -> Result<()> {
         Commands::Serve {
             stdio: _,
             sse,
+            host,
             port,
             index,
         } => {
@@ -103,8 +104,7 @@ async fn main() -> Result<()> {
 
             // Determine transport (default to stdio)
             if sse {
-                let port = port;
-                server.serve_sse(port).await?;
+                server.serve_sse(&host, port).await?;
             } else {
                 // Default to stdio (also when --stdio is explicitly set)
                 server.serve_stdio().await?;
@@ -220,6 +220,72 @@ async fn main() -> Result<()> {
                     config.save()?;
                 }
             }
+        }
+
+        Commands::Init {
+            embedding_api_base,
+            embedding_model,
+            embedding_api_key,
+            qdrant_url,
+            qdrant_collection_prefix,
+            chat_api_base,
+            chat_model,
+            chat_api_key,
+            quiet,
+            output,
+        } => {
+            println!("🚀 Initializing indexer configuration\n");
+
+            // Start with defaults or existing config at output path
+            let mut config = if output.exists() {
+                Config::load(Some(&output)).unwrap_or_default()
+            } else {
+                Config::default()
+            };
+
+            // Build init options from CLI args
+            let options = InitOptions {
+                embedding_api_base,
+                embedding_model,
+                embedding_api_key,
+                qdrant_url,
+                qdrant_collection_prefix,
+                chat_api_base,
+                chat_model,
+                chat_api_key,
+            };
+
+            // Apply CLI and env var overrides
+            config.apply_init_options(&options);
+
+            // Check if embeddings are configured after applying options
+            if !config.is_embeddings_configured() {
+                if quiet {
+                    anyhow::bail!(
+                        "Embedding configuration required. Provide --embedding-api-base or set INDEXER_EMBEDDING_API_BASE environment variable."
+                    );
+                }
+                // Prompt for embeddings config
+                config.prompt_embeddings_config()?;
+            }
+
+            // Detect vector size from the embedding API
+            config.detect_vector_size().await?;
+
+            // Prompt for qdrant config if not in quiet mode
+            if !quiet {
+                config.prompt_qdrant_config()?;
+            }
+
+            // Prompt for chat config if not in quiet mode
+            if !quiet {
+                config.prompt_chat_config()?;
+            }
+
+            // Save to output path
+            config.save_to(output)?;
+
+            println!("\n✓ Configuration initialized successfully!");
         }
     }
 

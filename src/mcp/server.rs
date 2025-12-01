@@ -44,13 +44,13 @@ impl McpServer {
     }
 
     /// Start the MCP server with SSE transport
-    pub async fn serve_sse(&self, port: u16) -> Result<()> {
-        tracing::info!("Starting MCP server with SSE transport on port {}", port);
+    pub async fn serve_sse(&self, host: &str, port: u16) -> Result<()> {
+        tracing::info!("Starting MCP server with SSE transport on {}:{}", host, port);
 
         let config = self.config.clone();
         let index_name = self.index_name.clone();
 
-        let addr: SocketAddr = format!("127.0.0.1:{}", port).parse()?;
+        let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
         let sse_server = SseServer::serve(addr).await?;
 
         let ct = sse_server.with_service(move || {

@@ -278,7 +278,7 @@ fn test_mcp_sse_server_startup() {
         // Start server in background
         let handle = tokio::spawn(async move {
             // This will block, so we'll cancel it
-            let _ = server.serve_sse(port).await;
+            let _ = server.serve_sse("127.0.0.1", port).await;
         });
 
         // Give it a moment to start

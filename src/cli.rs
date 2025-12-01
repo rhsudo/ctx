@@ -58,6 +58,10 @@ pub enum Commands {
         #[arg(long, group = "transport")]
         sse: bool,
 
+        /// Host address for SSE server
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+
         /// Port for SSE server
         #[arg(long, default_value = "8080")]
         port: u16,
@@ -89,6 +93,49 @@ pub enum Commands {
     Config {
         #[command(subcommand)]
         action: Option<ConfigAction>,
+    },
+
+    /// Initialize configuration file
+    Init {
+        /// Embedding API base URL
+        #[arg(long)]
+        embedding_api_base: Option<String>,
+
+        /// Embedding model name
+        #[arg(long)]
+        embedding_model: Option<String>,
+
+        /// Embedding API key
+        #[arg(long, default_value = "BLANK")]
+        embedding_api_key: Option<String>,
+
+        /// Qdrant server URL
+        #[arg(long, default_value = "http://localhost:6334")]
+        qdrant_url: Option<String>,
+
+        /// Qdrant collection prefix
+        #[arg(long, default_value = "indexer")]
+        qdrant_collection_prefix: Option<String>,
+
+        /// Chat API base URL
+        #[arg(long)]
+        chat_api_base: Option<String>,
+
+        /// Chat model name
+        #[arg(long)]
+        chat_model: Option<String>,
+
+        /// Chat API key
+        #[arg(long, default_value = "BLANK")]
+        chat_api_key: Option<String>,
+
+        /// Disable interactive prompts (error if required config is missing)
+        #[arg(short, long)]
+        quiet: bool,
+
+        /// Output path for configuration file
+        #[arg(short, long, default_value = "indexer.toml")]
+        output: PathBuf,
     },
 }
 

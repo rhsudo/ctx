@@ -319,7 +319,7 @@ impl Config {
     pub fn prompt_embeddings_config(&mut self) -> Result<()> {
         let theme = ColorfulTheme::default();
 
-        println!("\n🔧 Embeddings Configuration Required\n");
+        println!("\n🔧 Embeddings Configuration\n");
 
         let api_base: String = Input::with_theme(&theme)
             .with_prompt("Embeddings API base URL")
@@ -333,6 +333,51 @@ impl Config {
 
         self.embedding.api_base = Some(api_base);
         self.embedding.model = model;
+
+        Ok(())
+    }
+
+    /// Prompt user for Qdrant configuration interactively
+    pub fn prompt_qdrant_config(&mut self) -> Result<()> {
+        let theme = ColorfulTheme::default();
+
+        println!("\n🔧 Qdrant Configuration\n");
+
+        let url: String = Input::with_theme(&theme)
+            .with_prompt("Qdrant server URL")
+            .default(self.qdrant.url.clone())
+            .interact_text()?;
+
+        let collection_prefix: String = Input::with_theme(&theme)
+            .with_prompt("Collection prefix")
+            .default(self.qdrant.collection_prefix.clone())
+            .interact_text()?;
+
+        self.qdrant.url = url;
+        self.qdrant.collection_prefix = collection_prefix;
+
+        Ok(())
+    }
+
+    /// Prompt user for chat/LLM configuration interactively
+    pub fn prompt_chat_config(&mut self) -> Result<()> {
+        let theme = ColorfulTheme::default();
+
+        println!("\n🔧 Chat/LLM Configuration\n");
+
+        let api_base: String = Input::with_theme(&theme)
+            .with_prompt("Chat API base URL")
+            .default("http://localhost:11434/v1".to_string())
+            .interact_text()?;
+
+        let model: String = Input::with_theme(&theme)
+            .with_prompt("Chat model name")
+            .default("llama3.2".to_string())
+            .interact_text()?;
+
+        let chat = self.chat.get_or_insert_with(ChatConfig::default);
+        chat.api_base = Some(api_base);
+        chat.model = model;
 
         Ok(())
     }
@@ -370,7 +415,11 @@ impl Config {
 
     /// Save configuration to indexer.toml in the current directory
     pub fn save(&self) -> Result<PathBuf> {
-        let path = PathBuf::from("indexer.toml");
+        self.save_to(PathBuf::from("indexer.toml"))
+    }
+
+    /// Save configuration to a specified path
+    pub fn save_to(&self, path: PathBuf) -> Result<PathBuf> {
         let content = toml::to_string_pretty(self)?;
         std::fs::write(&path, &content)?;
         println!("✓ Configuration saved to {}", path.display());
@@ -468,6 +517,91 @@ impl Config {
     pub fn display(&self) -> Result<String> {
         Ok(toml::to_string_pretty(self)?)
     }
+
+    /// Apply init command options to configuration
+    /// Returns true if embeddings were fully configured (api_base set via CLI or env)
+    pub fn apply_init_options(&mut self, options: &InitOptions) -> bool {
+        let mut embeddings_from_cli_or_env = false;
+
+        // Apply embedding options: CLI > env var > existing
+        if let Some(ref api_base) = options.embedding_api_base {
+            self.embedding.api_base = Some(api_base.clone());
+            embeddings_from_cli_or_env = true;
+        } else if let Ok(api_base) = std::env::var("INDEXER_EMBEDDING_API_BASE") {
+            self.embedding.api_base = Some(api_base);
+            embeddings_from_cli_or_env = true;
+        }
+
+        if let Some(ref model) = options.embedding_model {
+            self.embedding.model = model.clone();
+        } else if let Ok(model) = std::env::var("INDEXER_EMBEDDING_MODEL") {
+            self.embedding.model = model;
+        }
+
+        if let Some(ref api_key) = options.embedding_api_key {
+            self.embedding.api_key = Some(api_key.clone());
+        } else if let Ok(api_key) = std::env::var("INDEXER_EMBEDDING_API_KEY") {
+            self.embedding.api_key = Some(api_key);
+        }
+
+        // Apply qdrant options: CLI > env var > existing
+        if let Some(ref url) = options.qdrant_url {
+            self.qdrant.url = url.clone();
+        } else if let Ok(url) = std::env::var("INDEXER_QDRANT_URL") {
+            self.qdrant.url = url;
+        }
+
+        if let Some(ref prefix) = options.qdrant_collection_prefix {
+            self.qdrant.collection_prefix = prefix.clone();
+        } else if let Ok(prefix) = std::env::var("INDEXER_QDRANT_COLLECTION_PREFIX") {
+            self.qdrant.collection_prefix = prefix;
+        }
+
+        // Apply chat options: CLI > env var > existing
+        let has_chat_options = options.chat_api_base.is_some()
+            || options.chat_model.is_some()
+            || options.chat_api_key.is_some()
+            || std::env::var("INDEXER_CHAT_API_BASE").is_ok()
+            || std::env::var("INDEXER_CHAT_MODEL").is_ok()
+            || std::env::var("INDEXER_CHAT_API_KEY").is_ok();
+
+        if has_chat_options {
+            let chat = self.chat.get_or_insert_with(ChatConfig::default);
+
+            if let Some(ref api_base) = options.chat_api_base {
+                chat.api_base = Some(api_base.clone());
+            } else if let Ok(api_base) = std::env::var("INDEXER_CHAT_API_BASE") {
+                chat.api_base = Some(api_base);
+            }
+
+            if let Some(ref model) = options.chat_model {
+                chat.model = model.clone();
+            } else if let Ok(model) = std::env::var("INDEXER_CHAT_MODEL") {
+                chat.model = model;
+            }
+
+            if let Some(ref api_key) = options.chat_api_key {
+                chat.api_key = Some(api_key.clone());
+            } else if let Ok(api_key) = std::env::var("INDEXER_CHAT_API_KEY") {
+                chat.api_key = Some(api_key);
+            }
+        }
+
+        embeddings_from_cli_or_env
+    }
+}
+
+/// Options for the init command
+#[derive(Debug, Default)]
+pub struct InitOptions {
+    pub embedding_api_base: Option<String>,
+    pub embedding_model: Option<String>,
+    pub embedding_api_key: Option<String>,
+    pub qdrant_url: Option<String>,
+    pub qdrant_collection_prefix: Option<String>,
+    pub chat_api_base: Option<String>,
+    pub chat_model: Option<String>,
+    pub chat_api_key: Option<String>,
 }
 
 fn dirs_config_path() -> Option<PathBuf> {
