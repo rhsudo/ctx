@@ -314,7 +314,7 @@ impl SwiftideSearchEngine {
         for point in scroll_result.result {
             if let Some(path) = point
                 .payload
-                .get("file_path")
+                .get("path")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string())
             {
@@ -347,7 +347,7 @@ impl SwiftideSearchEngine {
         let payload = &point.payload;
 
         let file_path = payload
-            .get("file_path")
+            .get("path")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_default();
