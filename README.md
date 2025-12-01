@@ -8,6 +8,8 @@ A fast, efficient codebase indexing tool with MCP server for LLM integration.
 - **Smart Chunking**: Swiftide-powered semantic chunking for better code understanding
 - **RAG Reasoning**: Ask questions about your codebase and get AI-generated answers with code citations
 - **HyDE & Sub-questions**: Advanced query transformations for better retrieval
+- **Web Search**: Search the web using SearXNG and synthesize answers with LLM
+- **Research Mode**: Conduct comprehensive agentic research on any topic with multi-iteration investigation
 - **MCP Server**: Expose search capabilities to LLMs via the Model Context Protocol
 - **Multiple Transports**: Support for stdio and SSE transports
 - **Local & Cloud Embeddings**: Works with OpenAI, FastEmbed (local), or any OpenAI-compatible endpoint
@@ -89,6 +91,7 @@ The `examples/` folder contains runnable examples demonstrating various features
 | `file_discovery` | Discover files with custom patterns | None |
 | `basic_usage` | Full indexing and search workflow | Qdrant + Embeddings |
 | `multi_collection_search` | Search across multiple indexes | Qdrant + Embeddings |
+| `web_search` | Web search with SearXNG integration | SearXNG + Crawl4AI |
 
 **Run examples without external services:**
 
@@ -370,6 +373,102 @@ indexer analyze /var/log/app.log --json
 - Common application formats (timestamp + level + message)
 - Plain text (fallback)
 
+### Web Search Command
+
+Search the web using SearXNG and synthesize an answer from crawled content.
+
+```bash
+indexer web-search <QUERY> [OPTIONS]
+
+Arguments:
+  <QUERY>              The search query
+
+Options:
+  -i, --index <NAME>   Include local code index in the search
+  -o, --output <FILE>  Output results to a file
+      --json           Output as JSON
+  -c, --config <FILE>  Path to configuration file
+  -v, --verbose        Enable verbose output
+```
+
+**Examples:**
+
+```bash
+# Basic web search
+indexer web-search "rust async patterns"
+
+# Combine web search with local codebase context
+indexer web-search "best practices for error handling" --index my-project
+
+# Save results to file
+indexer web-search "kubernetes deployment strategies" --output research.md
+
+# Get JSON output for automation
+indexer web-search "GraphQL vs REST" --json
+```
+
+**Output includes:**
+- Synthesized answer based on web content
+- Web sources with URLs, titles, and relevant excerpts
+- Code references (if `--index` specified)
+- Search queries used
+
+### Research Command
+
+Conduct comprehensive agentic research on a topic with multiple search iterations, coverage evaluation, and structured report generation.
+
+```bash
+indexer research <TOPIC> [OPTIONS]
+
+Arguments:
+  <TOPIC>              The research topic
+
+Options:
+  -i, --index <NAME>   Include local code index in the research
+  -o, --output <FILE>  Output research report to a file
+      --persist        Keep the web collection after research completes
+      --max-queries N  Maximum number of search queries (default: 5)
+      --max-iterations N  Maximum research iterations (default: 3)
+      --json           Output as JSON
+  -c, --config <FILE>  Path to configuration file
+  -v, --verbose        Enable verbose output
+```
+
+**Examples:**
+
+```bash
+# Research a technical topic
+indexer research "implementing distributed consensus algorithms"
+
+# Combine with local codebase analysis
+indexer research "microservices authentication patterns" --index my-api
+
+# Deep research with more iterations
+indexer research "WebAssembly security model" --max-queries 10 --max-iterations 5
+
+# Save comprehensive report
+indexer research "event sourcing vs CRUD" --output report.md
+
+# Keep indexed content for later queries
+indexer research "machine learning pipelines" --persist
+```
+
+**Research workflow:**
+1. Generate initial search queries from topic
+2. Execute searches via SearXNG
+3. Crawl and convert pages to markdown via Crawl4AI
+4. Index content in ephemeral Qdrant collection
+5. Evaluate coverage and generate follow-up queries
+6. Repeat until coverage threshold or max iterations
+7. Synthesize comprehensive research report
+
+**Output includes:**
+- Executive summary
+- Detailed findings organized by section
+- All web sources consulted with citations
+- Code references from local index (if specified)
+- Coverage score indicating research completeness
+
 ## Configuration
 
 Create an `indexer.toml` file or run `make config`:
@@ -436,6 +535,23 @@ generate_outline = true   # Generate code outlines
 sparse_embeddings = false # Enable hybrid search
 metadata_qa = false       # LLM-generated Q&A pairs (requires LLM at index time)
 metadata_keywords = false # LLM-generated keywords (requires LLM at index time)
+
+# Web search configuration (requires SearXNG and Crawl4AI)
+[web]
+searxng_url = "http://localhost:8080"     # SearXNG instance URL
+crawl4ai_url = "http://localhost:11235"   # Crawl4AI instance URL
+
+[web.search]
+max_results = 10                          # Max results per search query
+categories = ["general", "it"]            # SearXNG search categories
+relevance_threshold = 0.3                 # Minimum relevance score
+max_concurrent_crawls = 5                 # Concurrent crawl limit
+crawl_timeout_secs = 30                   # Per-page crawl timeout
+
+[web.research]
+max_queries = 5                           # Max queries per research session
+max_iterations = 3                        # Max research iterations
+coverage_threshold = 0.8                  # Target coverage score
 ```
 
 ### Embedding Providers
@@ -624,6 +740,39 @@ Parse and search through log content.
 - `limit` (optional): Maximum entries to return (default: 50)
 
 **Returns:** Parsed log entries with timestamps, levels, messages, and metadata.
+
+### web_search
+
+Search the web and synthesize an answer from crawled content.
+
+**Parameters:**
+- `query` (required): The search query
+- `include_code_index` (optional): Include local code index in synthesis (default: false)
+
+**Returns:** Structured response including:
+- `answer`: Synthesized answer from web content
+- `web_sources`: Array of sources with URL, title, and excerpt
+- `code_references`: Code references if code index was included
+- `queries_used`: Search queries executed
+
+### web_research
+
+Conduct comprehensive research on a topic with agentic multi-iteration investigation.
+
+**Parameters:**
+- `topic` (required): The research topic
+- `include_code_index` (optional): Include local code index (default: false)
+- `max_queries` (optional): Maximum search queries (default: 5)
+- `max_iterations` (optional): Maximum research iterations (default: 3)
+
+**Returns:** Research report including:
+- `topic`: The research topic
+- `summary`: Executive summary
+- `sections`: Array of detailed sections with heading, content, and sources
+- `sources`: All web sources consulted
+- `code_references`: Code references if included
+- `coverage_score`: Research completeness score (0.0-1.0)
+- `session_id`: Session identifier
 
 ## MCP Integration
 
