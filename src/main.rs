@@ -1604,6 +1604,114 @@ async fn main() -> Result<()> {
                 print_file_impact(&impact);
             }
         }
+
+        Commands::Types {
+            pattern,
+            index,
+            limit,
+            json,
+        } => {
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            if !json {
+                eprintln!("🔍 Searching for type implementations matching '{}'...\n", pattern);
+            }
+
+            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let results = store.find_type_implementations(&pattern, limit).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&results)?);
+            } else if results.is_empty() {
+                println!("No type implementations found matching '{}'", pattern);
+            } else {
+                print_type_implementations(&results, &pattern);
+            }
+        }
+
+        Commands::Hierarchy {
+            name,
+            index,
+            subtypes,
+            supertypes,
+            depth,
+            json,
+        } => {
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            let direction = if subtypes && supertypes {
+                indexer::symbols::TypeHierarchyDirection::Both
+            } else if subtypes {
+                indexer::symbols::TypeHierarchyDirection::Subtypes
+            } else if supertypes {
+                indexer::symbols::TypeHierarchyDirection::Supertypes
+            } else {
+                indexer::symbols::TypeHierarchyDirection::Both
+            };
+
+            if !json {
+                eprintln!(
+                    "🔍 Analyzing type hierarchy for '{}' ({}, depth: {})...\n",
+                    name,
+                    direction.as_str(),
+                    depth
+                );
+            }
+
+            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let hierarchy = store.get_type_hierarchy(&name, direction, depth).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&hierarchy)?);
+            } else {
+                print_type_hierarchy(&hierarchy);
+            }
+        }
+
+        Commands::Generics {
+            name,
+            index,
+            limit,
+            json,
+        } => {
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            if !json {
+                eprintln!("🔍 Finding instantiations of generic type '{}'...\n", name);
+            }
+
+            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let instantiations = store.find_generic_instantiations(&name, limit).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&instantiations)?);
+            } else if instantiations.is_empty() {
+                println!("No instantiations found for generic type '{}'", name);
+            } else {
+                print_generic_instantiations(&instantiations, &name);
+            }
+        }
     }
 
     Ok(())
@@ -2575,5 +2683,157 @@ fn print_file_impact(impact: &indexer::git::FileImpact) {
         println!("\n{}", "Moderate impact - consider testing affected code.".yellow());
     } else {
         println!("\n{}", "High impact - changes may affect many parts of the codebase.".red());
+    }
+}
+
+/// Print type implementations (e.g., "impl Trait for Type")
+fn print_type_implementations(implementations: &[indexer::symbols::Symbol], pattern: &str) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!(
+        "{}",
+        format!(" Type Implementations: '{}' ", pattern)
+            .bright_blue()
+            .bold()
+    );
+    println!("{}", "═".repeat(60).bright_blue());
+
+    println!("\nFound {} implementations:\n", implementations.len());
+
+    for symbol in implementations {
+        let location = format!("{}:{}", symbol.file_path, symbol.start_line);
+        let impl_str = symbol.signature.as_deref().unwrap_or(&symbol.qualified_name);
+        println!("  {} {}", impl_str.cyan(), location.dimmed());
+
+        if !symbol.relations.implements.is_empty() {
+            for trait_name in &symbol.relations.implements {
+                println!("    → implements {}", trait_name.yellow());
+            }
+        }
+    }
+}
+
+/// Print type hierarchy tree
+fn print_type_hierarchy(node: &indexer::symbols::TypeHierarchyNode) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!("{}", " Type Hierarchy ".bright_blue().bold());
+    println!("{}", "═".repeat(60).bright_blue());
+
+    let kind_str = node
+        .kind
+        .as_ref()
+        .map(|k| k.as_str())
+        .unwrap_or("type");
+    println!("\n{} ({})", node.name.cyan().bold(), kind_str.dimmed());
+
+    if let Some(ref file_path) = node.file_path {
+        if !file_path.is_empty() {
+            let location = if let Some(line) = node.line {
+                format!("{}:{}", file_path, line)
+            } else {
+                file_path.clone()
+            };
+            println!("  📍 {}", location.dimmed());
+        }
+    }
+
+    if node.children.is_empty() {
+        println!("\n  No related types found in hierarchy");
+    } else {
+        println!();
+        print_type_hierarchy_tree(&node.children, "", true);
+    }
+}
+
+fn print_type_hierarchy_tree(
+    nodes: &[indexer::symbols::TypeHierarchyNode],
+    prefix: &str,
+    _is_last_set: bool,
+) {
+    use colored::Colorize;
+
+    for (i, node) in nodes.iter().enumerate() {
+        let is_last = i == nodes.len() - 1;
+        let connector = if is_last { "└── " } else { "├── " };
+        let child_prefix = if is_last { "    " } else { "│   " };
+
+        let location = match (&node.file_path, node.line) {
+            (Some(fp), Some(line)) if !fp.is_empty() => format!("{}:{}", fp, line),
+            (Some(fp), None) if !fp.is_empty() => fp.clone(),
+            _ => "(external)".to_string(),
+        };
+
+        let kind_str = node
+            .kind
+            .as_ref()
+            .map(|k| k.as_str())
+            .unwrap_or("type");
+        println!(
+            "{}{}{} ({})  {}",
+            prefix,
+            connector.dimmed(),
+            node.name.cyan(),
+            kind_str.dimmed(),
+            location.dimmed()
+        );
+
+        if !node.children.is_empty() {
+            let new_prefix = format!("{}{}", prefix, child_prefix);
+            print_type_hierarchy_tree(&node.children, &new_prefix, is_last);
+        }
+    }
+}
+
+/// Print generic type instantiations
+fn print_generic_instantiations(
+    instantiations: &[indexer::symbols::GenericInstantiation],
+    generic_name: &str,
+) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!(
+        "{}",
+        format!(" Generic Instantiations: '{}' ", generic_name)
+            .bright_blue()
+            .bold()
+    );
+    println!("{}", "═".repeat(60).bright_blue());
+
+    println!("\nFound {} instantiations:\n", instantiations.len());
+
+    // Group by type argument for clearer display
+    let mut by_type: std::collections::HashMap<&str, Vec<&indexer::symbols::GenericInstantiation>> =
+        std::collections::HashMap::new();
+
+    for inst in instantiations {
+        for arg in &inst.type_arguments {
+            by_type.entry(arg.as_str()).or_default().push(inst);
+        }
+    }
+
+    // Print grouped by type argument
+    for (type_arg, instances) in &by_type {
+        println!(
+            "  {}<{}>",
+            generic_name.cyan(),
+            type_arg.yellow()
+        );
+        for inst in instances.iter().take(5) {
+            let location = format!("{}:{}", inst.file_path, inst.line);
+            let context_preview: String = inst.context.chars().take(40).collect();
+            println!(
+                "    └─ {} {}",
+                if context_preview.is_empty() { "(unknown)".to_string() } else { context_preview },
+                location.dimmed()
+            );
+        }
+        if instances.len() > 5 {
+            println!("    └─ ... and {} more", instances.len() - 5);
+        }
+        println!();
     }
 }

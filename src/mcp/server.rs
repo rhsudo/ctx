@@ -791,6 +791,92 @@ impl McpHandler {
             meta: None,
         });
 
+        // Add type_hierarchy tool (Phase 4: Type Hierarchy Navigation)
+        tools.push(Tool {
+            name: Cow::Borrowed("type_hierarchy"),
+            title: Some("Type Hierarchy".to_string()),
+            description: Some(Cow::Borrowed(
+                "Navigate type hierarchy to find supertypes (traits, base classes) and subtypes (implementations, subclasses) for a given type.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "type_name": {
+                        "type": "string",
+                        "description": "Type name to analyze hierarchy for"
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["supertypes", "subtypes", "both"],
+                        "description": "Direction to traverse (default: both)"
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "description": "Maximum depth to traverse (default: 3)"
+                    }
+                },
+                "required": ["type_name"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        // Add find_type_implementations tool (Phase 4: Type Hierarchy Navigation)
+        tools.push(Tool {
+            name: Cow::Borrowed("find_type_implementations"),
+            title: Some("Find Type Implementations".to_string()),
+            description: Some(Cow::Borrowed(
+                "Find type implementations matching a pattern (e.g., 'impl From', 'impl Iterator for'). Useful for finding trait implementations across the codebase.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "description": "Pattern to match (e.g., 'impl From', 'impl Iterator')"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of results (default: 50)"
+                    }
+                },
+                "required": ["pattern"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        // Add find_generic_instantiations tool (Phase 4: Type Hierarchy Navigation)
+        tools.push(Tool {
+            name: Cow::Borrowed("find_generic_instantiations"),
+            title: Some("Find Generic Instantiations".to_string()),
+            description: Some(Cow::Borrowed(
+                "Find instantiations of a generic type across the codebase. For example, find all uses of Vec<T>, HashMap<K, V>, or Option<T> with concrete types.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "generic_type": {
+                        "type": "string",
+                        "description": "Generic type name (e.g., 'Vec', 'HashMap', 'Option')"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of results (default: 50)"
+                    }
+                },
+                "required": ["generic_type"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
         tools
     }
 
@@ -1851,6 +1937,92 @@ impl McpHandler {
 
         Ok(json!(impact))
     }
+
+    async fn handle_type_hierarchy(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::symbols::{SymbolStore, TypeHierarchyDirection};
+
+        let type_name = args
+            .get("type_name")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: type_name", None))?;
+
+        let direction = args
+            .get("direction")
+            .and_then(|v| v.as_str())
+            .and_then(TypeHierarchyDirection::from_str)
+            .unwrap_or(TypeHierarchyDirection::Both);
+
+        let depth = args
+            .get("depth")
+            .and_then(|v| v.as_u64())
+            .map(|d| d as u32)
+            .unwrap_or(3);
+
+        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let hierarchy = store
+            .get_type_hierarchy(type_name, direction, depth)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!(hierarchy))
+    }
+
+    async fn handle_find_type_implementations(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::symbols::SymbolStore;
+
+        let pattern = args
+            .get("pattern")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: pattern", None))?;
+
+        let limit = args
+            .get("limit")
+            .and_then(|v| v.as_u64())
+            .map(|l| l as usize)
+            .unwrap_or(50);
+
+        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let implementations = store
+            .find_type_implementations(pattern, limit)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!(implementations))
+    }
+
+    async fn handle_find_generic_instantiations(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::symbols::SymbolStore;
+
+        let generic_type = args
+            .get("generic_type")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: generic_type", None)
+            })?;
+
+        let limit = args
+            .get("limit")
+            .and_then(|v| v.as_u64())
+            .map(|l| l as usize)
+            .unwrap_or(50);
+
+        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let instantiations = store
+            .find_generic_instantiations(generic_type, limit)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!(instantiations))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -1927,6 +2099,9 @@ impl ServerHandler for McpHandler {
             "diff_analyze" => self.handle_diff_analyze(&args_value).await,
             "blame_search" => self.handle_blame_search(&args_value).await,
             "change_impact" => self.handle_change_impact(&args_value).await,
+            "type_hierarchy" => self.handle_type_hierarchy(&args_value).await,
+            "find_type_implementations" => self.handle_find_type_implementations(&args_value).await,
+            "find_generic_instantiations" => self.handle_find_generic_instantiations(&args_value).await,
             _ => Err(McpError::invalid_params(
                 format!("Unknown tool: {}", request.name),
                 None,

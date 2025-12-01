@@ -1,8 +1,8 @@
 //! Symbol storage using Qdrant for persistence and semantic search
 
 use super::{
-    AffectedSymbol, ImpactAnalysisResult, ImpactType, Symbol, SymbolKind, SymbolRelations,
-    SymbolSearchResult, Visibility,
+    AffectedSymbol, GenericInstantiation, ImpactAnalysisResult, ImpactType, Symbol, SymbolKind,
+    SymbolRelations, SymbolSearchResult, TypeHierarchyDirection, TypeHierarchyNode, Visibility,
 };
 use super::index::SymbolIndexStats;
 use crate::config::{Config, EmbeddingProvider};
@@ -712,6 +712,471 @@ impl SymbolStore {
             .collect();
 
         Ok(implementations)
+    }
+
+    /// Get traits/interfaces that a type implements
+    pub async fn get_implemented_traits(&self, type_name: &str) -> Result<Vec<String>> {
+        if !self.collection_exists().await? {
+            return Ok(vec![]);
+        }
+
+        // First, find the type definition
+        if let Some(symbol) = self.find_definition(type_name).await? {
+            return Ok(symbol.relations.implements.clone());
+        }
+
+        // Also check for impl blocks that implement traits for this type
+        let results = self
+            .client
+            .scroll(
+                ScrollPointsBuilder::new(&self.collection_name)
+                    .with_payload(true)
+                    .limit(10000),
+            )
+            .await?;
+
+        let mut traits: Vec<String> = results
+            .result
+            .into_iter()
+            .filter_map(|p| self.payload_to_symbol(&p.payload))
+            .filter(|s| {
+                // Find impl blocks for this type
+                s.containing_type.as_ref().map_or(false, |ct| {
+                    ct == type_name
+                        || ct.ends_with(&format!("::{}", type_name))
+                        || ct.contains(type_name)
+                })
+            })
+            .flat_map(|s| s.relations.implements.clone())
+            .collect();
+
+        traits.sort();
+        traits.dedup();
+        Ok(traits)
+    }
+
+    /// Find type implementations matching a pattern (e.g., "impl From", "impl Iterator")
+    pub async fn find_type_implementations(
+        &self,
+        pattern: &str,
+        limit: usize,
+    ) -> Result<Vec<Symbol>> {
+        if !self.collection_exists().await? {
+            return Ok(vec![]);
+        }
+
+        let pattern_lower = pattern.to_lowercase();
+
+        let results = self
+            .client
+            .scroll(
+                ScrollPointsBuilder::new(&self.collection_name)
+                    .with_payload(true)
+                    .limit(10000),
+            )
+            .await?;
+
+        let implementations: Vec<Symbol> = results
+            .result
+            .into_iter()
+            .filter_map(|p| self.payload_to_symbol(&p.payload))
+            .filter(|s| {
+                // Match on signature, qualified_name, or implements relations
+                let matches_signature = s
+                    .signature
+                    .as_ref()
+                    .map_or(false, |sig| sig.to_lowercase().contains(&pattern_lower));
+
+                let matches_name = s.qualified_name.to_lowercase().contains(&pattern_lower);
+
+                let matches_implements = s.relations.implements.iter().any(|i| {
+                    i.to_lowercase().contains(&pattern_lower)
+                });
+
+                matches_signature || matches_name || matches_implements
+            })
+            .take(limit)
+            .collect();
+
+        Ok(implementations)
+    }
+
+    /// Get the type hierarchy for a type (supertypes and subtypes)
+    pub async fn get_type_hierarchy(
+        &self,
+        type_name: &str,
+        direction: TypeHierarchyDirection,
+        depth: u32,
+    ) -> Result<TypeHierarchyNode> {
+        if !self.collection_exists().await? {
+            return Ok(TypeHierarchyNode {
+                name: type_name.to_string(),
+                kind: None,
+                file_path: None,
+                line: None,
+                children: vec![],
+                depth: 0,
+            });
+        }
+
+        let root_symbol = self.find_definition(type_name).await?;
+        let (kind, file_path, line) = root_symbol
+            .as_ref()
+            .map(|s| (Some(s.kind), Some(s.file_path.clone()), Some(s.start_line)))
+            .unwrap_or((None, None, None));
+
+        let mut result = TypeHierarchyNode {
+            name: type_name.to_string(),
+            kind,
+            file_path,
+            line,
+            children: vec![],
+            depth: 0,
+        };
+
+        if depth > 0 {
+            match direction {
+                TypeHierarchyDirection::Subtypes => {
+                    result.children = self
+                        .build_subtype_tree(type_name, depth, 1, &mut std::collections::HashSet::new())
+                        .await?;
+                }
+                TypeHierarchyDirection::Supertypes => {
+                    result.children = self
+                        .build_supertype_tree(type_name, root_symbol.as_ref(), depth, 1, &mut std::collections::HashSet::new())
+                        .await?;
+                }
+                TypeHierarchyDirection::Both => {
+                    let mut supertypes = self
+                        .build_supertype_tree(type_name, root_symbol.as_ref(), depth, 1, &mut std::collections::HashSet::new())
+                        .await?;
+                    let subtypes = self
+                        .build_subtype_tree(type_name, depth, 1, &mut std::collections::HashSet::new())
+                        .await?;
+                    supertypes.extend(subtypes);
+                    result.children = supertypes;
+                }
+            }
+        }
+
+        Ok(result)
+    }
+
+    /// Build subtype tree recursively (types that extend/implement this type)
+    async fn build_subtype_tree(
+        &self,
+        type_name: &str,
+        max_depth: u32,
+        current_depth: u32,
+        visited: &mut std::collections::HashSet<String>,
+    ) -> Result<Vec<TypeHierarchyNode>> {
+        if current_depth > max_depth {
+            return Ok(vec![]);
+        }
+
+        let results = self
+            .client
+            .scroll(
+                ScrollPointsBuilder::new(&self.collection_name)
+                    .with_payload(true)
+                    .limit(10000),
+            )
+            .await?;
+
+        let subtypes: Vec<Symbol> = results
+            .result
+            .into_iter()
+            .filter_map(|p| self.payload_to_symbol(&p.payload))
+            .filter(|s| {
+                // Check extends relationship
+                if let Some(ref extends) = s.relations.extends {
+                    if extends == type_name
+                        || extends.ends_with(&format!("::{}", type_name))
+                        || extends.contains(type_name)
+                    {
+                        return true;
+                    }
+                }
+                // Check implements relationship
+                s.relations.implements.iter().any(|i| {
+                    i == type_name
+                        || i.ends_with(&format!("::{}", type_name))
+                        || i.contains(type_name)
+                })
+            })
+            .collect();
+
+        let mut children = vec![];
+        for subtype in subtypes {
+            if visited.contains(&subtype.name) {
+                continue;
+            }
+            visited.insert(subtype.name.clone());
+
+            let mut node = TypeHierarchyNode {
+                name: subtype.name.clone(),
+                kind: Some(subtype.kind),
+                file_path: Some(subtype.file_path.clone()),
+                line: Some(subtype.start_line),
+                children: vec![],
+                depth: current_depth,
+            };
+
+            if current_depth < max_depth {
+                node.children = Box::pin(self.build_subtype_tree(
+                    &subtype.name,
+                    max_depth,
+                    current_depth + 1,
+                    visited,
+                ))
+                .await?;
+            }
+
+            children.push(node);
+        }
+
+        Ok(children)
+    }
+
+    /// Build supertype tree recursively (types that this type extends/implements)
+    async fn build_supertype_tree(
+        &self,
+        type_name: &str,
+        symbol: Option<&Symbol>,
+        max_depth: u32,
+        current_depth: u32,
+        visited: &mut std::collections::HashSet<String>,
+    ) -> Result<Vec<TypeHierarchyNode>> {
+        if current_depth > max_depth {
+            return Ok(vec![]);
+        }
+
+        let symbol = match symbol {
+            Some(s) => Some(s.clone()),
+            None => self.find_definition(type_name).await?,
+        };
+
+        let symbol = match symbol {
+            Some(s) => s,
+            None => return Ok(vec![]),
+        };
+
+        let mut children = vec![];
+
+        // Add extends parent
+        if let Some(ref extends) = symbol.relations.extends {
+            if !visited.contains(extends) {
+                visited.insert(extends.clone());
+                let parent_symbol = self.find_definition(extends).await?;
+                let mut node = TypeHierarchyNode {
+                    name: extends.clone(),
+                    kind: parent_symbol.as_ref().map(|s| s.kind),
+                    file_path: parent_symbol.as_ref().map(|s| s.file_path.clone()),
+                    line: parent_symbol.as_ref().map(|s| s.start_line),
+                    children: vec![],
+                    depth: current_depth,
+                };
+
+                if current_depth < max_depth {
+                    node.children = Box::pin(self.build_supertype_tree(
+                        extends,
+                        parent_symbol.as_ref(),
+                        max_depth,
+                        current_depth + 1,
+                        visited,
+                    ))
+                    .await?;
+                }
+
+                children.push(node);
+            }
+        }
+
+        // Add implemented traits/interfaces
+        for impl_name in &symbol.relations.implements {
+            if visited.contains(impl_name) {
+                continue;
+            }
+            visited.insert(impl_name.clone());
+
+            let impl_symbol = self.find_definition(impl_name).await?;
+            let mut node = TypeHierarchyNode {
+                name: impl_name.clone(),
+                kind: impl_symbol.as_ref().map(|s| s.kind),
+                file_path: impl_symbol.as_ref().map(|s| s.file_path.clone()),
+                line: impl_symbol.as_ref().map(|s| s.start_line),
+                children: vec![],
+                depth: current_depth,
+            };
+
+            if current_depth < max_depth {
+                node.children = Box::pin(self.build_supertype_tree(
+                    impl_name,
+                    impl_symbol.as_ref(),
+                    max_depth,
+                    current_depth + 1,
+                    visited,
+                ))
+                .await?;
+            }
+
+            children.push(node);
+        }
+
+        Ok(children)
+    }
+
+    /// Find generic type instantiations (e.g., find all uses of Vec<T> with specific T)
+    pub async fn find_generic_instantiations(&self, generic_type: &str, limit: usize) -> Result<Vec<GenericInstantiation>> {
+        if !self.collection_exists().await? {
+            return Ok(vec![]);
+        }
+
+        // Extract base type name (e.g., "Vec" from "Vec<T>")
+        let base_type = if let Some(bracket_idx) = generic_type.find('<') {
+            &generic_type[..bracket_idx]
+        } else {
+            generic_type
+        };
+
+        let results = self
+            .client
+            .scroll(
+                ScrollPointsBuilder::new(&self.collection_name)
+                    .with_payload(true)
+                    .limit(10000),
+            )
+            .await?;
+
+        let mut instantiations: Vec<GenericInstantiation> = Vec::new();
+
+        for point in results.result {
+            if let Some(symbol) = self.payload_to_symbol(&point.payload) {
+                // Check signature for generic instantiations
+                if let Some(ref sig) = symbol.signature {
+                    // Find patterns like Vec<String>, Option<T>, Result<T, E>
+                    let matches = self.extract_generic_uses(sig, base_type);
+                    for (full_type, type_args) in matches {
+                        instantiations.push(GenericInstantiation {
+                            generic_type: full_type,
+                            type_arguments: type_args,
+                            file_path: symbol.file_path.clone(),
+                            line: symbol.start_line,
+                            context: sig.clone(),
+                        });
+                    }
+                }
+
+                // Check impl blocks for trait implementations with type parameters
+                if symbol.kind == SymbolKind::Type && symbol.name.contains(base_type) {
+                    if let Some(ref sig) = symbol.signature {
+                        let matches = self.extract_generic_uses(sig, base_type);
+                        for (full_type, type_args) in matches {
+                            instantiations.push(GenericInstantiation {
+                                generic_type: full_type,
+                                type_arguments: type_args,
+                                file_path: symbol.file_path.clone(),
+                                line: symbol.start_line,
+                                context: sig.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Deduplicate by full type and file/line
+        instantiations.sort_by(|a, b| {
+            (&a.generic_type, &a.file_path, a.line).cmp(&(&b.generic_type, &b.file_path, b.line))
+        });
+        instantiations.dedup_by(|a, b| {
+            a.generic_type == b.generic_type && a.file_path == b.file_path && a.line == b.line
+        });
+
+        Ok(instantiations.into_iter().take(limit).collect())
+    }
+
+    /// Extract generic type uses from a signature
+    fn extract_generic_uses(&self, text: &str, base_type: &str) -> Vec<(String, Vec<String>)> {
+        let mut results = Vec::new();
+        let mut search_from = 0;
+
+        while let Some(idx) = text[search_from..].find(base_type) {
+            let abs_idx = search_from + idx;
+            let after = &text[abs_idx + base_type.len()..];
+
+            // Check if followed by <
+            if after.starts_with('<') {
+                if let Some(end) = self.find_matching_bracket_in(after, '<', '>') {
+                    let full_type = format!("{}{}", base_type, &after[..=end]);
+                    let args_str = &after[1..end];
+
+                    // Parse type arguments (handle nested generics)
+                    let type_args = self.parse_type_arguments(args_str);
+
+                    results.push((full_type, type_args));
+                    search_from = abs_idx + base_type.len() + end + 1;
+                    continue;
+                }
+            }
+
+            search_from = abs_idx + base_type.len();
+        }
+
+        results
+    }
+
+    /// Find matching bracket position
+    fn find_matching_bracket_in(&self, text: &str, open: char, close: char) -> Option<usize> {
+        let mut depth = 0;
+        for (i, c) in text.char_indices() {
+            if c == open {
+                depth += 1;
+            } else if c == close {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        }
+        None
+    }
+
+    /// Parse comma-separated type arguments, handling nested generics
+    fn parse_type_arguments(&self, args: &str) -> Vec<String> {
+        let mut result = Vec::new();
+        let mut current = String::new();
+        let mut depth = 0;
+
+        for c in args.chars() {
+            match c {
+                '<' => {
+                    depth += 1;
+                    current.push(c);
+                }
+                '>' => {
+                    depth -= 1;
+                    current.push(c);
+                }
+                ',' if depth == 0 => {
+                    let trimmed = current.trim();
+                    if !trimmed.is_empty() {
+                        result.push(trimmed.to_string());
+                    }
+                    current.clear();
+                }
+                _ => {
+                    current.push(c);
+                }
+            }
+        }
+
+        let trimmed = current.trim();
+        if !trimmed.is_empty() {
+            result.push(trimmed.to_string());
+        }
+
+        result
     }
 
     /// Perform impact analysis on a symbol - find all symbols that would be affected by changes

@@ -578,6 +578,68 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
+
+    /// Find type implementations (e.g., "impl From<X> for Y", "impl Trait for Type")
+    Types {
+        /// Type pattern to search for (e.g., "impl From", "impl Iterator")
+        pattern: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Maximum number of results to return
+        #[arg(short, long, default_value = "50")]
+        limit: usize,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Navigate type hierarchy (supertypes, subtypes)
+    Hierarchy {
+        /// Type name to analyze
+        name: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Show subtypes (implementations, subclasses)
+        #[arg(long)]
+        subtypes: bool,
+
+        /// Show supertypes (traits, base classes)
+        #[arg(long)]
+        supertypes: bool,
+
+        /// Maximum depth to traverse (default: 3)
+        #[arg(short, long, default_value = "3")]
+        depth: u32,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Find generic type instantiations
+    Generics {
+        /// Generic type to find instantiations for (e.g., "Vec", "HashMap", "Option")
+        name: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Maximum number of results to return
+        #[arg(short, long, default_value = "50")]
+        limit: usize,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

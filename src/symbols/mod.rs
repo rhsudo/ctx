@@ -230,6 +230,75 @@ pub struct ImpactAnalysisResult {
     pub impact_score: f32,
 }
 
+/// Direction for type hierarchy traversal (Phase 4)
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TypeHierarchyDirection {
+    /// Find types that this type inherits from (parents)
+    Supertypes,
+    /// Find types that inherit from this type (children)
+    Subtypes,
+    /// Find both supertypes and subtypes
+    Both,
+}
+
+impl TypeHierarchyDirection {
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.to_lowercase().as_str() {
+            "supertypes" | "super" | "up" | "parents" => Some(Self::Supertypes),
+            "subtypes" | "sub" | "down" | "children" => Some(Self::Subtypes),
+            "both" | "all" => Some(Self::Both),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Supertypes => "supertypes",
+            Self::Subtypes => "subtypes",
+            Self::Both => "both",
+        }
+    }
+}
+
+impl std::fmt::Display for TypeHierarchyDirection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+/// A node in the type hierarchy tree (Phase 4)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TypeHierarchyNode {
+    /// Type name
+    pub name: String,
+    /// Symbol kind (class, struct, trait, interface, etc.)
+    pub kind: Option<SymbolKind>,
+    /// File path where the type is defined
+    pub file_path: Option<String>,
+    /// Line number of the definition
+    pub line: Option<u32>,
+    /// Child types in the hierarchy
+    pub children: Vec<TypeHierarchyNode>,
+    /// Depth in the hierarchy (0 = root)
+    pub depth: u32,
+}
+
+/// Information about a generic type instantiation (Phase 4)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenericInstantiation {
+    /// Full generic type (e.g., "Vec<String>")
+    pub generic_type: String,
+    /// Type arguments (e.g., ["String"] for Vec<String>)
+    pub type_arguments: Vec<String>,
+    /// File where this instantiation occurs
+    pub file_path: String,
+    /// Line number
+    pub line: u32,
+    /// Surrounding code context
+    pub context: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,5 +339,22 @@ mod tests {
         let json = serde_json::to_string(&symbol).unwrap();
         let deserialized: Symbol = serde_json::from_str(&json).unwrap();
         assert_eq!(symbol, deserialized);
+    }
+
+    #[test]
+    fn test_type_hierarchy_direction() {
+        assert_eq!(
+            TypeHierarchyDirection::from_str("subtypes"),
+            Some(TypeHierarchyDirection::Subtypes)
+        );
+        assert_eq!(
+            TypeHierarchyDirection::from_str("supertypes"),
+            Some(TypeHierarchyDirection::Supertypes)
+        );
+        assert_eq!(
+            TypeHierarchyDirection::from_str("both"),
+            Some(TypeHierarchyDirection::Both)
+        );
+        assert_eq!(TypeHierarchyDirection::from_str("invalid"), None);
     }
 }

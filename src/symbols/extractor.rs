@@ -2,6 +2,7 @@
 //!
 //! This transformer extracts symbol definitions (functions, classes, structs, etc.)
 //! and function calls from code chunks during the indexing pipeline.
+//! Phase 4 adds type relationship extraction (implements, extends, generics).
 
 use super::call_graph::CallExtractor;
 use super::{Symbol, SymbolKind, SymbolRelations, Visibility};
@@ -17,6 +18,8 @@ pub struct SymbolExtractor {
     min_name_length: usize,
     /// Whether to extract function calls (Phase 2)
     extract_calls: bool,
+    /// Whether to extract type relationships (Phase 4)
+    extract_types: bool,
     /// Call extractor for Phase 2 call graph analysis
     call_extractor: CallExtractor,
 }
@@ -32,15 +35,17 @@ impl SymbolExtractor {
         Self {
             min_name_length: 2,
             extract_calls: true,
+            extract_types: true,
             call_extractor: CallExtractor::new(),
         }
     }
 
     /// Create extractor with custom settings
-    pub fn with_settings(extract_calls: bool) -> Self {
+    pub fn with_settings(extract_calls: bool, extract_types: bool) -> Self {
         Self {
             min_name_length: 2,
             extract_calls,
+            extract_types,
             call_extractor: CallExtractor::new(),
         }
     }
@@ -92,9 +97,11 @@ impl SymbolExtractor {
                 symbols.push(symbol);
             }
 
-            // Impl blocks: impl Name or impl Trait for Name
-            if let Some(symbol) = self.parse_rust_impl(line, &file_path_str, absolute_line) {
-                symbols.push(symbol);
+            // Impl blocks: impl Name or impl Trait for Name (Phase 4: type relationships)
+            if self.extract_types {
+                if let Some(symbol) = self.parse_rust_impl(line, &file_path_str, absolute_line) {
+                    symbols.push(symbol);
+                }
             }
 
             // Modules: pub mod name or mod name
@@ -243,10 +250,22 @@ impl SymbolExtractor {
 
         let rest = line[4..].trim();
 
-        // impl Trait for Type
+        // impl Trait for Type (trait implementation)
         if let Some(for_idx) = rest.find(" for ") {
-            let trait_name = self.extract_identifier(&rest[..for_idx])?;
-            let type_name = self.extract_identifier(&rest[for_idx + 5..])?;
+            let trait_part = &rest[..for_idx];
+            let type_part = &rest[for_idx + 5..];
+
+            // Handle generics in trait name (e.g., impl<T> From<T> for MyType)
+            let trait_name = self.extract_type_with_generics(trait_part);
+            let type_name = self.extract_type_with_generics(type_part);
+
+            if trait_name.is_empty() || type_name.is_empty() {
+                return None;
+            }
+
+            // Store the implementation relationship
+            let mut relations = SymbolRelations::default();
+            relations.implements = vec![trait_name.clone()];
 
             return Some(Symbol {
                 name: format!("{} for {}", trait_name, type_name),
@@ -259,12 +278,16 @@ impl SymbolExtractor {
                 containing_type: Some(type_name),
                 visibility: Visibility::Public,
                 chunk_ids: vec![],
-                relations: SymbolRelations::default(),
+                relations,
             });
         }
 
-        // impl Type
-        let type_name = self.extract_identifier(rest)?;
+        // impl Type (inherent implementation)
+        let type_name = self.extract_type_with_generics(rest);
+        if type_name.is_empty() {
+            return None;
+        }
+
         Some(Symbol {
             name: format!("impl {}", type_name),
             qualified_name: format!("impl {}", type_name),
@@ -278,6 +301,65 @@ impl SymbolExtractor {
             chunk_ids: vec![],
             relations: SymbolRelations::default(),
         })
+    }
+
+    /// Extract type name potentially with generics (e.g., "From<T>" from "From<T>")
+    fn extract_type_with_generics(&self, text: &str) -> String {
+        let text = text.trim();
+
+        // Handle leading generics like "<T>" in "impl<T> From<T>"
+        let text = if text.starts_with('<') {
+            if let Some(end) = self.find_matching_bracket(text, '<', '>') {
+                text[end + 1..].trim()
+            } else {
+                text
+            }
+        } else {
+            text
+        };
+
+        // Find the identifier and optional generic parameters
+        let mut result = String::new();
+        let mut chars = text.chars().peekable();
+
+        // Get identifier
+        while let Some(&c) = chars.peek() {
+            if c.is_alphanumeric() || c == '_' || c == ':' {
+                result.push(c);
+                chars.next();
+            } else {
+                break;
+            }
+        }
+
+        // Check for generic parameters
+        if chars.peek() == Some(&'<') {
+            let remaining: String = chars.collect();
+            if let Some(end) = self.find_matching_bracket(&remaining, '<', '>') {
+                result.push_str(&remaining[..=end]);
+            }
+        }
+
+        // Strip trailing whitespace and punctuation
+        result
+            .trim_end_matches(|c: char| c == '{' || c == ' ' || c == '\t')
+            .to_string()
+    }
+
+    /// Find matching closing bracket, handling nested brackets
+    fn find_matching_bracket(&self, text: &str, open: char, close: char) -> Option<usize> {
+        let mut depth = 0;
+        for (i, c) in text.char_indices() {
+            if c == open {
+                depth += 1;
+            } else if c == close {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        }
+        None
     }
 
     fn parse_rust_mod(&self, line: &str, file_path: &str, line_num: u32) -> Option<Symbol> {
@@ -419,11 +501,48 @@ impl SymbolExtractor {
         }
 
         let rest = &line[6..];
-        let name_end = rest.find(|c| c == '(' || c == ':').unwrap_or(rest.len());
+        let paren_idx = rest.find('(');
+        let colon_idx = rest.find(':');
+        let name_end = match (paren_idx, colon_idx) {
+            (Some(p), Some(c)) => p.min(c),
+            (Some(p), None) => p,
+            (None, Some(c)) => c,
+            (None, None) => rest.len(),
+        };
         let name = rest[..name_end].trim();
 
         if name.len() < self.min_name_length {
             return None;
+        }
+
+        // Extract base classes for inheritance tracking
+        let mut relations = SymbolRelations::default();
+        if let Some(paren_start) = paren_idx {
+            if let Some(paren_end) = rest[paren_start..].find(')') {
+                let bases = &rest[paren_start + 1..paren_start + paren_end];
+                let base_classes: Vec<String> = bases
+                    .split(',')
+                    .map(|b| b.trim())
+                    .filter(|b| !b.is_empty() && !b.starts_with("metaclass"))
+                    .map(|b| {
+                        // Handle generic bases like Generic[T]
+                        if let Some(bracket_idx) = b.find('[') {
+                            b[..bracket_idx].trim().to_string()
+                        } else {
+                            b.to_string()
+                        }
+                    })
+                    .collect();
+
+                if !base_classes.is_empty() {
+                    // First base class is the primary parent (extends)
+                    if base_classes.len() == 1 {
+                        relations.extends = Some(base_classes[0].clone());
+                    }
+                    // All bases go into implements for protocol/ABC tracking
+                    relations.implements = base_classes;
+                }
+            }
         }
 
         Some(Symbol {
@@ -437,7 +556,7 @@ impl SymbolExtractor {
             containing_type: None,
             visibility: Visibility::Public,
             chunk_ids: vec![],
-            relations: SymbolRelations::default(),
+            relations,
         })
     }
 
@@ -573,6 +692,44 @@ impl SymbolExtractor {
             return None;
         }
 
+        // Extract inheritance relationships (extends/implements)
+        let mut relations = SymbolRelations::default();
+
+        // Find "extends" clause
+        if let Some(extends_idx) = rest.to_lowercase().find(" extends ") {
+            let after_extends = &rest[extends_idx + 9..];
+            let end_idx = after_extends
+                .find(|c: char| c == ' ' || c == '{' || c == '<')
+                .unwrap_or(after_extends.len());
+            let parent_class = after_extends[..end_idx].trim();
+            if !parent_class.is_empty() {
+                relations.extends = Some(parent_class.to_string());
+            }
+        }
+
+        // Find "implements" clause
+        if let Some(impl_idx) = rest.to_lowercase().find(" implements ") {
+            let after_impl = &rest[impl_idx + 12..];
+            let end_idx = after_impl.find('{').unwrap_or(after_impl.len());
+            let interfaces: Vec<String> = after_impl[..end_idx]
+                .split(',')
+                .map(|i| i.trim())
+                .filter(|i| !i.is_empty())
+                .map(|i| {
+                    // Remove generic parameters for cleaner interface names
+                    if let Some(bracket_idx) = i.find('<') {
+                        i[..bracket_idx].trim().to_string()
+                    } else {
+                        i.to_string()
+                    }
+                })
+                .collect();
+
+            if !interfaces.is_empty() {
+                relations.implements = interfaces;
+            }
+        }
+
         Some(Symbol {
             name: name.clone(),
             qualified_name: name,
@@ -584,7 +741,7 @@ impl SymbolExtractor {
             containing_type: None,
             visibility,
             chunk_ids: vec![],
-            relations: SymbolRelations::default(),
+            relations,
         })
     }
 
@@ -606,6 +763,32 @@ impl SymbolExtractor {
             return None;
         }
 
+        // Extract interface extension (extends)
+        let mut relations = SymbolRelations::default();
+        if let Some(extends_idx) = rest.to_lowercase().find(" extends ") {
+            let after_extends = &rest[extends_idx + 9..];
+            let end_idx = after_extends.find('{').unwrap_or(after_extends.len());
+            let parent_interfaces: Vec<String> = after_extends[..end_idx]
+                .split(',')
+                .map(|i| i.trim())
+                .filter(|i| !i.is_empty())
+                .map(|i| {
+                    if let Some(bracket_idx) = i.find('<') {
+                        i[..bracket_idx].trim().to_string()
+                    } else {
+                        i.to_string()
+                    }
+                })
+                .collect();
+
+            if !parent_interfaces.is_empty() {
+                relations.extends = Some(parent_interfaces[0].clone());
+                if parent_interfaces.len() > 1 {
+                    relations.implements = parent_interfaces;
+                }
+            }
+        }
+
         Some(Symbol {
             name: name.clone(),
             qualified_name: name,
@@ -617,7 +800,7 @@ impl SymbolExtractor {
             containing_type: None,
             visibility,
             chunk_ids: vec![],
-            relations: SymbolRelations::default(),
+            relations,
         })
     }
 
@@ -1198,5 +1381,168 @@ type Handler interface {
         assert_eq!(symbols[2].kind, SymbolKind::Struct);
         assert_eq!(symbols[3].name, "Handler");
         assert_eq!(symbols[3].kind, SymbolKind::Interface);
+    }
+
+    // Phase 4: Type Hierarchy Tests
+
+    #[test]
+    fn test_extract_rust_trait_impl() {
+        let extractor = SymbolExtractor::new();
+        let content = r#"
+impl Display for User {
+    fn fmt(&self, f: &mut Formatter) -> Result {
+        write!(f, "{}")
+    }
+}
+
+impl From<String> for UserId {
+    fn from(s: String) -> Self {
+        UserId(s)
+    }
+}
+
+impl<T: Clone> Iterator for MyIter<T> {
+    type Item = T;
+}
+"#;
+
+        let symbols = extractor.extract_rust_symbols(content, &PathBuf::from("src/display.rs"), 0);
+
+        // Should find impl blocks
+        let impl_symbols: Vec<_> = symbols.iter()
+            .filter(|s| s.qualified_name.starts_with("impl"))
+            .collect();
+
+        assert!(impl_symbols.len() >= 3, "Should extract at least 3 impl blocks");
+
+        // Check Display impl
+        let display_impl = impl_symbols.iter()
+            .find(|s| s.qualified_name.contains("Display"))
+            .expect("Should find Display impl");
+        assert!(display_impl.relations.implements.contains(&"Display".to_string()));
+        assert_eq!(display_impl.containing_type, Some("User".to_string()));
+
+        // Check From impl
+        let from_impl = impl_symbols.iter()
+            .find(|s| s.qualified_name.contains("From"))
+            .expect("Should find From impl");
+        assert!(from_impl.relations.implements.iter().any(|i| i.contains("From")));
+    }
+
+    #[test]
+    fn test_extract_rust_impl_with_generics() {
+        let extractor = SymbolExtractor::new();
+        let content = r#"
+impl<T> From<Vec<T>> for MyCollection<T> {
+    fn from(v: Vec<T>) -> Self {
+        MyCollection(v)
+    }
+}
+"#;
+
+        let symbols = extractor.extract_rust_symbols(content, &PathBuf::from("src/collection.rs"), 0);
+
+        let impl_symbol = symbols.iter()
+            .find(|s| s.qualified_name.contains("From"))
+            .expect("Should find impl From");
+
+        // Should capture the generic trait name
+        assert!(impl_symbol.relations.implements.iter().any(|i| i.contains("From")));
+    }
+
+    #[test]
+    fn test_extract_python_class_inheritance() {
+        let extractor = SymbolExtractor::new();
+        let content = r#"
+class Animal:
+    pass
+
+class Dog(Animal):
+    pass
+
+class ServiceDog(Dog, Trainable):
+    pass
+
+class DataModel(BaseModel, Generic[T]):
+    pass
+"#;
+
+        let symbols = extractor.extract_python_symbols(content, &PathBuf::from("models.py"), 0);
+
+        assert_eq!(symbols.len(), 4);
+
+        // Dog extends Animal
+        let dog = symbols.iter().find(|s| s.name == "Dog").unwrap();
+        assert_eq!(dog.relations.extends, Some("Animal".to_string()));
+        assert!(dog.relations.implements.contains(&"Animal".to_string()));
+
+        // ServiceDog extends Dog, implements Trainable
+        let service_dog = symbols.iter().find(|s| s.name == "ServiceDog").unwrap();
+        assert!(service_dog.relations.implements.contains(&"Dog".to_string()));
+        assert!(service_dog.relations.implements.contains(&"Trainable".to_string()));
+
+        // DataModel - Generic base class should have Generic stripped
+        let data_model = symbols.iter().find(|s| s.name == "DataModel").unwrap();
+        assert!(data_model.relations.implements.contains(&"BaseModel".to_string()));
+        assert!(data_model.relations.implements.contains(&"Generic".to_string()));
+    }
+
+    #[test]
+    fn test_extract_typescript_class_extends_implements() {
+        let extractor = SymbolExtractor::new();
+        let content = r#"
+export class UserService extends BaseService implements IUserService, ILoggable {
+    // ...
+}
+
+export class AdminService extends UserService {
+    // ...
+}
+
+export interface IUserService extends IService {
+    // ...
+}
+"#;
+
+        let symbols = extractor.extract_typescript_symbols(content, &PathBuf::from("services.ts"), 0);
+
+        // UserService
+        let user_service = symbols.iter().find(|s| s.name == "UserService").unwrap();
+        assert_eq!(user_service.relations.extends, Some("BaseService".to_string()));
+        assert!(user_service.relations.implements.contains(&"IUserService".to_string()));
+        assert!(user_service.relations.implements.contains(&"ILoggable".to_string()));
+
+        // AdminService
+        let admin_service = symbols.iter().find(|s| s.name == "AdminService").unwrap();
+        assert_eq!(admin_service.relations.extends, Some("UserService".to_string()));
+
+        // IUserService interface
+        let i_user_service = symbols.iter().find(|s| s.name == "IUserService").unwrap();
+        assert_eq!(i_user_service.relations.extends, Some("IService".to_string()));
+    }
+
+    #[test]
+    fn test_extract_types_disabled() {
+        let extractor = SymbolExtractor::with_settings(true, false); // extract_types = false
+        let content = r#"
+impl Display for User {
+    fn fmt(&self, f: &mut Formatter) -> Result {
+        write!(f, "{}")
+    }
+}
+
+pub fn helper() {}
+"#;
+
+        let symbols = extractor.extract_rust_symbols(content, &PathBuf::from("src/lib.rs"), 0);
+
+        // Should not extract impl blocks when extract_types is false
+        let impl_count = symbols.iter()
+            .filter(|s| s.qualified_name.starts_with("impl"))
+            .count();
+        assert_eq!(impl_count, 0, "Should not extract impl blocks when extract_types is false");
+
+        // Should still extract functions
+        assert!(symbols.iter().any(|s| s.name == "helper"));
     }
 }
