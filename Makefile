@@ -1,5 +1,7 @@
 .PHONY: all build release install clean test check fmt lint
+.PHONY: docker-start docker-stop docker-logs docker-status docker-restart docker-down
 .PHONY: qdrant-start qdrant-stop qdrant-logs qdrant-status
+.PHONY: searxng-start searxng-stop searxng-logs
 .PHONY: index search serve help
 
 # Default target
@@ -57,19 +59,56 @@ lint:
 tidy: fmt lint
 
 # =============================================================================
-# DOCKER / QDRANT TARGETS
+# DOCKER COMPOSE TARGETS
 # =============================================================================
 
-## Start Qdrant (required for indexing)
+## Start all services (Qdrant + SearXNG)
+docker-start:
+	docker compose up -d
+	@echo "Waiting for services to be ready..."
+	@sleep 3
+	@curl -sf http://localhost:6333/ > /dev/null && echo "✓ Qdrant is ready at http://localhost:6333" || echo "⚠ Qdrant may still be starting..."
+	@curl -sf http://localhost:8080/ > /dev/null && echo "✓ SearXNG is ready at http://localhost:8080" || echo "⚠ SearXNG may still be starting..."
+
+## Stop all services (keeps containers)
+docker-stop:
+	docker compose stop
+
+## Restart all services
+docker-restart:
+	docker compose restart
+
+## Stop and remove all containers
+docker-down:
+	docker compose down
+
+## View logs for all services
+docker-logs:
+	docker compose logs -f
+
+## Check status of all services
+docker-status:
+	@echo "=== Docker Compose Services ==="
+	@docker compose ps
+	@echo ""
+	@curl -sf http://localhost:6333/ > /dev/null && echo "✓ Qdrant is running at http://localhost:6333" || echo "✗ Qdrant is not running"
+	@curl -sf http://localhost:6333/collections 2>/dev/null | jq -r '.result.collections[].name' 2>/dev/null | while read col; do echo "  Collection: $$col"; done || true
+	@curl -sf http://localhost:8080/ > /dev/null && echo "✓ SearXNG is running at http://localhost:8080" || echo "✗ SearXNG is not running"
+
+# =============================================================================
+# INDIVIDUAL SERVICE TARGETS
+# =============================================================================
+
+## Start Qdrant only
 qdrant-start:
 	docker compose up -d qdrant
 	@echo "Waiting for Qdrant to be ready..."
 	@sleep 3
 	@curl -sf http://localhost:6333/ > /dev/null && echo "✓ Qdrant is ready at http://localhost:6333" || echo "⚠ Qdrant may still be starting..."
 
-## Stop Qdrant
+## Stop Qdrant only
 qdrant-stop:
-	docker compose down
+	docker compose stop qdrant
 
 ## View Qdrant logs
 qdrant-logs:
@@ -79,6 +118,21 @@ qdrant-logs:
 qdrant-status:
 	@curl -sf http://localhost:6333/ > /dev/null && echo "✓ Qdrant is running" || echo "✗ Qdrant is not running"
 	@curl -sf http://localhost:6333/collections 2>/dev/null | jq -r '.result.collections[].name' 2>/dev/null | while read col; do echo "  Collection: $$col"; done || true
+
+## Start SearXNG only
+searxng-start:
+	docker compose up -d searxng
+	@echo "Waiting for SearXNG to be ready..."
+	@sleep 3
+	@curl -sf http://localhost:8080/ > /dev/null && echo "✓ SearXNG is ready at http://localhost:8080" || echo "⚠ SearXNG may still be starting..."
+
+## Stop SearXNG only
+searxng-stop:
+	docker compose stop searxng
+
+## View SearXNG logs
+searxng-logs:
+	docker compose logs -f searxng
 
 ## Start Ollama (optional, for local embeddings)
 ollama-start:
@@ -118,8 +172,8 @@ serve-sse:
 # QUICK START WORKFLOW
 # =============================================================================
 
-## Full setup: build release + start qdrant
-setup: release qdrant-start
+## Full setup: build release + start all services
+setup: release docker-start
 	@echo ""
 	@echo "✓ Setup complete!"
 	@echo ""
@@ -188,7 +242,7 @@ config-ollama:
 	@echo "  ollama pull nomic-embed-text"
 
 # =============================================================================
-# HELP
+# HELP (auto-generated from ## comments)
 # =============================================================================
 
 ## Show this help
@@ -197,40 +251,14 @@ help:
 	@echo ""
 	@echo "Usage: make [target]"
 	@echo ""
-	@echo "Build Targets:"
-	@echo "  build        Build debug binary"
-	@echo "  release      Build release binary"
-	@echo "  install      Install to ~/.cargo/bin"
-	@echo "  clean        Clean build artifacts"
-	@echo ""
-	@echo "Development:"
-	@echo "  test         Run tests (excludes integration)"
-	@echo "  test-all     Run all tests (requires Qdrant)"
-	@echo "  test-integration  Run integration tests only"
-	@echo "  check        Check code without building"
-	@echo "  fmt          Format code"
-	@echo "  lint         Run clippy lints"
-	@echo "  tidy         Format and lint"
-	@echo ""
-	@echo "Docker/Qdrant:"
-	@echo "  qdrant-start Start Qdrant container"
-	@echo "  qdrant-stop  Stop Qdrant container"
-	@echo "  qdrant-logs  View Qdrant logs"
-	@echo "  qdrant-status Check Qdrant status"
-	@echo "  ollama-start Start Ollama container (optional)"
-	@echo ""
-	@echo "Workflow:"
-	@echo "  setup        Full setup (build + start qdrant)"
-	@echo "  config       Create example config file"
-	@echo "  config-ollama Create config for Ollama local embeddings"
-	@echo "  index        Index a project (PATH_TO_INDEX=...)"
-	@echo "  search       Search indexed code (QUERY='...')"
-	@echo "  serve        Start MCP server (stdio)"
-	@echo "  serve-sse    Start MCP server (SSE)"
+	@grep -E '^# =+$$' $(MAKEFILE_LIST) | head -1 > /dev/null && \
+	awk '/^# =+$$/{if(section)print""; section=1; next} \
+		/^# [A-Z]/{if(section){gsub(/^# /,""); print "\033[1m" $$0 "\033[0m"}} \
+		/^## /{desc=$$0; sub(/^## /,"",desc); getline; if(/^[a-zA-Z_-]+:/){target=$$1; sub(/:$$/,"",target); printf "  \033[36m%-18s\033[0m %s\n", target, desc}}' $(MAKEFILE_LIST)
 	@echo ""
 	@echo "Examples:"
-	@echo "  make setup"
-	@echo "  make index PATH_TO_INDEX=./my-project"
-	@echo "  make search QUERY='authentication handler'"
-	@echo "  make serve"
+	@echo "  make setup                              # Build and start all services"
+	@echo "  make index PATH_TO_INDEX=./my-project   # Index a project"
+	@echo "  make search QUERY='auth handler'        # Search indexed code"
+	@echo "  make docker-status                      # Check all service status"
 

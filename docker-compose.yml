@@ -15,6 +15,74 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    container_name: searxng
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    configs:
+      - source: searxng_settings
+        target: /etc/searxng/settings.yml
+      - source: searxng_limiter
+        target: /etc/searxng/limiter.toml
+    environment:
+      - SEARXNG_HOSTNAME=localhost:8080
+      - SEARXNG_BASE_URL=http://localhost:8080
+      - SEARXNG_LIMITER=false
+      - UWSGI_WORKERS=4
+      - UWSGI_THREADS=4
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "1m"
+        max-file: "1"
+  crawl4ai:
+    image: unclecode/crawl4ai:latest
+    container_name: crawl4ai
+    restart: unless-stopped
+    shm_size: 1gb
+    environment:
+      - LLM_PROVIDER=lm_studio/qwen/qwen3-next-80b
+      - LLM_TEMPERATURE=0.7
+      - LLM_BASE_URL=http://192.168.1.218:1234/v1
+    ports:
+      - "11235:11235"
+      - "11234:11234"
+    user: "appuser"
+
+configs:
+  searxng_settings:
+    content: |
+      use_default_settings: true
+
+      general:
+        instance_name: 'searxng'
+
+      search:
+        autocomplete: 'google'
+        formats:
+        - html
+        - json
+
+      server:
+        secret_key: 'a2fb23f1b02e6ee83875b09826990de0f6bd908b6638e8c10277d415f6ab852b'
+
+      engines:
+      - name: wolframalpha
+        disabled: false
+  searxng_limiter:
+    content: |
+      [botdetection.ip_limit]
+      # activate link_token method in the ip_limit method
+      link_token = true
 
 volumes:
   qdrant_data:
