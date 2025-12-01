@@ -116,10 +116,10 @@ struct SearXNGResult {
 }
 
 /// Client for Crawl4AI content extraction API
+#[derive(Clone)]
 pub struct Crawl4AIClient {
     client: Client,
     base_url: String,
-    #[allow(dead_code)]
     timeout_secs: u64,
 }
 
@@ -249,6 +249,16 @@ impl Crawl4AIClient {
             Ok(response) => Ok(response.status().is_success()),
             Err(_) => Ok(false),
         }
+    }
+
+    /// Get the base URL for this client
+    pub fn get_base_url(&self) -> String {
+        self.base_url.clone()
+    }
+
+    /// Get the timeout in seconds for this client
+    pub fn get_timeout_secs(&self) -> u64 {
+        self.timeout_secs
     }
 }
 

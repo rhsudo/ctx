@@ -44,6 +44,7 @@ pub struct MultiSearchResult {
 pub enum CollectionType {
     Code,
     Logs,
+    Docs,
 }
 
 /// Information about an indexed collection

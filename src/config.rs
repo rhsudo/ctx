@@ -36,6 +36,9 @@ pub struct Config {
 
     #[serde(default)]
     pub web: WebConfig,
+
+    #[serde(default)]
+    pub docs: DocsConfig,
 }
 
 impl Default for Config {
@@ -50,6 +53,7 @@ impl Default for Config {
             mcp: McpConfig::default(),
             logs: LogsConfig::default(),
             web: WebConfig::default(),
+            docs: DocsConfig::default(),
         }
     }
 }
@@ -650,6 +654,100 @@ fn default_research_max_iterations() -> usize {
 
 fn default_coverage_threshold() -> f64 {
     0.8
+}
+
+/// Documentation knowledge base configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocsConfig {
+    /// Chunk size in characters for documentation (larger than code)
+    #[serde(default = "default_docs_chunk_size")]
+    pub chunk_size: usize,
+
+    /// Overlap between chunks in characters
+    #[serde(default = "default_docs_chunk_overlap")]
+    pub chunk_overlap: usize,
+
+    /// Maximum pages to crawl for URL mode
+    #[serde(default = "default_docs_max_pages")]
+    pub max_pages: usize,
+
+    /// File patterns for local documentation discovery
+    #[serde(default = "default_docs_file_patterns")]
+    pub file_patterns: Vec<String>,
+
+    /// URL path patterns to include (for filtering sitemap URLs)
+    #[serde(default = "default_docs_include_paths")]
+    pub include_paths: Vec<String>,
+
+    /// URL path patterns to exclude
+    #[serde(default = "default_docs_exclude_paths")]
+    pub exclude_paths: Vec<String>,
+
+    /// Collection prefix for documentation indexes
+    #[serde(default = "default_docs_collection_prefix")]
+    pub collection_prefix: String,
+}
+
+impl Default for DocsConfig {
+    fn default() -> Self {
+        Self {
+            chunk_size: default_docs_chunk_size(),
+            chunk_overlap: default_docs_chunk_overlap(),
+            max_pages: default_docs_max_pages(),
+            file_patterns: default_docs_file_patterns(),
+            include_paths: default_docs_include_paths(),
+            exclude_paths: default_docs_exclude_paths(),
+            collection_prefix: default_docs_collection_prefix(),
+        }
+    }
+}
+
+fn default_docs_chunk_size() -> usize {
+    3000
+}
+
+fn default_docs_chunk_overlap() -> usize {
+    500
+}
+
+fn default_docs_max_pages() -> usize {
+    500
+}
+
+fn default_docs_file_patterns() -> Vec<String> {
+    vec![
+        "*.md".to_string(),
+        "*.mdx".to_string(),
+        "*.txt".to_string(),
+        "*.rst".to_string(),
+        "*.html".to_string(),
+        "*.htm".to_string(),
+    ]
+}
+
+fn default_docs_include_paths() -> Vec<String> {
+    vec![
+        "/docs/".to_string(),
+        "/documentation/".to_string(),
+        "/guide/".to_string(),
+        "/api/".to_string(),
+        "/reference/".to_string(),
+        "/tutorial/".to_string(),
+        "/manual/".to_string(),
+    ]
+}
+
+fn default_docs_exclude_paths() -> Vec<String> {
+    vec![
+        "/blog/".to_string(),
+        "/news/".to_string(),
+        "/changelog/".to_string(),
+        "/releases/".to_string(),
+    ]
+}
+
+fn default_docs_collection_prefix() -> String {
+    "indexer_docs".to_string()
 }
 
 impl Config {

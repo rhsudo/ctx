@@ -631,6 +631,7 @@ impl McpHandler {
                 "type": match c.collection_type {
                     CollectionType::Code => "code",
                     CollectionType::Logs => "logs",
+                    CollectionType::Docs => "docs",
                 }
             })).collect::<Vec<_>>(),
             "count": collections.len()
