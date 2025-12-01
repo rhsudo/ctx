@@ -1,9 +1,11 @@
 mod discovery;
 mod pipeline;
+mod swiftide_pipeline;
 mod watcher;
 
 pub use discovery::FileDiscovery;
 pub use pipeline::IndexingPipeline;
+pub use swiftide_pipeline::SwiftidePipeline;
 pub use watcher::{FileWatcher, WatchEvent};
 
 use serde::{Deserialize, Serialize};

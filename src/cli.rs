@@ -1,5 +1,15 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
+
+/// Pipeline implementation to use for indexing
+#[derive(Debug, Clone, Copy, Default, ValueEnum)]
+pub enum PipelineType {
+    /// Use Swiftide pipeline with streaming architecture (default)
+    #[default]
+    Swiftide,
+    /// Use primitive line-based chunking pipeline
+    Primitive,
+}
 
 #[derive(Parser)]
 #[command(name = "indexer")]
@@ -32,6 +42,10 @@ pub enum Commands {
         /// Force re-index even if already indexed
         #[arg(short, long)]
         force: bool,
+
+        /// Pipeline implementation to use (swiftide: streaming, primitive: line-based)
+        #[arg(short, long, value_enum, default_value = "swiftide")]
+        pipeline: PipelineType,
     },
 
     /// Search the indexed codebase
@@ -87,6 +101,10 @@ pub enum Commands {
         /// Debounce time in milliseconds (default: 500)
         #[arg(long, default_value = "500")]
         debounce: u64,
+
+        /// Pipeline implementation to use (swiftide: streaming, primitive: line-based)
+        #[arg(short = 'P', long, value_enum, default_value = "swiftide")]
+        pipeline: PipelineType,
     },
 
     /// Manage configuration settings

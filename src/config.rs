@@ -127,8 +127,23 @@ fn default_ignore_patterns() -> Vec<String> {
     ]
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub enum EmbeddingProvider {
+    /// Use OpenAI-compatible API for embeddings
+    #[default]
+    #[serde(rename = "openai")]
+    OpenAI,
+    /// Use FastEmbed for local embeddings (no API required)
+    #[serde(rename = "fastembed")]
+    FastEmbed,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmbeddingConfig {
+    /// Embedding provider: "openai" or "fastembed"
+    #[serde(default)]
+    pub provider: EmbeddingProvider,
+
     /// Model name for embeddings
     #[serde(default = "default_embedding_model")]
     pub model: String,
@@ -147,15 +162,22 @@ pub struct EmbeddingConfig {
     /// Common values: 1536 (OpenAI), 768 (many local models), 384 (smaller models)
     #[serde(default = "default_vector_size")]
     pub vector_size: u64,
+
+    /// FastEmbed model name (used when provider is "fastembed")
+    /// Default: "BAAI/bge-small-en-v1.5" (384 dimensions)
+    #[serde(default = "default_fastembed_model")]
+    pub fastembed_model: String,
 }
 
 impl Default for EmbeddingConfig {
     fn default() -> Self {
         Self {
+            provider: EmbeddingProvider::default(),
             model: default_embedding_model(),
             api_base: None,
             api_key: None,
             vector_size: default_vector_size(),
+            fastembed_model: default_fastembed_model(),
         }
     }
 }
@@ -166,6 +188,10 @@ fn default_embedding_model() -> String {
 
 fn default_vector_size() -> u64 {
     1536
+}
+
+fn default_fastembed_model() -> String {
+    "BAAI/bge-small-en-v1.5".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -347,13 +373,21 @@ impl Config {
 
     /// Check if embeddings are properly configured (api_base must be set for local models)
     pub fn is_embeddings_configured(&self) -> bool {
-        // If using OpenAI default (no api_base), check for API key
-        if self.embedding.api_base.is_none() {
-            return self.embedding.api_key.is_some()
-                || std::env::var("OPENAI_API_KEY").is_ok();
+        match self.embedding.provider {
+            EmbeddingProvider::FastEmbed => {
+                // FastEmbed requires no external configuration
+                true
+            }
+            EmbeddingProvider::OpenAI => {
+                // If using OpenAI default (no api_base), check for API key
+                if self.embedding.api_base.is_none() {
+                    return self.embedding.api_key.is_some()
+                        || std::env::var("OPENAI_API_KEY").is_ok();
+                }
+                // If custom api_base is set, we're configured
+                true
+            }
         }
-        // If custom api_base is set, we're configured
-        true
     }
 
     /// Check if chat is properly configured for ask_codebase
@@ -499,10 +533,15 @@ impl Config {
     /// Get a config value by dot-notation key (e.g., "embedding.model")
     pub fn get(&self, key: &str) -> Option<String> {
         match key {
+            "embedding.provider" => Some(match self.embedding.provider {
+                EmbeddingProvider::OpenAI => "openai".to_string(),
+                EmbeddingProvider::FastEmbed => "fastembed".to_string(),
+            }),
             "embedding.model" => Some(self.embedding.model.clone()),
             "embedding.api_base" => self.embedding.api_base.clone(),
             "embedding.api_key" => self.embedding.api_key.clone(),
             "embedding.vector_size" => Some(self.embedding.vector_size.to_string()),
+            "embedding.fastembed_model" => Some(self.embedding.fastembed_model.clone()),
             "chat.model" => self.chat.as_ref().map(|c| c.model.clone()),
             "chat.api_base" => self.chat.as_ref().and_then(|c| c.api_base.clone()),
             "chat.api_key" => self.chat.as_ref().and_then(|c| c.api_key.clone()),
@@ -521,6 +560,13 @@ impl Config {
     /// Set a config value by dot-notation key (e.g., "embedding.model")
     pub fn set(&mut self, key: &str, value: &str) -> Result<()> {
         match key {
+            "embedding.provider" => {
+                self.embedding.provider = match value.to_lowercase().as_str() {
+                    "openai" => EmbeddingProvider::OpenAI,
+                    "fastembed" => EmbeddingProvider::FastEmbed,
+                    _ => anyhow::bail!("Invalid provider: must be 'openai' or 'fastembed'"),
+                }
+            }
             "embedding.model" => self.embedding.model = value.to_string(),
             "embedding.api_base" => self.embedding.api_base = Some(value.to_string()),
             "embedding.api_key" => self.embedding.api_key = Some(value.to_string()),
@@ -529,6 +575,7 @@ impl Config {
                     .parse()
                     .context("Invalid vector_size: must be a positive integer")?
             }
+            "embedding.fastembed_model" => self.embedding.fastembed_model = value.to_string(),
             "chat.model" => {
                 self.chat.get_or_insert_with(ChatConfig::default).model = value.to_string()
             }

@@ -5,10 +5,12 @@ A fast, efficient codebase indexing tool with MCP server for LLM integration.
 ## Features
 
 - **Semantic Search**: Index your codebase and search using natural language queries
+- **Smart Chunking**: Swiftide-powered semantic chunking for better code understanding
 - **MCP Server**: Expose search capabilities to LLMs via the Model Context Protocol
 - **Multiple Transports**: Support for stdio and SSE transports
-- **Local & Cloud Embeddings**: Works with OpenAI or any OpenAI-compatible endpoint (Ollama, LM Studio, vLLM)
+- **Local & Cloud Embeddings**: Works with OpenAI, FastEmbed (local), or any OpenAI-compatible endpoint
 - **Configurable**: TOML configuration for customizing indexing behavior
+- **Pipeline Selection**: Choose between streaming (Swiftide) or primitive (line-based) indexing
 
 ## Prerequisites
 
@@ -32,7 +34,16 @@ make setup
 export OPENAI_API_KEY="your-api-key"
 ```
 
-**Option B: Local Ollama**
+**Option B: FastEmbed (Local, No API Required)**
+```toml
+# indexer.toml
+[embedding]
+provider = "fastembed"
+fastembed_model = "BAAI/bge-small-en-v1.5"
+vector_size = 384
+```
+
+**Option C: Local Ollama**
 ```bash
 # Start Ollama and pull an embedding model
 ollama pull nomic-embed-text
@@ -104,11 +115,17 @@ Arguments:
   <PATH>  Path to the directory to index
 
 Options:
-  -n, --name <NAME>    Name for this index (defaults to directory name)
-  -f, --force          Force re-index even if already indexed
-  -c, --config <FILE>  Path to configuration file
-  -v, --verbose        Enable verbose output
+  -n, --name <NAME>       Name for this index (defaults to directory name)
+  -f, --force             Force re-index even if already indexed
+  -p, --pipeline <TYPE>   Pipeline to use: swiftide (streaming) or primitive (line-based)
+                          Default: swiftide
+  -c, --config <FILE>     Path to configuration file
+  -v, --verbose           Enable verbose output
 ```
+
+**Pipeline Options:**
+- `swiftide` (default): Uses Swiftide for streaming, memory-efficient indexing
+- `primitive`: Uses the line-based chunking implementation
 
 ### Search Command
 
@@ -257,7 +274,10 @@ file_patterns = ["*.rs", "*.py", "*.ts", "*.js", "*.go"]
 ignore_patterns = ["target/", "node_modules/", ".git/"]
 
 [embedding]
-# OpenAI (default)
+# Embedding provider: "openai" or "fastembed"
+provider = "openai"
+
+# OpenAI configuration (default)
 model = "text-embedding-3-small"
 vector_size = 1536
 
@@ -266,6 +286,11 @@ vector_size = 1536
 # api_key = "ollama"  # Some endpoints require any non-empty key
 # model = "nomic-embed-text"
 # vector_size = 768
+
+# FastEmbed configuration (local embeddings, no API required)
+# provider = "fastembed"
+# fastembed_model = "BAAI/bge-small-en-v1.5"
+# vector_size = 384
 
 [qdrant]
 url = "http://localhost:6334"
@@ -276,20 +301,30 @@ transport = "stdio"
 sse_port = 8080
 ```
 
-### Local Embedding Endpoints
+### Embedding Providers
 
-The indexer supports any OpenAI-compatible embedding API:
+The indexer supports multiple embedding providers:
 
-| Provider | API Base | Example Model | Vector Size |
-|----------|----------|---------------|-------------|
-| OpenAI | (default) | text-embedding-3-small | 1536 |
-| Ollama | http://localhost:11434/v1 | nomic-embed-text | 768 |
-| LM Studio | http://localhost:1234/v1 | (varies) | (varies) |
-| vLLM | http://localhost:8000/v1 | (varies) | (varies) |
+| Provider | API Required | Example Model | Vector Size |
+|----------|--------------|---------------|-------------|
+| OpenAI | Yes (API key) | text-embedding-3-small | 1536 |
+| FastEmbed | No (local) | BAAI/bge-small-en-v1.5 | 384 |
+| Ollama | No (local server) | nomic-embed-text | 768 |
+| LM Studio | No (local server) | (varies) | (varies) |
+| vLLM | No (local server) | (varies) | (varies) |
+
+**FastEmbed example (fully offline):**
+```toml
+[embedding]
+provider = "fastembed"
+fastembed_model = "BAAI/bge-small-en-v1.5"
+vector_size = 384
+```
 
 **Ollama example:**
 ```toml
 [embedding]
+provider = "openai"
 api_base = "http://localhost:11434/v1"
 api_key = "ollama"
 model = "nomic-embed-text"

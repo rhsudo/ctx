@@ -21,6 +21,15 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # Vector store
 qdrant-client = "1"
 
+# Swiftide for enhanced indexing pipeline
+# Note: Using version 0.30 which has stable async-openai compatibility
+swiftide = { version = "0.30", features = [
+    "qdrant",
+    "openai",
+    "fastembed",
+    "tree-sitter",
+] }
+
 # MCP server
 rmcp = { version = "0.9", features = ["server", "transport-sse-server", "transport-io"] }
 

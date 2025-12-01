@@ -2,10 +2,10 @@ use anyhow::Result;
 use clap::Parser;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use indexer::cli::{Cli, Commands, ConfigAction};
+use indexer::cli::{Cli, Commands, ConfigAction, PipelineType};
 use indexer::config::{Config, InitOptions};
 use indexer::debug::DebugEngine;
-use indexer::indexer::{FileWatcher, IndexingPipeline, WatchEvent};
+use indexer::indexer::{FileWatcher, IndexingPipeline, SwiftidePipeline, WatchEvent};
 use indexer::logs::LogAnalysisEngine;
 use indexer::mcp::McpServer;
 use indexer::search::{format_results, SearchEngine};
@@ -37,7 +37,12 @@ async fn main() -> Result<()> {
     let mut config = Config::load(cli.config.as_deref())?;
 
     match cli.command {
-        Commands::Index { path, name, force } => {
+        Commands::Index {
+            path,
+            name,
+            force,
+            pipeline,
+        } => {
             // Check if embeddings are configured
             ensure_embeddings_configured(&mut config).await?;
 
@@ -48,10 +53,27 @@ async fn main() -> Result<()> {
                     .to_string()
             });
 
-            tracing::info!("Indexing {} as '{}'", path.display(), index_name);
+            let pipeline_name = match pipeline {
+                PipelineType::Swiftide => "swiftide (streaming)",
+                PipelineType::Primitive => "primitive (line-based)",
+            };
+            tracing::info!(
+                "Indexing {} as '{}' using {} pipeline",
+                path.display(),
+                index_name,
+                pipeline_name
+            );
 
-            let pipeline = IndexingPipeline::new(config);
-            let summary = pipeline.index(&path, &index_name, force).await?;
+            let summary = match pipeline {
+                PipelineType::Swiftide => {
+                    let swiftide = SwiftidePipeline::new(config);
+                    swiftide.index(&path, &index_name, force).await?
+                }
+                PipelineType::Primitive => {
+                    let primitive = IndexingPipeline::new(config);
+                    primitive.index(&path, &index_name, force).await?
+                }
+            };
 
             println!("\n✓ Indexing complete!");
             println!("  Files processed: {}", summary.files_processed);
@@ -123,6 +145,7 @@ async fn main() -> Result<()> {
             name,
             force,
             debounce,
+            pipeline,
         } => {
             // Check if embeddings are configured
             ensure_embeddings_configured(&mut config).await?;
@@ -137,11 +160,29 @@ async fn main() -> Result<()> {
             // Canonicalize path for consistent matching
             let root = path.canonicalize().unwrap_or(path);
 
-            tracing::info!("Watch mode for {} as '{}'", root.display(), index_name);
+            let pipeline_name = match pipeline {
+                PipelineType::Swiftide => "swiftide (streaming)",
+                PipelineType::Primitive => "primitive (line-based)",
+            };
+            tracing::info!(
+                "Watch mode for {} as '{}' using {} pipeline",
+                root.display(),
+                index_name,
+                pipeline_name
+            );
 
-            // Perform initial indexing
-            let pipeline = IndexingPipeline::new(config.clone());
-            let summary = pipeline.index(&root, &index_name, force).await?;
+            // Perform initial indexing and set up pipeline for watch events
+            // Note: Watch mode uses the primitive pipeline for incremental updates
+            // as it has better support for single-file re-indexing
+            let primitive_pipeline = IndexingPipeline::new(config.clone());
+
+            let summary = match pipeline {
+                PipelineType::Swiftide => {
+                    let swiftide = SwiftidePipeline::new(config.clone());
+                    swiftide.index(&root, &index_name, force).await?
+                }
+                PipelineType::Primitive => primitive_pipeline.index(&root, &index_name, force).await?,
+            };
 
             println!("\n✓ Initial indexing complete!");
             println!("  Files processed: {}", summary.files_processed);
@@ -171,7 +212,7 @@ async fn main() -> Result<()> {
 
             println!("\n👀 Watching for changes... (Ctrl+C to stop)\n");
 
-            // Process events
+            // Process events using the primitive pipeline for incremental updates
             while running.load(Ordering::SeqCst) {
                 // Use recv_timeout to allow checking the running flag
                 match rx.recv_timeout(std::time::Duration::from_millis(100)) {
@@ -179,11 +220,13 @@ async fn main() -> Result<()> {
                         let result = match event {
                             WatchEvent::Modified(file_path) => {
                                 println!("📝 Modified: {}", file_path.display());
-                                pipeline.index_single_file(&file_path, &index_name).await
+                                primitive_pipeline
+                                    .index_single_file(&file_path, &index_name)
+                                    .await
                             }
                             WatchEvent::Deleted(file_path) => {
                                 println!("🗑️  Deleted: {}", file_path.display());
-                                pipeline
+                                primitive_pipeline
                                     .remove_file_from_index(&file_path, &index_name)
                                     .await
                                     .map(|_| 0)
