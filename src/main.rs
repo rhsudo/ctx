@@ -1223,6 +1223,17 @@ async fn main() -> Result<()> {
                     .unwrap_or_else(|| "default".to_string())
             });
 
+            // Check if symbol index exists before proceeding
+            if !check_symbol_index(&config, &index_name, json).await? {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                        "error": "symbol_index_not_found",
+                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
+                    }))?);
+                }
+                return Ok(());
+            }
+
             if !json {
                 eprintln!("🔍 Searching for symbol '{}' in index '{}'...\n", name, index_name);
             }
@@ -1284,6 +1295,17 @@ async fn main() -> Result<()> {
                     .unwrap_or_else(|| "default".to_string())
             });
 
+            // Check if symbol index exists before proceeding
+            if !check_symbol_index(&config, &index_name, json).await? {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                        "error": "symbol_index_not_found",
+                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
+                    }))?);
+                }
+                return Ok(());
+            }
+
             if !json {
                 eprintln!("🔍 Finding callers of '{}' (depth: {})...\n", name, depth);
             }
@@ -1312,6 +1334,17 @@ async fn main() -> Result<()> {
                     .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
                     .unwrap_or_else(|| "default".to_string())
             });
+
+            // Check if symbol index exists before proceeding
+            if !check_symbol_index(&config, &index_name, json).await? {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                        "error": "symbol_index_not_found",
+                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
+                    }))?);
+                }
+                return Ok(());
+            }
 
             if !json {
                 eprintln!("🔍 Finding callees of '{}' (depth: {})...\n", name, depth);
@@ -1342,6 +1375,17 @@ async fn main() -> Result<()> {
                     .unwrap_or_else(|| "default".to_string())
             });
 
+            // Check if symbol index exists before proceeding
+            if !check_symbol_index(&config, &index_name, json).await? {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                        "error": "symbol_index_not_found",
+                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
+                    }))?);
+                }
+                return Ok(());
+            }
+
             if !json {
                 eprintln!("🔍 Finding references to '{}'...\n", name);
             }
@@ -1371,6 +1415,17 @@ async fn main() -> Result<()> {
                     .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
                     .unwrap_or_else(|| "default".to_string())
             });
+
+            // Check if symbol index exists before proceeding
+            if !check_symbol_index(&config, &index_name, json).await? {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                        "error": "symbol_index_not_found",
+                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
+                    }))?);
+                }
+                return Ok(());
+            }
 
             if !json {
                 eprintln!("🔍 Finding definition of '{}'...\n", name);
@@ -1403,6 +1458,17 @@ async fn main() -> Result<()> {
                     .unwrap_or_else(|| "default".to_string())
             });
 
+            // Check if symbol index exists before proceeding
+            if !check_symbol_index(&config, &index_name, json).await? {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                        "error": "symbol_index_not_found",
+                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
+                    }))?);
+                }
+                return Ok(());
+            }
+
             if !json {
                 eprintln!("🔍 Finding implementations of '{}'...\n", name);
             }
@@ -1433,6 +1499,17 @@ async fn main() -> Result<()> {
                     .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
                     .unwrap_or_else(|| "default".to_string())
             });
+
+            // Check if symbol index exists before proceeding
+            if !check_symbol_index(&config, &index_name, json).await? {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                        "error": "symbol_index_not_found",
+                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
+                    }))?);
+                }
+                return Ok(());
+            }
 
             if !json {
                 eprintln!("🔍 Analyzing impact of changes to '{}' (depth: {})...\n", name, depth);
@@ -2123,6 +2200,34 @@ async fn ensure_embeddings_configured(config: &mut Config) -> Result<()> {
     config.save()?;
 
     Ok(())
+}
+
+/// Check if symbols are enabled and the collection exists, providing helpful feedback
+async fn check_symbol_index(config: &Config, index_name: &str, json: bool) -> Result<bool> {
+    if !config.symbols.enabled {
+        if !json {
+            eprintln!(
+                "⚠️  Symbol features are disabled in configuration.\n\
+                 To enable, set [symbols].enabled = true in indexer.toml"
+            );
+        }
+        return Ok(false);
+    }
+
+    let store = indexer::symbols::SymbolStore::new(config.clone(), index_name).await?;
+    let exists = store.collection_exists().await?;
+
+    if !exists && !json {
+        eprintln!(
+            "⚠️  Symbol index not found for '{}'. The codebase may have been indexed \n\
+             before symbol extraction was enabled.\n\n\
+             To enable symbol features, re-index with:\n\
+               indexer index <path> --force\n",
+            index_name
+        );
+    }
+
+    Ok(exists)
 }
 
 /// Print web search answer in a human-readable format

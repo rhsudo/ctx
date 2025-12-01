@@ -8,6 +8,9 @@ A fast, efficient codebase indexing tool with MCP server for LLM integration.
 - **Smart Chunking**: Swiftide-powered semantic chunking for better code understanding
 - **RAG Reasoning**: Ask questions about your codebase and get AI-generated answers with code citations
 - **HyDE & Sub-questions**: Advanced query transformations for better retrieval
+- **Code Intelligence**: Symbol search, call graph analysis, type hierarchy navigation, and impact analysis
+- **Git Integration**: Diff-aware search, blame search, and change impact analysis
+- **Session Memory**: Maintain context across multiple queries for complex debugging workflows
 - **Web Search**: Search the web using SearXNG and synthesize answers with LLM
 - **Research Mode**: Conduct comprehensive agentic research on any topic with multi-iteration investigation
 - **MCP Server**: Expose search capabilities to LLMs via the Model Context Protocol
@@ -661,6 +664,426 @@ Use `--autoaccept` to skip this workflow and make changes directly.
 - Generates `book.toml` and `src/SUMMARY.md`
 - Each section becomes a chapter in the documentation
 
+### Symbol Search Commands
+
+Search for code symbols (functions, classes, structs, traits, etc.) in the indexed codebase.
+
+#### Symbols Command
+
+```bash
+indexer symbols <NAME> [OPTIONS]
+
+Arguments:
+  <NAME>               Symbol name to search for
+
+Options:
+  -i, --index <NAME>   Index name to search (defaults to current directory)
+  -k, --kind <KIND>    Filter by symbol kind (function, method, class, struct, trait, interface, type, constant, variable, module)
+  -f, --file <PATH>    Filter to symbols in a specific file
+      --definitions-only  Only show definitions
+      --references-only   Only show references
+  -l, --limit <N>      Maximum results (default: 20)
+      --json           Output as JSON
+```
+
+**Examples:**
+
+```bash
+# Find all symbols named "authenticate"
+indexer symbols authenticate
+
+# Find only functions
+indexer symbols process --kind function
+
+# Find symbols in a specific file
+indexer symbols Config --file src/config.rs
+
+# Output as JSON
+indexer symbols SearchEngine --json
+```
+
+#### Definition Command
+
+Find the definition of a symbol.
+
+```bash
+indexer definition <NAME> [OPTIONS]
+
+Arguments:
+  <NAME>               Symbol name to find definition of
+
+Options:
+  -i, --index <NAME>   Index name to search
+      --json           Output as JSON
+```
+
+#### References Command
+
+Find all references to a symbol.
+
+```bash
+indexer references <NAME> [OPTIONS]
+
+Arguments:
+  <NAME>               Symbol name to find references of
+
+Options:
+  -i, --index <NAME>   Index name to search
+  -l, --limit <N>      Maximum results (default: 50)
+      --json           Output as JSON
+```
+
+#### Implementations Command
+
+Find implementations of a trait or interface.
+
+```bash
+indexer implementations <NAME> [OPTIONS]
+
+Arguments:
+  <NAME>               Trait or interface name
+
+Options:
+  -i, --index <NAME>   Index name to search
+  -l, --limit <N>      Maximum results (default: 50)
+      --json           Output as JSON
+```
+
+### Call Graph Commands
+
+Analyze function call relationships in the codebase.
+
+#### Callers Command
+
+Find functions that call a symbol.
+
+```bash
+indexer callers <NAME> [OPTIONS]
+
+Arguments:
+  <NAME>               Symbol name to find callers of
+
+Options:
+  -i, --index <NAME>   Index name to search
+  -d, --depth <N>      Call chain depth (default: 1)
+      --json           Output as JSON
+```
+
+**Examples:**
+
+```bash
+# Find direct callers of authenticate()
+indexer callers authenticate
+
+# Find callers up to 3 levels deep
+indexer callers process_request --depth 3
+```
+
+#### Callees Command
+
+Find functions that a symbol calls.
+
+```bash
+indexer callees <NAME> [OPTIONS]
+
+Arguments:
+  <NAME>               Symbol name to find callees of
+
+Options:
+  -i, --index <NAME>   Index name to search
+  -d, --depth <N>      Call chain depth (default: 1)
+      --json           Output as JSON
+```
+
+#### Impact Analysis Command
+
+Analyze the impact of changing a symbol.
+
+```bash
+indexer impact-analysis <NAME> [OPTIONS]
+
+Arguments:
+  <NAME>               Symbol name to analyze
+
+Options:
+  -i, --index <NAME>   Index name to search
+  -d, --depth <N>      Analysis depth (default: 3)
+      --json           Output as JSON
+```
+
+**Output includes:**
+- Direct callers of the symbol
+- Transitive callers (callers of callers)
+- Affected files
+- Impact score (0.0-1.0, higher = more impact)
+
+### Type Hierarchy Commands
+
+Navigate type relationships in the codebase.
+
+#### Types Command
+
+Find type implementations matching a pattern.
+
+```bash
+indexer types <PATTERN> [OPTIONS]
+
+Arguments:
+  <PATTERN>            Pattern to match (e.g., "impl From", "impl Iterator")
+
+Options:
+  -i, --index <NAME>   Index name to search
+  -l, --limit <N>      Maximum results (default: 50)
+      --json           Output as JSON
+```
+
+**Examples:**
+
+```bash
+# Find all From implementations
+indexer types "impl From"
+
+# Find Iterator implementations
+indexer types "impl Iterator"
+```
+
+#### Hierarchy Command
+
+Navigate type hierarchy (supertypes, subtypes).
+
+```bash
+indexer hierarchy <NAME> [OPTIONS]
+
+Arguments:
+  <NAME>               Type name to analyze
+
+Options:
+  -i, --index <NAME>   Index name to search
+      --subtypes       Show subtypes (implementations, subclasses)
+      --supertypes     Show supertypes (traits, base classes)
+  -d, --depth <N>      Maximum depth (default: 3)
+      --json           Output as JSON
+```
+
+#### Generics Command
+
+Find generic type instantiations.
+
+```bash
+indexer generics <NAME> [OPTIONS]
+
+Arguments:
+  <NAME>               Generic type (e.g., "Vec", "HashMap", "Option")
+
+Options:
+  -i, --index <NAME>   Index name to search
+  -l, --limit <N>      Maximum results (default: 50)
+      --json           Output as JSON
+```
+
+**Examples:**
+
+```bash
+# Find all Vec instantiations
+indexer generics Vec
+
+# Find HashMap usages
+indexer generics HashMap
+```
+
+### Git Integration Commands
+
+Analyze git history and changes.
+
+#### Diff Analyze Command
+
+Analyze git diff and find affected code.
+
+```bash
+indexer diff-analyze <RANGE> [OPTIONS]
+
+Arguments:
+  <RANGE>              Git range (e.g., HEAD~5..HEAD, main..feature)
+
+Options:
+  -i, --index <NAME>   Index name to search
+      --files-only     Only show changed files
+      --json           Output as JSON
+```
+
+**Examples:**
+
+```bash
+# Analyze last 5 commits
+indexer diff-analyze HEAD~5..HEAD
+
+# Compare branches
+indexer diff-analyze main..feature
+
+# Quick file list only
+indexer diff-analyze HEAD~3..HEAD --files-only
+```
+
+#### Blame Search Command
+
+Search git blame for commits matching a query.
+
+```bash
+indexer blame-search <QUERY> [OPTIONS]
+
+Arguments:
+  <QUERY>              Search query (matches commit message, author, or SHA)
+
+Options:
+  -f, --files <LIST>   Files to search (comma-separated)
+  -i, --index <NAME>   Index name to correlate with code
+  -l, --limit <N>      Maximum results (default: 20)
+      --json           Output as JSON
+```
+
+**Examples:**
+
+```bash
+# Find commits mentioning "authentication"
+indexer blame-search "authentication"
+
+# Search by author
+indexer blame-search "john@example.com"
+
+# Search specific files
+indexer blame-search "bug fix" --files src/auth.rs,src/session.rs
+```
+
+#### Change Impact Command
+
+Analyze impact of changes to a file.
+
+```bash
+indexer change-impact <FILE> [OPTIONS]
+
+Arguments:
+  <FILE>               File path (relative to repository root)
+
+Options:
+  -i, --index <NAME>   Index name to search
+      --transitive     Include transitive callers
+      --json           Output as JSON
+```
+
+**Output includes:**
+- Symbols defined in the file
+- Callers of those symbols
+- Files that would be affected
+
+### Session Management Commands
+
+Maintain context across multiple queries for complex debugging workflows.
+
+#### Session Create Command
+
+Create a new debugging session.
+
+```bash
+indexer session create <PROBLEM> [OPTIONS]
+
+Arguments:
+  <PROBLEM>            Problem or question being investigated
+
+Options:
+      --id <ID>        Custom session ID (auto-generated if not provided)
+      --hypothesis <H> Initial hypothesis about the root cause
+```
+
+**Examples:**
+
+```bash
+# Create a session for debugging
+indexer session create "Users getting 401 errors after login"
+
+# Create with custom ID and hypothesis
+indexer session create "Memory leak in worker pool" --id worker-debug --hypothesis "Connection objects not being released"
+```
+
+#### Session List Command
+
+List all active sessions.
+
+```bash
+indexer session list [OPTIONS]
+
+Options:
+      --json           Output as JSON
+```
+
+#### Session Show Command
+
+Show details of a session.
+
+```bash
+indexer session show <ID> [OPTIONS]
+
+Arguments:
+  <ID>                 Session ID
+
+Options:
+      --json           Output as JSON
+```
+
+**Output includes:**
+- Problem statement and hypothesis
+- Search history
+- Discovered symbols and files
+- Key insights
+- Tried approaches and failures
+
+#### Session Clear Command
+
+Clear a session's context.
+
+```bash
+indexer session clear <ID>
+
+Arguments:
+  <ID>                 Session ID to clear
+```
+
+#### Session Insight Command
+
+Add an insight to a session.
+
+```bash
+indexer session insight <ID> <INSIGHT>
+
+Arguments:
+  <ID>                 Session ID
+  <INSIGHT>            Insight to add
+```
+
+**Example:**
+
+```bash
+indexer session insight auth-debug "The JWT token is being validated but the user lookup fails silently"
+```
+
+#### Using Sessions with Ask and Debug
+
+Pass a session ID to maintain context:
+
+```bash
+# First, create a session
+indexer session create "Authentication failures" --id auth-debug
+
+# Ask questions with session context
+indexer ask "How does the login flow work?" --session auth-debug
+indexer ask "Where is the JWT token validated?" --session auth-debug
+
+# Debug with session context
+indexer debug "401 Unauthorized after successful login" --session auth-debug
+
+# Review what you've learned
+indexer session show auth-debug
+```
+
 ## Configuration
 
 Create an `indexer.toml` file or run `make config`:
@@ -754,6 +1177,20 @@ file_patterns = ["*.md", "*.mdx", "*.txt", "*.rst", "*.html"]  # File patterns f
 collection_prefix = "indexer_docs"        # Collection prefix for documentation indexes
 # include_paths = ["/docs/", "/api/", "/guide/"]  # URL path patterns to include
 # exclude_paths = ["/blog/", "/changelog/"]        # URL path patterns to exclude
+
+# Code intelligence features - symbol indexing and analysis
+[symbols]
+enabled = true                            # Enable symbol extraction during indexing
+extract_calls = true                      # Extract function call relationships (call graph)
+extract_types = true                      # Extract type hierarchy relationships
+collection_suffix = "symbols"             # Suffix for symbol collection names
+
+# Session memory for maintaining context across queries
+[sessions]
+enabled = true                            # Enable session memory feature
+ttl_minutes = 60                          # Session expiration time (minutes of inactivity)
+max_history = 100                         # Maximum search history entries per session
+# persistence_dir = "~/.indexer/sessions" # Directory for CLI session persistence (optional)
 ```
 
 ### Embedding Providers
@@ -1039,6 +1476,216 @@ Generate mdbook-compatible documentation for the indexed codebase using AI.
 
 **Note:** This tool requires the `[chat]` configuration section to be set up. The git review workflow is not available via MCP - changes are applied directly.
 
+### find_symbol
+
+Search for code symbols (functions, methods, classes, structs, traits, etc.) by name.
+
+**Parameters:**
+- `name` (required): Symbol name to search for (supports partial matching)
+- `kind` (optional): Filter by symbol kind (function, method, class, struct, trait, interface, type, constant, variable, module, enum, field)
+- `file` (optional): Filter to symbols in a specific file path
+- `limit` (optional): Maximum results (default: 20)
+- `session_id` (optional): Session ID for tracking discovered symbols
+
+**Returns:** Array of symbols with name, qualified name, kind, file path, line numbers, signature, and visibility.
+
+### call_graph
+
+Analyze call relationships for a function or method.
+
+**Parameters:**
+- `symbol` (required): Function or method name to analyze
+- `direction` (required): "callers" (what calls this), "callees" (what this calls), or "both"
+- `depth` (optional): Maximum depth to traverse (default: 1)
+- `session_id` (optional): Session ID for tracking
+
+**Returns:** Call graph tree with symbols, their file locations, and call chain depth.
+
+### find_references
+
+Find all references to a symbol.
+
+**Parameters:**
+- `symbol` (required): Symbol name to find references of
+- `limit` (optional): Maximum results (default: 50)
+- `session_id` (optional): Session ID for tracking
+
+**Returns:** Array of reference locations with file paths and line numbers.
+
+### find_definition
+
+Find the definition of a symbol.
+
+**Parameters:**
+- `symbol` (required): Symbol name to find definition of
+- `session_id` (optional): Session ID for tracking
+
+**Returns:** Definition location with file path, line numbers, signature, and visibility.
+
+### find_implementations
+
+Find implementations of a trait or interface.
+
+**Parameters:**
+- `trait_name` (required): Trait or interface name
+- `limit` (optional): Maximum results (default: 50)
+- `session_id` (optional): Session ID for tracking
+
+**Returns:** Array of implementing types with file locations.
+
+### impact_analysis
+
+Analyze the impact of changes to a symbol.
+
+**Parameters:**
+- `symbol` (required): Symbol name to analyze
+- `depth` (optional): Maximum call chain depth (default: 3)
+- `session_id` (optional): Session ID for tracking
+
+**Returns:**
+- `symbol`: The analyzed symbol
+- `direct_callers`: Symbols that directly call this symbol
+- `transitive_callers`: Symbols that transitively call this symbol
+- `affected_files`: Files that would be affected by changes
+- `impact_score`: Impact score (0.0-1.0, higher = more impact)
+
+### diff_analyze
+
+Analyze git diff to find changed files and their impact.
+
+**Parameters:**
+- `range` (required): Git range (e.g., "HEAD~5..HEAD", "main..feature")
+- `include_impact` (optional): Include code impact analysis (default: true)
+
+**Returns:**
+- `diff`: Changed files with additions/deletions
+- `impact`: Impact analysis results (if enabled)
+
+### blame_search
+
+Search git blame history for commits.
+
+**Parameters:**
+- `query` (required): Search query (matches commit message, author, or SHA)
+- `files` (optional): Array of files to search
+- `limit` (optional): Maximum results (default: 20)
+
+**Returns:** Array of matching commits with file, author, message, and line ranges.
+
+### change_impact
+
+Analyze impact of changes to a file.
+
+**Parameters:**
+- `file` (required): File path relative to repository root
+
+**Returns:** Symbols defined in file, their callers, and affected files.
+
+### type_hierarchy
+
+Navigate type hierarchy.
+
+**Parameters:**
+- `type_name` (required): Type name to analyze
+- `direction` (optional): "supertypes", "subtypes", or "both" (default: both)
+- `depth` (optional): Maximum depth (default: 3)
+
+**Returns:** Hierarchical tree of types with file locations.
+
+### find_type_implementations
+
+Find type implementations matching a pattern.
+
+**Parameters:**
+- `pattern` (required): Pattern to match (e.g., "impl From", "impl Iterator")
+- `limit` (optional): Maximum results (default: 50)
+
+**Returns:** Array of matching implementations with file locations.
+
+### find_generic_instantiations
+
+Find instantiations of generic types.
+
+**Parameters:**
+- `generic_type` (required): Generic type name (e.g., "Vec", "HashMap", "Option")
+- `limit` (optional): Maximum results (default: 50)
+
+**Returns:** Array of instantiations with type arguments and file locations.
+
+### get_session_summary
+
+Get summary of a debugging session.
+
+**Parameters:**
+- `session_id` (required): Session ID to summarize
+
+**Returns:**
+- `session_id`: The session ID
+- `problem_statement`: Problem being investigated
+- `current_hypothesis`: Current hypothesis
+- `search_count`: Number of searches performed
+- `symbols_discovered`: Discovered symbols
+- `files_explored`: Explored files
+- `key_insights`: Key findings
+- `recent_searches`: Recent search history
+- `recent_failures`: Failed attempts
+- `recent_approaches`: Tried approaches
+- `formatted_context`: Context formatted for LLM prompts
+
+### clear_session
+
+Clear a session's context.
+
+**Parameters:**
+- `session_id` (required): Session ID to clear
+
+**Returns:** Confirmation of session cleared.
+
+### record_attempt
+
+Record an approach that was tried.
+
+**Parameters:**
+- `session_id` (required): Session ID
+- `description` (required): Description of the approach
+- `success` (optional): Whether it succeeded
+- `outcome` (optional): What happened
+- `failure_reason` (optional): Why it failed (if applicable)
+- `alternatives` (optional): Alternative approaches to try
+- `related_files` (optional): Related file paths
+- `related_symbols` (optional): Related symbol names
+
+**Returns:** Confirmation of attempt recorded.
+
+### add_session_insight
+
+Add an insight to a session.
+
+**Parameters:**
+- `session_id` (required): Session ID
+- `insight` (required): Insight or finding to record
+
+**Returns:** Confirmation of insight added.
+
+### set_session_problem
+
+Set or update the problem statement for a session.
+
+**Parameters:**
+- `session_id` (required): Session ID
+- `problem` (required): Problem description
+- `hypothesis` (optional): Current hypothesis
+
+**Returns:** Confirmation of problem set.
+
+### list_sessions
+
+List all active sessions.
+
+**Parameters:** None
+
+**Returns:** Array of sessions with ID, creation time, search count, and problem statement.
+
 ## MCP Integration
 
 ### Claude Desktop
@@ -1116,6 +1763,58 @@ make serve         # Start MCP server
         │         (Vector Store)               │
         └───────────────────────────────────────┘
 ```
+
+### Symbol Index Architecture
+
+The symbol index provides structural code understanding beyond text similarity:
+
+```
+┌─────────────────────────────────────────────────────────┐
+│              Indexing Pipeline (with Symbols)            │
+│                                                          │
+│  Files → FileLoader → ChunkCode → SymbolExtractor       │
+│                           │              │               │
+│                           ▼              ▼               │
+│              ┌────────────────┐  ┌────────────────┐     │
+│              │ Chunk Collection│  │Symbol Collection│     │
+│              │ (embeddings +   │  │(metadata +      │     │
+│              │  code content)  │  │ signature embeds)│    │
+│              └────────────────┘  └────────────────┘     │
+└─────────────────────────────────────────────────────────┘
+```
+
+**Symbol Storage Schema:**
+```json
+{
+  "id": "uuid",
+  "payload": {
+    "name": "authenticate",
+    "qualified_name": "AuthService::authenticate",
+    "kind": "method",
+    "file_path": "src/auth/service.rs",
+    "start_line": 42,
+    "end_line": 65,
+    "signature": "pub fn authenticate(&self, token: &str) -> Result<User>",
+    "containing_type": "AuthService",
+    "visibility": "public",
+    "calls": ["validate_token", "load_user"],
+    "called_by": ["handle_login", "refresh_session"],
+    "implements": ["Authenticator"],
+    "chunk_ids": ["chunk-uuid-1"]
+  },
+  "vector": [/* embedding of signature + docstring */]
+}
+```
+
+**Key Design Decisions:**
+
+1. **Symbols as Separate Collection**: Symbols are stored in a dedicated Qdrant collection (`{prefix}_symbols_{index}`) enabling direct symbol lookup without semantic search.
+
+2. **Call Graph as Adjacency Lists**: Call relationships stored as `calls` and `called_by` arrays in symbol payloads for efficient filtering without graph joins.
+
+3. **Type Hierarchy in Payload**: Type relationships (`implements`, `implemented_by`, `extends`, `extended_by`) stored alongside symbols for consistent query patterns.
+
+4. **Session Memory**: In-memory session state with optional file persistence tracks search history, discovered symbols, and debugging context across tool calls.
 
 ## License
 

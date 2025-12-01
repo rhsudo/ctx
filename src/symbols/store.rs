@@ -15,11 +15,20 @@ use qdrant_client::Qdrant;
 use std::collections::HashMap;
 use uuid::Uuid;
 
+/// Error context for when symbol collection is not found
+const SYMBOL_COLLECTION_NOT_FOUND_HINT: &str =
+    "Symbol collection not found. This may indicate:\n\
+     • The codebase was indexed before symbol extraction was enabled\n\
+     • Symbol extraction is disabled in configuration\n\n\
+     To enable symbol features, ensure [symbols].enabled = true in config and re-index:\n\
+       indexer index <path> --force";
+
 /// Qdrant-backed symbol storage
 pub struct SymbolStore {
     client: Qdrant,
     config: Config,
     collection_name: String,
+    index_name: String,
 }
 
 impl SymbolStore {
@@ -35,6 +44,7 @@ impl SymbolStore {
             client,
             config,
             collection_name,
+            index_name: index_name.to_string(),
         })
     }
 
@@ -50,6 +60,22 @@ impl SymbolStore {
             .collections
             .iter()
             .any(|c| c.name == self.collection_name))
+    }
+
+    /// Check if symbol collection exists and provide helpful error if not
+    /// Use `require = true` for operations that need symbols to exist
+    /// Use `require = false` for operations that can gracefully return empty results
+    pub async fn ensure_collection_or_hint(&self, require: bool) -> Result<bool> {
+        let exists = self.collection_exists().await?;
+        if !exists && require {
+            anyhow::bail!(
+                "Symbol collection '{}' not found for index '{}'.\n\n{}",
+                self.collection_name,
+                self.index_name,
+                SYMBOL_COLLECTION_NOT_FOUND_HINT
+            );
+        }
+        Ok(exists)
     }
 
     /// Create the symbol collection with appropriate schema
@@ -103,6 +129,8 @@ impl SymbolStore {
             return Ok(0);
         }
 
+        tracing::info!("Building reverse call index for symbol collection: {}", self.collection_name);
+
         // Get all symbols
         let results = self
             .client
@@ -119,6 +147,8 @@ impl SymbolStore {
             .filter_map(|p| self.payload_to_symbol(&p.payload))
             .collect();
 
+        tracing::info!("Processing {} symbols for reverse call index", all_symbols.len());
+
         // Build callee -> callers map
         let mut callee_to_callers: std::collections::HashMap<String, Vec<String>> =
             std::collections::HashMap::new();
@@ -134,7 +164,8 @@ impl SymbolStore {
 
         // Update symbols with called_by information
         let mut updated_count = 0u64;
-        for mut symbol in all_symbols {
+        let total_symbols = all_symbols.len();
+        for (idx, mut symbol) in all_symbols.into_iter().enumerate() {
             let symbol_name = symbol.name.clone();
             let qualified_name = symbol.qualified_name.clone();
 
@@ -166,6 +197,11 @@ impl SymbolStore {
                 // Upsert the updated symbol
                 self.upsert_symbols(vec![symbol], vec![embedding]).await?;
                 updated_count += 1;
+            }
+
+            // Progress logging every 100 symbols
+            if (idx + 1) % 100 == 0 {
+                tracing::debug!("Reverse index progress: {}/{} symbols processed", idx + 1, total_symbols);
             }
         }
 
@@ -623,12 +659,30 @@ impl SymbolStore {
     }
 
     /// Find all symbols that call a given function/method
+    /// Optimized to use the called_by reverse index when available
     async fn find_callers_of(&self, callee_name: &str) -> Result<Vec<Symbol>> {
         if !self.collection_exists().await? {
             return Ok(vec![]);
         }
 
-        // Scroll through symbols and check if any call the target
+        // First, try to find the target symbol and use its called_by list
+        // This is much faster than scrolling through all symbols
+        if let Some(target) = self.find_definition(callee_name).await? {
+            if !target.relations.called_by.is_empty() {
+                // Fetch caller symbols using the reverse index
+                let mut callers = Vec::new();
+                for caller_name in &target.relations.called_by {
+                    if let Some(caller) = self.find_definition(caller_name).await? {
+                        callers.push(caller);
+                    }
+                }
+                return Ok(callers);
+            }
+        }
+
+        // Fallback: Scroll through symbols if reverse index is not populated
+        // This may happen for indexes created before reverse index support
+        tracing::debug!("Using fallback scroll for find_callers_of (reverse index not populated)");
         let results = self
             .client
             .scroll(
@@ -649,11 +703,29 @@ impl SymbolStore {
     }
 
     /// Find all references to a symbol (symbols that call or use it)
+    /// Optimized to use the called_by reverse index when available
     pub async fn find_references_to(&self, symbol_name: &str, limit: usize) -> Result<Vec<Symbol>> {
         if !self.collection_exists().await? {
             return Ok(vec![]);
         }
 
+        // First, try to find the target symbol and use its called_by list
+        // This is much faster than scrolling through all symbols
+        if let Some(target) = self.find_definition(symbol_name).await? {
+            if !target.relations.called_by.is_empty() {
+                // Fetch reference symbols using the reverse index
+                let mut references = Vec::new();
+                for caller_name in target.relations.called_by.iter().take(limit) {
+                    if let Some(caller) = self.find_definition(caller_name).await? {
+                        references.push(caller);
+                    }
+                }
+                return Ok(references);
+            }
+        }
+
+        // Fallback: Scroll through symbols if reverse index is not populated
+        tracing::debug!("Using fallback scroll for find_references_to (reverse index not populated)");
         let results = self
             .client
             .scroll(

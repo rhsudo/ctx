@@ -103,10 +103,14 @@ impl SwiftidePipeline {
 
         // Build reverse call index if symbols are enabled
         let symbols_updated = if self.config.symbols.enabled && self.config.symbols.extract_calls {
+            tracing::info!("📊 Building symbol call graph index...");
             match crate::symbols::SymbolStore::new(self.config.clone(), index_name).await {
                 Ok(store) => {
                     match store.build_reverse_call_index().await {
-                        Ok(count) => count,
+                        Ok(count) => {
+                            tracing::info!("✅ Symbol call graph complete: {} relationships indexed", count);
+                            count
+                        }
                         Err(e) => {
                             tracing::warn!("Failed to build reverse call index: {}", e);
                             0
