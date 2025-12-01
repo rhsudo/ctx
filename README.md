@@ -110,6 +110,53 @@ Options:
   -v, --verbose        Enable verbose output
 ```
 
+### Debug Command
+
+Analyze error messages, stack traces, or symptom descriptions to identify root causes in your codebase.
+
+```bash
+indexer debug <DESCRIPTION> [OPTIONS]
+indexer debug --file <ERROR_FILE> [OPTIONS]
+<command> 2>&1 | indexer debug --stdin [OPTIONS]
+
+Arguments:
+  <DESCRIPTION>        Description of the issue or symptom
+
+Options:
+  -f, --file <FILE>    Read error/stack trace from a file
+      --stdin          Read error/stack trace from stdin
+  -i, --index <NAME>   Index name to analyze
+      --json           Output as JSON
+  -c, --config <FILE>  Path to configuration file
+  -v, --verbose        Enable verbose output
+```
+
+**Examples:**
+
+```bash
+# Debug from natural language description
+indexer debug "users getting 401 after login"
+
+# Debug from stack trace file
+indexer debug --file error.log
+
+# Pipe compiler errors directly
+cargo build 2>&1 | indexer debug --stdin
+
+# Combine description with error text
+indexer debug "app crashes on startup" --file stacktrace.txt
+
+# Get JSON output for automation
+indexer debug "timeout errors in payment flow" --json
+```
+
+**Output includes:**
+- Summary of the likely issue
+- Ranked list of potential root causes with confidence levels
+- Relevant code references from the codebase
+- Suggested investigation steps
+- Related files for further analysis
+
 ## Configuration
 
 Create an `indexer.toml` file or run `make config`:
@@ -235,6 +282,33 @@ List all indexed files, optionally filtered by pattern.
 - `pattern` (optional): Glob pattern to filter files (e.g., `*.rs`, `**/test/**`)
 
 **Returns:** Array of file paths.
+
+### debug_issue
+
+Analyze an error message, stack trace, or symptom description to identify root causes in the codebase.
+
+**Parameters:**
+- `description` (required): Description of the issue or symptom (e.g., "users getting 401 after login")
+- `error_text` (optional): Raw error message, stack trace, or compiler output to analyze
+
+**Returns:** Structured analysis including:
+- `summary`: One-line description of the likely issue
+- `likely_causes`: Ranked list of potential root causes with confidence levels
+- `relevant_code`: Code references from the codebase
+- `investigation_steps`: Suggested next steps for debugging
+- `related_files`: Files that may be involved
+- `parsed_error`: Structured information extracted from the error text
+
+**Supported error formats:**
+- Rust panics and compiler errors (rustc)
+- Python tracebacks
+- JavaScript/Node.js errors
+- Java exceptions
+- TypeScript compiler errors (tsc)
+- C/C++ compiler errors (gcc, clang)
+- Go panics and errors
+- Log lines (ERROR, WARN, etc.)
+- Natural language descriptions
 
 ## MCP Integration
 

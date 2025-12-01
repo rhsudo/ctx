@@ -15,6 +15,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use crate::config::Config;
+use crate::debug::DebugEngine;
 use crate::search::SearchEngine;
 
 use super::query::QueryEngine;
@@ -71,6 +72,7 @@ impl McpServer {
 struct McpHandler {
     search_engine: Arc<SearchEngine>,
     query_engine: Option<Arc<QueryEngine>>,
+    debug_engine: Option<Arc<DebugEngine>>,
     index_name: String,
 }
 
@@ -78,26 +80,33 @@ impl McpHandler {
     async fn new(config: Config, index_name: String) -> Result<Self> {
         let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
 
-        // Create QueryEngine if chat is configured
-        let query_engine = if config.is_chat_configured() {
+        // Create QueryEngine and DebugEngine if chat is configured
+        let (query_engine, debug_engine) = if config.is_chat_configured() {
             let chat_config = config.chat.clone().unwrap();
-            Some(Arc::new(QueryEngine::new(
+            let query = Some(Arc::new(QueryEngine::new(
+                chat_config.clone(),
+                search_engine.clone(),
+                index_name.clone(),
+            )?));
+            let debug = Some(Arc::new(DebugEngine::new(
                 chat_config,
                 search_engine.clone(),
                 index_name.clone(),
-            )?))
+            )?));
+            (query, debug)
         } else {
-            None
+            (None, None)
         };
 
         Ok(Self {
             search_engine,
             query_engine,
+            debug_engine,
             index_name,
         })
     }
 
-    fn create_tools(has_query_engine: bool) -> Vec<Tool> {
+    fn create_tools(has_query_engine: bool, has_debug_engine: bool) -> Vec<Tool> {
         let mut tools = vec![
             Tool {
                 name: Cow::Borrowed("search_code"),
@@ -181,6 +190,34 @@ impl McpHandler {
                         }
                     },
                     "required": ["question"]
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            });
+        }
+
+        if has_debug_engine {
+            tools.push(Tool {
+                name: Cow::Borrowed("debug_issue"),
+                title: Some("Debug Issue".to_string()),
+                description: Some(Cow::Borrowed(
+                    "Analyze an error message, stack trace, or symptom description to identify likely root causes in the codebase. Provides structured analysis with likely causes, relevant code references, and investigation steps.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "description": {
+                            "type": "string",
+                            "description": "Description of the issue or symptom (e.g., 'users getting 401 after login')"
+                        },
+                        "error_text": {
+                            "type": "string",
+                            "description": "Optional raw error message, stack trace, or compiler output to analyze"
+                        }
+                    },
+                    "required": ["description"]
                 }))),
                 output_schema: None,
                 annotations: None,
@@ -279,6 +316,61 @@ impl McpHandler {
             })).collect::<Vec<_>>()
         }))
     }
+
+    async fn handle_debug_issue(&self, args: &Value) -> Result<Value, McpError> {
+        let description = args
+            .get("description")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: description", None)
+            })?;
+
+        let error_text = args.get("error_text").and_then(|v| v.as_str());
+
+        let debug_engine = self.debug_engine.as_ref().ok_or_else(|| {
+            McpError::internal_error(
+                "debug_issue is not available: chat model not configured. Add [chat] section to config.",
+                None,
+            )
+        })?;
+
+        let analysis = debug_engine
+            .analyze(description, error_text)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "summary": analysis.summary,
+            "likely_causes": analysis.likely_causes.iter().map(|c| json!({
+                "description": c.description,
+                "confidence": c.confidence,
+                "evidence": c.evidence
+            })).collect::<Vec<_>>(),
+            "relevant_code": analysis.relevant_code.iter().map(|r| json!({
+                "file_path": r.file_path,
+                "start_line": r.start_line,
+                "end_line": r.end_line,
+                "content": r.content,
+                "language": r.language
+            })).collect::<Vec<_>>(),
+            "investigation_steps": analysis.investigation_steps.iter().map(|s| json!({
+                "step": s.step,
+                "action": s.action,
+                "rationale": s.rationale
+            })).collect::<Vec<_>>(),
+            "related_files": analysis.related_files,
+            "parsed_error": {
+                "error_type": format!("{:?}", analysis.parsed_error.error_type),
+                "message": analysis.parsed_error.message,
+                "error_code": analysis.parsed_error.error_code,
+                "locations": analysis.parsed_error.locations.iter().map(|l| json!({
+                    "file_path": l.file_path,
+                    "line": l.line,
+                    "column": l.column
+                })).collect::<Vec<_>>()
+            }
+        }))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -314,7 +406,7 @@ impl ServerHandler for McpHandler {
     ) -> impl std::future::Future<Output = Result<ListToolsResult, McpError>> + Send + '_ {
         async move {
             Ok(ListToolsResult {
-                tools: Self::create_tools(self.query_engine.is_some()),
+                tools: Self::create_tools(self.query_engine.is_some(), self.debug_engine.is_some()),
                 next_cursor: None,
             })
         }
@@ -335,6 +427,7 @@ impl ServerHandler for McpHandler {
                 "get_file" => self.handle_get_file(&args_value).await,
                 "list_files" => self.handle_list_files(&args_value).await,
                 "ask_codebase" => self.handle_ask_codebase(&args_value).await,
+                "debug_issue" => self.handle_debug_issue(&args_value).await,
                 _ => Err(McpError::invalid_params(
                     format!("Unknown tool: {}", request.name),
                     None,

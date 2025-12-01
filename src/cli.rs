@@ -137,6 +137,29 @@ pub enum Commands {
         #[arg(short, long, default_value = "indexer.toml")]
         output: PathBuf,
     },
+
+    /// Debug an issue by analyzing error messages or symptoms
+    Debug {
+        /// Description of the issue or symptom (e.g., "users getting 401 after login")
+        #[arg(required_unless_present_any = ["file", "stdin"])]
+        description: Option<String>,
+
+        /// Read error/stack trace from a file
+        #[arg(short, long)]
+        file: Option<PathBuf>,
+
+        /// Read error/stack trace from stdin (e.g., `cargo build 2>&1 | indexer debug --stdin`)
+        #[arg(long)]
+        stdin: bool,
+
+        /// Index name to analyze (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

@@ -4,9 +4,11 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 
 use indexer::cli::{Cli, Commands, ConfigAction};
 use indexer::config::{Config, InitOptions};
+use indexer::debug::DebugEngine;
 use indexer::indexer::{FileWatcher, IndexingPipeline, WatchEvent};
 use indexer::mcp::McpServer;
 use indexer::search::{format_results, SearchEngine};
+use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -291,9 +293,151 @@ async fn main() -> Result<()> {
 
             println!("\n✓ Configuration initialized successfully!");
         }
+
+        Commands::Debug {
+            description,
+            file,
+            stdin,
+            index,
+            json,
+        } => {
+            // Check if chat is configured
+            if !config.is_chat_configured() {
+                anyhow::bail!(
+                    "Debug command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                );
+            }
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            // Collect error text from file or stdin
+            let error_text = if stdin {
+                let mut buffer = String::new();
+                io::stdin().read_to_string(&mut buffer)?;
+                Some(buffer)
+            } else if let Some(file_path) = file {
+                Some(std::fs::read_to_string(&file_path)?)
+            } else {
+                None
+            };
+
+            // Get description, defaulting to error text if not provided
+            let desc = description
+                .or_else(|| error_text.clone())
+                .unwrap_or_else(|| "Unknown issue".to_string());
+
+            if !json {
+                eprintln!("🔍 Analyzing issue in index '{}'...\n", index_name);
+            }
+
+            let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
+            let debug_engine = DebugEngine::new(
+                config.chat.clone().unwrap(),
+                search_engine,
+                index_name,
+            )?;
+
+            let analysis = debug_engine
+                .analyze(&desc, error_text.as_deref())
+                .await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&analysis)?);
+            } else {
+                print_debug_analysis(&analysis);
+            }
+        }
     }
 
     Ok(())
+}
+
+/// Print debug analysis in a human-readable format
+fn print_debug_analysis(analysis: &indexer::debug::DebugAnalysis) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!("{}", " Debug Analysis ".bright_blue().bold());
+    println!("{}", "═".repeat(60).bright_blue());
+
+    // Summary
+    println!("\n{}", "Summary".bold().underline());
+    println!("{}", analysis.summary);
+
+    // Parsed error info
+    println!("\n{}", "Error Type".bold().underline());
+    println!("{:?}", analysis.parsed_error.error_type);
+
+    if let Some(ref code) = analysis.parsed_error.error_code {
+        println!("{}: {}", "Error Code".bold(), code);
+    }
+
+    // Likely causes
+    if !analysis.likely_causes.is_empty() {
+        println!("\n{}", "Likely Causes".bold().underline());
+        for (i, cause) in analysis.likely_causes.iter().enumerate() {
+            let confidence_color = if cause.confidence > 0.7 {
+                "green"
+            } else if cause.confidence > 0.4 {
+                "yellow"
+            } else {
+                "red"
+            };
+            let confidence_str = format!("{:.0}%", cause.confidence * 100.0);
+            println!(
+                "{}. {} {}",
+                i + 1,
+                cause.description,
+                format!("[{}]", confidence_str).color(confidence_color)
+            );
+            for evidence in &cause.evidence {
+                println!("   • {}", evidence.dimmed());
+            }
+        }
+    }
+
+    // Relevant code
+    if !analysis.relevant_code.is_empty() {
+        println!("\n{}", "Relevant Code".bold().underline());
+        for (i, code_ref) in analysis.relevant_code.iter().take(5).enumerate() {
+            println!(
+                "{}. {}:{}-{}",
+                i + 1,
+                code_ref.file_path.cyan(),
+                code_ref.start_line,
+                code_ref.end_line
+            );
+        }
+        if analysis.relevant_code.len() > 5 {
+            println!("   ... and {} more", analysis.relevant_code.len() - 5);
+        }
+    }
+
+    // Investigation steps
+    if !analysis.investigation_steps.is_empty() {
+        println!("\n{}", "Investigation Steps".bold().underline());
+        for step in &analysis.investigation_steps {
+            println!("{}. {}", step.step, step.action);
+            if !step.rationale.is_empty() {
+                println!("   {}", step.rationale.dimmed());
+            }
+        }
+    }
+
+    // Related files
+    if !analysis.related_files.is_empty() {
+        println!("\n{}", "Related Files".bold().underline());
+        for file in &analysis.related_files {
+            println!("• {}", file);
+        }
+    }
+
+    println!("\n{}", "═".repeat(60).bright_blue());
 }
 
 /// Ensure embeddings are configured, prompting the user if necessary
