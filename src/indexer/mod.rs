@@ -1,4 +1,5 @@
 mod discovery;
+pub mod language_detection;
 mod pipeline;
 mod swiftide_pipeline;
 mod watcher;

@@ -91,10 +91,15 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Search { query, limit, index, fastembed } => {
+        Commands::Search { query, limit, index, fastembed, hybrid } => {
             // Check if embeddings are configured (unless using fastembed override)
             if !fastembed {
                 ensure_embeddings_configured(&mut config).await?;
+            }
+
+            // Enable hybrid search in config if flag is set
+            if hybrid {
+                config.query.hybrid_search = true;
             }
 
             let index_name = index.unwrap_or_else(|| {
@@ -104,7 +109,8 @@ async fn main() -> Result<()> {
                     .unwrap_or_else(|| "default".to_string())
             });
 
-            tracing::info!("Searching '{}' in index '{}'", query, index_name);
+            let search_mode = if hybrid { " (hybrid)" } else { "" };
+            tracing::info!("Searching '{}' in index '{}'{}", query, index_name, search_mode);
 
             let engine = if fastembed {
                 SearchEngine::new_with_fastembed_override(config).await?

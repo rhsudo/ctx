@@ -64,6 +64,11 @@ pub enum Commands {
         /// Use FastEmbed for local embedding generation (opt-in)
         #[arg(long)]
         fastembed: bool,
+
+        /// Use hybrid search combining dense and sparse vectors (Phase 2)
+        /// Requires the index to have been created with sparse_embeddings enabled
+        #[arg(long)]
+        hybrid: bool,
     },
 
     /// Start the MCP server

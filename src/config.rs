@@ -23,6 +23,9 @@ pub struct Config {
     pub qdrant: QdrantConfig,
 
     #[serde(default)]
+    pub query: QueryConfig,
+
+    #[serde(default)]
     pub mcp: McpConfig,
 
     #[serde(default)]
@@ -36,6 +39,7 @@ impl Default for Config {
             embedding: EmbeddingConfig::default(),
             chat: None,
             qdrant: QdrantConfig::default(),
+            query: QueryConfig::default(),
             mcp: McpConfig::default(),
             logs: LogsConfig::default(),
         }
@@ -59,6 +63,55 @@ pub struct IndexingConfig {
     /// Patterns to ignore
     #[serde(default = "default_ignore_patterns")]
     pub ignore_patterns: Vec<String>,
+
+    /// Advanced indexing features configuration
+    #[serde(default)]
+    pub advanced: AdvancedIndexingConfig,
+}
+
+/// Advanced indexing features powered by Swiftide's tree-sitter integration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdvancedIndexingConfig {
+    /// Enable AST-based code chunking using tree-sitter (Phase 1)
+    /// Falls back to text chunking for unsupported languages
+    #[serde(default = "default_true")]
+    pub code_chunking: bool,
+
+    /// Extract function/class references and definitions as metadata (Phase 1)
+    #[serde(default = "default_true")]
+    pub extract_refs_defs: bool,
+
+    /// Generate code outline for structural context (Phase 1)
+    #[serde(default = "default_true")]
+    pub generate_outline: bool,
+
+    /// Minimum file size (bytes) to generate outline (skip small files)
+    #[serde(default = "default_outline_min_size")]
+    pub outline_min_file_size: usize,
+
+    /// Enable sparse embeddings for hybrid search (Phase 2)
+    #[serde(default)]
+    pub sparse_embeddings: bool,
+}
+
+impl Default for AdvancedIndexingConfig {
+    fn default() -> Self {
+        Self {
+            code_chunking: true,
+            extract_refs_defs: true,
+            generate_outline: true,
+            outline_min_file_size: default_outline_min_size(),
+            sparse_embeddings: false,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_outline_min_size() -> usize {
+    500 // Skip outline generation for files under 500 bytes
 }
 
 impl Default for IndexingConfig {
@@ -68,6 +121,7 @@ impl Default for IndexingConfig {
             chunk_overlap: default_chunk_overlap(),
             file_patterns: default_file_patterns(),
             ignore_patterns: default_ignore_patterns(),
+            advanced: AdvancedIndexingConfig::default(),
         }
     }
 }
@@ -242,6 +296,23 @@ pub struct QdrantConfig {
     /// Collection name prefix
     #[serde(default = "default_collection_prefix")]
     pub collection_prefix: String,
+}
+
+/// Query/search configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueryConfig {
+    /// Enable hybrid search combining dense and sparse vectors (Phase 2)
+    /// Requires sparse_embeddings to be enabled during indexing
+    #[serde(default)]
+    pub hybrid_search: bool,
+}
+
+impl Default for QueryConfig {
+    fn default() -> Self {
+        Self {
+            hybrid_search: false,
+        }
+    }
 }
 
 impl Default for QdrantConfig {

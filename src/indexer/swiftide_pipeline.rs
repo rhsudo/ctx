@@ -4,16 +4,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+use async_openai::config::OpenAIConfig;
 use swiftide::indexing;
 use swiftide::indexing::loaders::FileLoader;
-use swiftide::indexing::transformers::{ChunkText, Embed};
+use swiftide::indexing::transformers::{ChunkText, Embed, SparseEmbed};
+use swiftide::indexing::{EmbeddedField, IndexingStream, Node};
 use swiftide::integrations::fastembed::FastEmbed;
-use async_openai::config::OpenAIConfig;
 use swiftide::integrations::openai::OpenAI;
 use swiftide::integrations::qdrant::Qdrant;
+use swiftide::integrations::treesitter::transformers::{
+    ChunkCode, MetadataRefsDefsCode, OutlineCodeTreeSitter,
+};
+use swiftide::traits::{ChunkerTransformer, EmbeddingModel, Transformer, WithIndexingDefaults};
 
 use crate::config::{Config, EmbeddingProvider};
 
+use super::language_detection::detect_language;
 use super::{FileDiscovery, IndexingSummary};
 
 /// Pipeline implementation using Swiftide for semantic code chunking
@@ -65,11 +71,8 @@ impl SwiftidePipeline {
             }
         }
 
-        // Set up Qdrant storage for Swiftide
-        let qdrant = Qdrant::builder()
-            .vector_size(self.config.embedding.vector_size)
-            .collection_name(&collection_name)
-            .build()?;
+        // Build Qdrant storage with optional sparse vector support
+        let qdrant = self.build_qdrant_storage(&collection_name)?;
 
         // Track progress
         let chunks_created = Arc::new(AtomicU64::new(0));
@@ -106,6 +109,21 @@ impl SwiftidePipeline {
         })
     }
 
+    /// Build Qdrant storage configuration
+    fn build_qdrant_storage(&self, collection_name: &str) -> Result<Qdrant> {
+        let mut builder = Qdrant::builder()
+            .vector_size(self.config.embedding.vector_size)
+            .collection_name(collection_name);
+
+        // Add sparse vector support if enabled (Phase 2)
+        if self.config.indexing.advanced.sparse_embeddings {
+            builder = builder.with_sparse_vector(EmbeddedField::Combined);
+            tracing::info!("Sparse embeddings enabled for hybrid search");
+        }
+
+        builder.build().map_err(Into::into)
+    }
+
     async fn run_openai_pipeline(
         &self,
         root: &Path,
@@ -114,7 +132,6 @@ impl SwiftidePipeline {
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
     ) -> Result<()> {
         // Build OpenAIConfig with custom base URL if configured
-        // Using swiftide's re-exported OpenAIConfig to match async_openai version
         let mut openai_config = OpenAIConfig::new();
 
         if let Some(ref api_base) = self.config.embedding.api_base {
@@ -138,21 +155,8 @@ impl SwiftidePipeline {
             .default_embed_model(&self.config.embedding.model)
             .build()?;
 
-        let chunk_size = self.config.indexing.chunk_size;
-
-        // Build the indexing pipeline with OpenAI embeddings
-        indexing::Pipeline::from_loader(FileLoader::new(root))
-            .then_chunk(ChunkText::from_max_characters(chunk_size))
-            .then(move |node| {
-                chunks_counter.fetch_add(1, Ordering::Relaxed);
-                Ok(node)
-            })
-            .then_in_batch(Embed::new(openai.clone()))
-            .then_store_with(qdrant)
-            .run()
-            .await?;
-
-        Ok(())
+        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, openai, None)
+            .await
     }
 
     async fn run_fastembed_pipeline(
@@ -162,22 +166,84 @@ impl SwiftidePipeline {
         chunks_counter: Arc<AtomicU64>,
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
     ) -> Result<()> {
-        // Build FastEmbed client
+        // Build FastEmbed client for dense embeddings
         let fastembed = FastEmbed::builder().build()?;
 
+        // Build sparse FastEmbed client if enabled (Phase 2)
+        let sparse_fastembed = if self.config.indexing.advanced.sparse_embeddings {
+            Some(FastEmbed::try_default_sparse()?)
+        } else {
+            None
+        };
+
+        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, fastembed, sparse_fastembed)
+            .await
+    }
+
+    /// Run the indexing pipeline with any embedder type
+    async fn run_pipeline_with_embedder<E: EmbeddingModel + Clone + 'static>(
+        &self,
+        root: &Path,
+        qdrant: Qdrant,
+        chunks_counter: Arc<AtomicU64>,
+        embedder: E,
+        sparse_embedder: Option<FastEmbed>,
+    ) -> Result<()> {
+        let advanced = &self.config.indexing.advanced;
         let chunk_size = self.config.indexing.chunk_size;
 
-        // Build the indexing pipeline with FastEmbed
-        indexing::Pipeline::from_loader(FileLoader::new(root))
-            .then_chunk(ChunkText::from_max_characters(chunk_size))
-            .then(move |node| {
-                chunks_counter.fetch_add(1, Ordering::Relaxed);
-                Ok(node)
-            })
-            .then_in_batch(Embed::new(fastembed.clone()))
-            .then_store_with(qdrant)
-            .run()
-            .await?;
+        // Log which advanced features are enabled
+        tracing::info!(
+            "Advanced indexing: code_chunking={}, refs_defs={}, outline={}, sparse={}",
+            advanced.code_chunking,
+            advanced.extract_refs_defs,
+            advanced.generate_outline,
+            advanced.sparse_embeddings
+        );
+
+        // Start with file loader
+        let pipeline = indexing::Pipeline::from_loader(FileLoader::new(root));
+
+        // Apply chunking strategy based on configuration
+        // We use a custom chunker that selects ChunkCode or ChunkText per file
+        let pipeline = if advanced.code_chunking {
+            pipeline.then_chunk(AdaptiveCodeChunker::new(chunk_size))
+        } else {
+            pipeline.then_chunk(ChunkText::from_max_characters(chunk_size))
+        };
+
+        // Track chunks
+        let pipeline = pipeline.then(move |node| {
+            chunks_counter.fetch_add(1, Ordering::Relaxed);
+            Ok(node)
+        });
+
+        // Add metadata extractors if enabled (Phase 1)
+        let pipeline = if advanced.extract_refs_defs {
+            pipeline.then(MetadataExtractor::new())
+        } else {
+            pipeline
+        };
+
+        let pipeline = if advanced.generate_outline {
+            let min_size = advanced.outline_min_file_size;
+            pipeline.then(OutlineExtractor::new(min_size))
+        } else {
+            pipeline
+        };
+
+        // Add dense embeddings
+        let pipeline = pipeline.then_in_batch(Embed::new(embedder));
+
+        // Add sparse embeddings if enabled (Phase 2)
+        let pipeline = if let Some(sparse) = sparse_embedder {
+            pipeline.then_in_batch(SparseEmbed::new(sparse))
+        } else {
+            pipeline
+        };
+
+        // Store in Qdrant
+        pipeline.then_store_with(qdrant).run().await?;
 
         Ok(())
     }
@@ -187,10 +253,7 @@ impl SwiftidePipeline {
         let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
 
         // Set up Qdrant storage
-        let qdrant = Qdrant::builder()
-            .vector_size(self.config.embedding.vector_size)
-            .collection_name(&collection_name)
-            .build()?;
+        let qdrant = self.build_qdrant_storage(&collection_name)?;
 
         let chunks_created = Arc::new(AtomicU64::new(0));
         let chunks_counter = chunks_created.clone();
@@ -257,5 +320,140 @@ impl SwiftidePipeline {
         self.delete_file_chunks(file_path, index_name).await?;
         tracing::info!("Removed {} from index", file_path.display());
         Ok(())
+    }
+}
+
+/// Adaptive code chunker that uses tree-sitter for supported languages
+/// and falls back to text chunking for unsupported ones.
+#[derive(Clone)]
+struct AdaptiveCodeChunker {
+    chunk_size: usize,
+}
+
+impl AdaptiveCodeChunker {
+    fn new(chunk_size: usize) -> Self {
+        Self { chunk_size }
+    }
+}
+
+#[async_trait::async_trait]
+impl ChunkerTransformer for AdaptiveCodeChunker {
+    async fn transform_node(&self, node: Node) -> IndexingStream {
+        // Detect language from file path
+        if let Some(lang) = detect_language(&node.path) {
+            // Use ChunkCode for supported languages
+            match ChunkCode::try_for_language_and_chunk_size(lang, 200..self.chunk_size) {
+                Ok(chunker) => {
+                    tracing::debug!(
+                        "Using AST-based chunking for {} ({})",
+                        node.path.display(),
+                        lang
+                    );
+                    return chunker.transform_node(node).await;
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "Failed to create ChunkCode for {}: {}, falling back to text chunking",
+                        node.path.display(),
+                        e
+                    );
+                }
+            }
+        }
+
+        // Fall back to text chunking for unsupported languages
+        tracing::debug!("Using text chunking for {}", node.path.display());
+        ChunkText::from_max_characters(self.chunk_size)
+            .transform_node(node)
+            .await
+    }
+
+    fn concurrency(&self) -> Option<usize> {
+        None
+    }
+}
+
+/// Metadata extractor that adds refs/defs for supported languages
+#[derive(Clone)]
+struct MetadataExtractor;
+
+impl MetadataExtractor {
+    fn new() -> Self {
+        Self
+    }
+}
+
+impl WithIndexingDefaults for MetadataExtractor {}
+
+#[async_trait::async_trait]
+impl Transformer for MetadataExtractor {
+    async fn transform_node(&self, node: Node) -> Result<Node> {
+        // Try to extract refs/defs for supported languages
+        if let Some(lang) = detect_language(&node.path) {
+            match MetadataRefsDefsCode::try_from_language(lang) {
+                Ok(extractor) => {
+                    return extractor.transform_node(node).await;
+                }
+                Err(e) => {
+                    tracing::debug!(
+                        "Could not create refs/defs extractor for {}: {}",
+                        node.path.display(),
+                        e
+                    );
+                }
+            }
+        }
+        // Return node unchanged if language not supported
+        Ok(node)
+    }
+
+    fn concurrency(&self) -> Option<usize> {
+        None
+    }
+}
+
+/// Outline extractor that generates code outline for supported languages
+#[derive(Clone)]
+struct OutlineExtractor {
+    min_file_size: usize,
+}
+
+impl OutlineExtractor {
+    fn new(min_file_size: usize) -> Self {
+        Self { min_file_size }
+    }
+}
+
+impl WithIndexingDefaults for OutlineExtractor {}
+
+#[async_trait::async_trait]
+impl Transformer for OutlineExtractor {
+    async fn transform_node(&self, node: Node) -> Result<Node> {
+        // Skip small files
+        if node.chunk.len() < self.min_file_size {
+            return Ok(node);
+        }
+
+        // Try to generate outline for supported languages
+        if let Some(lang) = detect_language(&node.path) {
+            match OutlineCodeTreeSitter::try_for_language(lang, Some(self.min_file_size)) {
+                Ok(outliner) => {
+                    return outliner.transform_node(node).await;
+                }
+                Err(e) => {
+                    tracing::debug!(
+                        "Could not create outline extractor for {}: {}",
+                        node.path.display(),
+                        e
+                    );
+                }
+            }
+        }
+        // Return node unchanged if language not supported
+        Ok(node)
+    }
+
+    fn concurrency(&self) -> Option<usize> {
+        None
     }
 }
