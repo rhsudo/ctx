@@ -520,6 +520,64 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
+
+    /// Analyze git diff and find affected code in the index
+    DiffAnalyze {
+        /// Git range to analyze (e.g., HEAD~5..HEAD, main..feature)
+        range: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Only show changed files without code impact analysis
+        #[arg(long)]
+        files_only: bool,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Search git blame for commits matching a query
+    BlameSearch {
+        /// Search query (matches commit message, author, or SHA)
+        query: String,
+
+        /// Files to search (defaults to all tracked files, or use glob pattern)
+        #[arg(short, long)]
+        files: Option<Vec<String>>,
+
+        /// Index name to correlate with code (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Maximum number of results to return
+        #[arg(short, long, default_value = "20")]
+        limit: usize,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Analyze the impact of changes to a file on the codebase
+    ChangeImpact {
+        /// File path to analyze (relative to repository root)
+        file: String,
+
+        /// Index name to search (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Include transitive callers in analysis
+        #[arg(long)]
+        transitive: bool,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

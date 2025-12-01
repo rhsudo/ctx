@@ -32,6 +32,7 @@ pub mod debug;
 pub mod docgen;
 pub mod docs;
 pub mod eval;
+pub mod git;
 pub mod indexer;
 pub mod logs;
 pub mod mcp;

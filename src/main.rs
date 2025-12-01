@@ -1445,6 +1445,165 @@ async fn main() -> Result<()> {
                 print_impact_analysis(&impact);
             }
         }
+
+        Commands::DiffAnalyze {
+            range,
+            index,
+            files_only,
+            json,
+        } => {
+            use indexer::git::GitRepo;
+
+            let current_dir = std::env::current_dir()?;
+
+            if !GitRepo::is_git_repo(&current_dir) {
+                anyhow::bail!("Not a git repository. Run this command from within a git repository.");
+            }
+
+            let repo = GitRepo::open(&current_dir)?;
+            let (base_ref, head_ref) = GitRepo::parse_range(&range)?;
+
+            if !json {
+                eprintln!("🔍 Analyzing diff {}..{}\n", base_ref, head_ref);
+            }
+
+            let diff = repo.diff_analyze(&base_ref, &head_ref)?;
+
+            if files_only {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&diff)?);
+                } else {
+                    print_diff_analysis(&diff);
+                }
+            } else {
+                // Include code impact analysis
+                ensure_embeddings_configured(&mut config).await?;
+
+                let index_name = index.unwrap_or_else(|| {
+                    std::env::current_dir()
+                        .ok()
+                        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                        .unwrap_or_else(|| "default".to_string())
+                });
+
+                let impact = indexer::git::analyze_diff_impact(&config, &index_name, &diff).await?;
+
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                        "diff": diff,
+                        "impact": impact
+                    }))?);
+                } else {
+                    print_diff_analysis(&diff);
+                    println!();
+                    print_file_impact_analysis(&impact);
+                }
+            }
+        }
+
+        Commands::BlameSearch {
+            query,
+            files,
+            index,
+            limit,
+            json,
+        } => {
+            use indexer::git::GitRepo;
+
+            let current_dir = std::env::current_dir()?;
+
+            if !GitRepo::is_git_repo(&current_dir) {
+                anyhow::bail!("Not a git repository. Run this command from within a git repository.");
+            }
+
+            let repo = GitRepo::open(&current_dir)?;
+
+            // Get files to search
+            let search_files = if let Some(file_patterns) = files {
+                file_patterns
+            } else {
+                // Default to all tracked files
+                repo.changed_files("HEAD~100", "HEAD")
+                    .unwrap_or_default()
+            };
+
+            if !json {
+                eprintln!("🔍 Searching blame for '{}' in {} files...\n", query, search_files.len());
+            }
+
+            let results = repo.blame_search_files(&search_files, &query)?;
+            let results: Vec<_> = results.into_iter().take(limit).collect();
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&results.iter().map(|(file, entry)| {
+                    serde_json::json!({
+                        "file": file,
+                        "commit": entry.commit_sha,
+                        "short_sha": entry.short_sha,
+                        "author": entry.author,
+                        "message": entry.message,
+                        "lines": format!("{}-{}", entry.start_line, entry.end_line),
+                        "timestamp": entry.timestamp
+                    })
+                }).collect::<Vec<_>>())?);
+            } else {
+                print_blame_search_results(&results, &query);
+            }
+
+            // Optionally correlate with code index
+            if index.is_some() {
+                use colored::Colorize;
+                ensure_embeddings_configured(&mut config).await?;
+                let index_name = index.unwrap();
+                if !json {
+                    eprintln!("\n🔗 Searching for related code in index '{}'...\n", index_name);
+                }
+                let search_engine = SearchEngine::new(config.clone()).await?;
+                let code_results = search_engine.search(&index_name, &query, 5).await?;
+                if !code_results.is_empty() && !json {
+                    println!("\n{}", "Related Code:".bold());
+                    for result in &code_results {
+                        println!("  📄 {}:{}-{}", result.file_path, result.start_line, result.end_line);
+                    }
+                }
+            }
+        }
+
+        Commands::ChangeImpact {
+            file,
+            index,
+            transitive: _,
+            json,
+        } => {
+            use indexer::git::GitRepo;
+
+            let current_dir = std::env::current_dir()?;
+
+            if !GitRepo::is_git_repo(&current_dir) {
+                anyhow::bail!("Not a git repository. Run this command from within a git repository.");
+            }
+
+            ensure_embeddings_configured(&mut config).await?;
+
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            if !json {
+                eprintln!("🔍 Analyzing impact of changes to '{}'...\n", file);
+            }
+
+            let impact = indexer::git::analyze_file_impact(&config, &index_name, &file).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&impact)?);
+            } else {
+                print_file_impact(&impact);
+            }
+        }
     }
 
     Ok(())
@@ -2213,6 +2372,202 @@ fn print_impact_analysis(impact: &indexer::symbols::ImpactAnalysisResult) {
     // Summary
     let total_affected = impact.direct_callers.len() + impact.transitive_callers.len();
     if total_affected == 0 {
+        println!("\n{}", "No dependencies found - safe to modify.".green());
+    } else if impact.impact_score < 0.3 {
+        println!("\n{}", "Low impact - few dependencies.".green());
+    } else if impact.impact_score < 0.6 {
+        println!("\n{}", "Moderate impact - consider testing affected code.".yellow());
+    } else {
+        println!("\n{}", "High impact - changes may affect many parts of the codebase.".red());
+    }
+}
+
+/// Print diff analysis results
+fn print_diff_analysis(diff: &indexer::git::DiffAnalysis) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!("{}", " Diff Analysis ".bright_blue().bold());
+    println!("{}", "═".repeat(60).bright_blue());
+
+    println!("\n{}: {}..{}", "Range".bold(), diff.base_ref, diff.head_ref);
+    println!(
+        "{}: {} files ({} added, {} modified, {} deleted)",
+        "Changes".bold(),
+        diff.changed_files.len(),
+        diff.summary.files_added,
+        diff.summary.files_modified,
+        diff.summary.files_deleted
+    );
+    println!(
+        "{}: +{} -{}\n",
+        "Lines".bold(),
+        diff.total_additions.to_string().green(),
+        diff.total_deletions.to_string().red()
+    );
+
+    println!("{}", "Changed Files".bold().underline());
+    for file in &diff.changed_files {
+        let change_indicator = match file.change_type {
+            indexer::git::ChangeType::Added => "+".green(),
+            indexer::git::ChangeType::Deleted => "-".red(),
+            indexer::git::ChangeType::Modified => "M".yellow(),
+            indexer::git::ChangeType::Renamed => "R".cyan(),
+            indexer::git::ChangeType::Copied => "C".cyan(),
+        };
+        println!(
+            "  {} {} (+{} -{})",
+            change_indicator,
+            file.path,
+            file.additions.to_string().green(),
+            file.deletions.to_string().red()
+        );
+    }
+}
+
+/// Print file impact analysis results
+fn print_file_impact_analysis(impact: &indexer::git::FileImpactAnalysis) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!("{}", " Code Impact Analysis ".bright_blue().bold());
+    println!("{}", "═".repeat(60).bright_blue());
+
+    let risk_color = match impact.risk_level {
+        indexer::git::RiskLevel::Low => "green",
+        indexer::git::RiskLevel::Medium => "yellow",
+        indexer::git::RiskLevel::High => "red",
+        indexer::git::RiskLevel::Critical => "bright_red",
+    };
+
+    println!(
+        "\n{}: {} ({})",
+        "Risk Level".bold(),
+        impact.risk_level.as_str().to_uppercase().color(risk_color),
+        format!("{:.0}%", impact.overall_impact_score * 100.0)
+    );
+    println!("{}: {}", "Total Affected Files".bold(), impact.total_affected_files);
+
+    if !impact.file_impacts.is_empty() {
+        println!("\n{}", "Per-File Impact".bold().underline());
+        for file_impact in &impact.file_impacts {
+            let score_color = if file_impact.impact_score < 0.3 {
+                "green"
+            } else if file_impact.impact_score < 0.6 {
+                "yellow"
+            } else {
+                "red"
+            };
+            println!(
+                "  📄 {} [{}]",
+                file_impact.file.cyan(),
+                format!("{:.0}%", file_impact.impact_score * 100.0).color(score_color)
+            );
+            println!(
+                "     Symbols: {}, Direct callers: {}, Transitive: {}",
+                file_impact.symbols.len(),
+                file_impact.direct_caller_count,
+                file_impact.transitive_caller_count
+            );
+            if !file_impact.dependent_files.is_empty() {
+                println!("     Dependent files: {}", file_impact.dependent_files.len());
+            }
+        }
+    }
+
+    if !impact.recommendations.is_empty() {
+        println!("\n{}", "Recommendations".bold().underline());
+        for rec in &impact.recommendations {
+            println!("  {}", rec);
+        }
+    }
+}
+
+/// Print blame search results
+fn print_blame_search_results(results: &[(String, indexer::git::BlameEntry)], query: &str) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!(
+        "{}",
+        format!(" Blame Search: '{}' ", query).bright_blue().bold()
+    );
+    println!("{}", "═".repeat(60).bright_blue());
+
+    if results.is_empty() {
+        println!("\nNo matches found for '{}'", query);
+        return;
+    }
+
+    println!("\nFound {} matching commits:\n", results.len());
+
+    for (file, entry) in results {
+        let timestamp = chrono::DateTime::from_timestamp(entry.timestamp, 0)
+            .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| "Unknown date".to_string());
+
+        println!(
+            "{} {} {}",
+            entry.short_sha.yellow(),
+            entry.message.chars().take(50).collect::<String>().bold(),
+            timestamp.dimmed()
+        );
+        println!(
+            "  📄 {}:{}-{}  👤 {}",
+            file.cyan(),
+            entry.start_line,
+            entry.end_line,
+            entry.author.dimmed()
+        );
+    }
+}
+
+/// Print single file impact
+fn print_file_impact(impact: &indexer::git::FileImpact) {
+    use colored::Colorize;
+
+    println!("{}", "═".repeat(60).bright_blue());
+    println!("{}", " File Impact Analysis ".bright_blue().bold());
+    println!("{}", "═".repeat(60).bright_blue());
+
+    let score_color = if impact.impact_score < 0.3 {
+        "green"
+    } else if impact.impact_score < 0.6 {
+        "yellow"
+    } else {
+        "red"
+    };
+
+    println!("\n{}: {}", "File".bold(), impact.file.cyan());
+    println!(
+        "{}: {}",
+        "Impact Score".bold(),
+        format!("{:.0}%", impact.impact_score * 100.0).color(score_color)
+    );
+
+    if !impact.symbols.is_empty() {
+        println!("\n{} ({}):", "Symbols Defined".bold().underline(), impact.symbols.len());
+        for symbol in &impact.symbols {
+            println!("  • {}", symbol);
+        }
+    }
+
+    println!(
+        "\n{}: {} direct, {} transitive",
+        "Callers".bold(),
+        impact.direct_caller_count,
+        impact.transitive_caller_count
+    );
+
+    if !impact.dependent_files.is_empty() {
+        println!("\n{} ({}):", "Dependent Files".bold().underline(), impact.dependent_files.len());
+        for file in &impact.dependent_files {
+            println!("  📄 {}", file);
+        }
+    }
+
+    // Summary
+    if impact.direct_caller_count == 0 && impact.transitive_caller_count == 0 {
         println!("\n{}", "No dependencies found - safe to modify.".green());
     } else if impact.impact_score < 0.3 {
         println!("\n{}", "Low impact - few dependencies.".green());

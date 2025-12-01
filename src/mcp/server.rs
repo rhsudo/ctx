@@ -709,6 +709,88 @@ impl McpHandler {
             meta: None,
         });
 
+        // Add diff_analyze tool (Phase 3: Git integration)
+        tools.push(Tool {
+            name: Cow::Borrowed("diff_analyze"),
+            title: Some("Analyze Git Diff".to_string()),
+            description: Some(Cow::Borrowed(
+                "Analyze git diff to find changed files and their impact on the codebase. Returns changed files with additions/deletions and optional code impact analysis.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "range": {
+                        "type": "string",
+                        "description": "Git range to analyze (e.g., 'HEAD~5..HEAD', 'main..feature')"
+                    },
+                    "include_impact": {
+                        "type": "boolean",
+                        "description": "Include code impact analysis using symbol index (default: true)"
+                    }
+                },
+                "required": ["range"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        // Add blame_search tool (Phase 3: Git integration)
+        tools.push(Tool {
+            name: Cow::Borrowed("blame_search"),
+            title: Some("Search Git Blame".to_string()),
+            description: Some(Cow::Borrowed(
+                "Search git blame history for commits matching a query. Finds commits by message, author, or SHA in specified files.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Search query (matches commit message, author, or SHA)"
+                    },
+                    "files": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Files to search (searches recent files if not specified)"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of results (default: 20)"
+                    }
+                },
+                "required": ["query"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
+        // Add change_impact tool (Phase 3: Git integration)
+        tools.push(Tool {
+            name: Cow::Borrowed("change_impact"),
+            title: Some("File Change Impact".to_string()),
+            description: Some(Cow::Borrowed(
+                "Analyze the impact of changes to a specific file. Returns symbols defined in the file, callers, and dependent files.",
+            )),
+            input_schema: Arc::new(create_schema(json!({
+                "type": "object",
+                "properties": {
+                    "file": {
+                        "type": "string",
+                        "description": "File path to analyze (relative to repository root)"
+                    }
+                },
+                "required": ["file"]
+            }))),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        });
+
         tools
     }
 
@@ -1621,6 +1703,154 @@ impl McpHandler {
 
         Ok(json!(impact))
     }
+
+    async fn handle_diff_analyze(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::git::{GitRepo, analyze_diff_impact};
+
+        let range = args
+            .get("range")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: range", None))?;
+
+        let include_impact = args.get("include_impact").and_then(|v| v.as_bool()).unwrap_or(true);
+
+        let current_dir = std::env::current_dir()
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        if !GitRepo::is_git_repo(&current_dir) {
+            return Err(McpError::internal_error(
+                "Not a git repository. Run this command from within a git repository.",
+                None,
+            ));
+        }
+
+        let repo = GitRepo::open(&current_dir)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let (base_ref, head_ref) = GitRepo::parse_range(range)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let diff = repo.diff_analyze(&base_ref, &head_ref)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        if include_impact {
+            let impact = analyze_diff_impact(&self.config, &self.index_name, &diff)
+                .await
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+            Ok(json!({
+                "diff": {
+                    "base_ref": diff.base_ref,
+                    "head_ref": diff.head_ref,
+                    "total_additions": diff.total_additions,
+                    "total_deletions": diff.total_deletions,
+                    "changed_files": diff.changed_files.iter().map(|f| json!({
+                        "path": f.path,
+                        "change_type": format!("{:?}", f.change_type).to_lowercase(),
+                        "additions": f.additions,
+                        "deletions": f.deletions
+                    })).collect::<Vec<_>>(),
+                    "summary": diff.summary
+                },
+                "impact": impact
+            }))
+        } else {
+            Ok(json!({
+                "diff": {
+                    "base_ref": diff.base_ref,
+                    "head_ref": diff.head_ref,
+                    "total_additions": diff.total_additions,
+                    "total_deletions": diff.total_deletions,
+                    "changed_files": diff.changed_files.iter().map(|f| json!({
+                        "path": f.path,
+                        "change_type": format!("{:?}", f.change_type).to_lowercase(),
+                        "additions": f.additions,
+                        "deletions": f.deletions
+                    })).collect::<Vec<_>>(),
+                    "summary": diff.summary
+                }
+            }))
+        }
+    }
+
+    async fn handle_blame_search(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::git::GitRepo;
+
+        let query = args
+            .get("query")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: query", None))?;
+
+        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+
+        let current_dir = std::env::current_dir()
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        if !GitRepo::is_git_repo(&current_dir) {
+            return Err(McpError::internal_error(
+                "Not a git repository. Run this command from within a git repository.",
+                None,
+            ));
+        }
+
+        let repo = GitRepo::open(&current_dir)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        // Get files to search
+        let search_files: Vec<String> = args
+            .get("files")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_else(|| {
+                // Default to recently changed files
+                repo.changed_files("HEAD~50", "HEAD").unwrap_or_default()
+            });
+
+        let results = repo.blame_search_files(&search_files, query)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let results: Vec<_> = results.into_iter().take(limit).collect();
+
+        Ok(json!({
+            "query": query,
+            "results": results.iter().map(|(file, entry)| json!({
+                "file": file,
+                "commit": entry.commit_sha,
+                "short_sha": entry.short_sha,
+                "author": entry.author,
+                "email": entry.email,
+                "message": entry.message,
+                "lines": format!("{}-{}", entry.start_line, entry.end_line),
+                "timestamp": entry.timestamp
+            })).collect::<Vec<_>>(),
+            "count": results.len()
+        }))
+    }
+
+    async fn handle_change_impact(&self, args: &Value) -> Result<Value, McpError> {
+        use crate::git::{GitRepo, analyze_file_impact};
+
+        let file = args
+            .get("file")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: file", None))?;
+
+        let current_dir = std::env::current_dir()
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        if !GitRepo::is_git_repo(&current_dir) {
+            return Err(McpError::internal_error(
+                "Not a git repository. Run this command from within a git repository.",
+                None,
+            ));
+        }
+
+        let impact = analyze_file_impact(&self.config, &self.index_name, file)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!(impact))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -1694,6 +1924,9 @@ impl ServerHandler for McpHandler {
             "find_definition" => self.handle_find_definition(&args_value).await,
             "find_implementations" => self.handle_find_implementations(&args_value).await,
             "impact_analysis" => self.handle_impact_analysis(&args_value).await,
+            "diff_analyze" => self.handle_diff_analyze(&args_value).await,
+            "blame_search" => self.handle_blame_search(&args_value).await,
+            "change_impact" => self.handle_change_impact(&args_value).await,
             _ => Err(McpError::invalid_params(
                 format!("Unknown tool: {}", request.name),
                 None,
