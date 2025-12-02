@@ -736,6 +736,7 @@ async fn main() -> Result<()> {
 
             let include_code = index.is_some();
             let index_name = index.as_deref();
+            let streaming_enabled = config.web.search.streaming && !json;
 
             if !json {
                 eprintln!("🔍 Searching the web for: {}\n", query);
@@ -749,12 +750,41 @@ async fn main() -> Result<()> {
                 indexer::web::WebSearchEngine::new(config.clone())?
             };
 
-            let answer = web_engine.search(&query, include_code, index_name).await?;
+            // Progress callback for verbose feedback
+            let progress_cb: Option<indexer::web::ProgressCallback> = if !json {
+                Some(Box::new(|msg: &str| {
+                    eprintln!("{}", msg);
+                }))
+            } else {
+                None
+            };
+
+            // Choose streaming or non-streaming path
+            let answer = if streaming_enabled {
+                // Streaming path - print answer header first
+                eprintln!("\n{}", "═".repeat(60));
+                eprintln!(" Answer (streaming) ");
+                eprintln!("{}\n", "═".repeat(60));
+
+                let mut stdout = std::io::stdout();
+                web_engine
+                    .search_streaming(&query, include_code, index_name, progress_cb.as_ref(), &mut stdout)
+                    .await?
+            } else {
+                // Non-streaming path with progress callbacks
+                web_engine
+                    .search_with_progress(&query, include_code, index_name, progress_cb.as_ref())
+                    .await?
+            };
 
             if json {
                 println!("{}", serde_json::to_string_pretty(&answer)?);
-            } else {
+            } else if !streaming_enabled {
                 print_web_search_answer(&answer);
+            } else {
+                // Streaming already printed the answer, just show sources
+                println!("\n");
+                print_web_search_sources(&answer);
             }
 
             // Write to output file if specified
@@ -2241,6 +2271,16 @@ fn print_web_search_answer(answer: &indexer::web::WebSearchAnswer) {
     // Answer
     println!("\n{}", answer.answer);
 
+    // Print sources
+    print_web_search_sources(answer);
+
+    println!("\n{}", "═".repeat(60).bright_blue());
+}
+
+/// Print web search sources (used for streaming mode)
+fn print_web_search_sources(answer: &indexer::web::WebSearchAnswer) {
+    use colored::Colorize;
+
     // Web sources
     if !answer.web_sources.is_empty() {
         println!("\n{}", "Web Sources".bold().underline());
@@ -2265,8 +2305,6 @@ fn print_web_search_answer(answer: &indexer::web::WebSearchAnswer) {
             println!("   ... and {} more", answer.code_references.len() - 3);
         }
     }
-
-    println!("\n{}", "═".repeat(60).bright_blue());
 }
 
 /// Format web search answer as markdown

@@ -17,5 +17,5 @@ pub use models::{
     WebSession, WebSessionConfig, WebSource,
 };
 pub use research::ResearchEngine;
-pub use search::WebSearchEngine;
+pub use search::{ProgressCallback, WebSearchEngine};
 pub use session::{SessionManager, TaskItem, TaskStatus};

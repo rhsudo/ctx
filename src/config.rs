@@ -551,6 +551,10 @@ pub struct WebSearchConfig {
     /// Use LLM to intelligently select search categories based on query
     #[serde(default = "default_smart_categories")]
     pub smart_categories: bool,
+
+    /// Enable streaming LLM responses (displays output as it's generated)
+    #[serde(default = "default_streaming")]
+    pub streaming: bool,
 }
 
 impl Default for WebSearchConfig {
@@ -559,6 +563,7 @@ impl Default for WebSearchConfig {
             default_categories: default_search_categories(),
             max_queries: default_search_max_queries(),
             smart_categories: default_smart_categories(),
+            streaming: default_streaming(),
         }
     }
 }
@@ -622,6 +627,10 @@ fn default_search_max_queries() -> usize {
 }
 
 fn default_smart_categories() -> bool {
+    true
+}
+
+fn default_streaming() -> bool {
     true
 }
 

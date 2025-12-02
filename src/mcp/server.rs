@@ -395,7 +395,7 @@ impl McpHandler {
                 name: Cow::Borrowed("web_search"),
                 title: Some("Web Search".to_string()),
                 description: Some(Cow::Borrowed(
-                    "Search the web using SearXNG and synthesize an answer from the results. Can optionally include local code index results.",
+                    "Search the web using SearXNG and synthesize an answer from the results. Can optionally include local code index results. Note: streaming is disabled in MCP for efficiency.",
                 )),
                 input_schema: Arc::new(create_schema(json!({
                     "type": "object",
