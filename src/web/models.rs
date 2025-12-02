@@ -63,7 +63,7 @@ impl Default for WebSessionConfig {
             max_concurrent_crawls: 5,
             crawl_timeout_secs: 30,
             relevance_threshold: 0.3,
-            categories: vec!["general".to_string(), "it".to_string()],
+            categories: vec!["general".to_string()],
             persist: false,
         }
     }

@@ -540,13 +540,17 @@ impl Default for WebConfig {
 /// Configuration for web search command
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebSearchConfig {
-    /// Default search categories
+    /// Default search categories (used when smart_categories is disabled)
     #[serde(default = "default_search_categories")]
     pub default_categories: Vec<String>,
 
     /// Maximum queries for search mode
     #[serde(default = "default_search_max_queries")]
     pub max_queries: usize,
+
+    /// Use LLM to intelligently select search categories based on query
+    #[serde(default = "default_smart_categories")]
+    pub smart_categories: bool,
 }
 
 impl Default for WebSearchConfig {
@@ -554,6 +558,7 @@ impl Default for WebSearchConfig {
         Self {
             default_categories: default_search_categories(),
             max_queries: default_search_max_queries(),
+            smart_categories: default_smart_categories(),
         }
     }
 }
@@ -609,11 +614,15 @@ fn default_relevance_threshold() -> f64 {
 }
 
 fn default_search_categories() -> Vec<String> {
-    vec!["general".to_string(), "it".to_string()]
+    vec!["general".to_string()]
 }
 
 fn default_search_max_queries() -> usize {
     3
+}
+
+fn default_smart_categories() -> bool {
+    true
 }
 
 fn default_research_max_queries() -> usize {

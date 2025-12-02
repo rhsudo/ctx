@@ -35,6 +35,34 @@ Guidelines:
 - For code-related questions, include relevant code examples from sources
 - Be concise but comprehensive"#;
 
+const CATEGORY_SELECTION_PROMPT: &str = r#"You are a search category classifier. Given a search query, select the most appropriate SearXNG categories.
+
+Available categories:
+- general: General web search (news, weather, everyday topics, non-technical questions)
+- it: IT/Technology (programming, software, APIs, technical documentation, code examples)
+- science: Scientific topics (research papers, academic content)
+- images: Image search
+- videos: Video content
+- news: Current news and events
+- map: Geographic/location queries
+- music: Music-related content
+- files: File downloads
+- social_media: Social media content
+
+Rules:
+1. Choose 1-2 categories maximum for focused results
+2. For programming/code questions, use "it"
+3. For general knowledge (weather, sports, cooking, etc.), use "general"
+4. For current events, use "news" or "general"
+5. Avoid mixing "general" with "it" unless the query explicitly spans both domains
+
+Output ONLY the category names, comma-separated, nothing else.
+Example outputs:
+- general
+- it
+- general,news
+- science"#;
+
 /// Engine for performing focused web searches
 pub struct WebSearchEngine {
     searxng: SearXNGClient,
@@ -92,6 +120,62 @@ impl WebSearchEngine {
         Ok((searxng_ok, crawl4ai_ok))
     }
 
+    /// Use LLM to select appropriate search categories for a query
+    async fn select_categories(&self, query: &str) -> Result<Vec<String>> {
+        let client = match self.client.as_ref() {
+            Some(c) => c,
+            None => {
+                // Fall back to default categories if no LLM configured
+                return Ok(self.config.web.search.default_categories.clone());
+            }
+        };
+
+        let chat_config = self.config.chat.as_ref().unwrap();
+
+        let messages: Vec<ChatCompletionRequestMessage> = vec![
+            ChatCompletionRequestSystemMessageArgs::default()
+                .content(CATEGORY_SELECTION_PROMPT)
+                .build()?
+                .into(),
+            ChatCompletionRequestUserMessageArgs::default()
+                .content(format!("Query: {}", query))
+                .build()?
+                .into(),
+        ];
+
+        let request = CreateChatCompletionRequestArgs::default()
+            .model(&chat_config.model)
+            .messages(messages)
+            .max_tokens(50u32)
+            .build()?;
+
+        let response = client
+            .chat()
+            .create(request)
+            .await
+            .context("Failed to select search categories")?;
+
+        let content = response
+            .choices
+            .into_iter()
+            .next()
+            .and_then(|c| c.message.content)
+            .unwrap_or_else(|| "general".to_string());
+
+        let categories: Vec<String> = content
+            .split(',')
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        if categories.is_empty() {
+            Ok(vec!["general".to_string()])
+        } else {
+            tracing::info!("LLM selected categories for '{}': {:?}", query, categories);
+            Ok(categories)
+        }
+    }
+
     /// Perform a web search and return synthesized answer
     pub async fn search(
         &self,
@@ -99,12 +183,22 @@ impl WebSearchEngine {
         include_code_index: bool,
         index_name: Option<&str>,
     ) -> Result<WebSearchAnswer> {
+        // Select categories using LLM if enabled, otherwise use defaults
+        let categories = if self.config.web.search.smart_categories && self.client.is_some() {
+            self.select_categories(query).await.unwrap_or_else(|e| {
+                tracing::warn!("Failed to select categories: {}, using defaults", e);
+                self.config.web.search.default_categories.clone()
+            })
+        } else {
+            self.config.web.search.default_categories.clone()
+        };
+
         let session_config = WebSessionConfig {
             max_results_per_query: self.config.web.max_results_per_query,
             max_concurrent_crawls: self.config.web.max_concurrent_crawls,
             crawl_timeout_secs: self.config.web.crawl_timeout_secs,
             relevance_threshold: self.config.web.relevance_threshold,
-            categories: self.config.web.search.default_categories.clone(),
+            categories,
             persist: false,
         };
 
