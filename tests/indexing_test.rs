@@ -239,6 +239,9 @@ fn test_chunk_metadata_serialization() {
         start_line: 1,
         end_line: 10,
         language: Some("rust".to_string()),
+        content_type: Some("code".to_string()),
+        symbol_scope: None,
+        scope_kind: None,
     };
 
     let json = serde_json::to_string(&metadata).expect("Failed to serialize");

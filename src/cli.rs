@@ -69,6 +69,43 @@ pub enum Commands {
         /// Requires the index to have been created with sparse_embeddings enabled
         #[arg(long)]
         hybrid: bool,
+
+        /// Filter by content types (code, test, docs, config, generated, data)
+        /// Can be specified multiple times: --content-type code --content-type test
+        #[arg(long = "content-type", value_name = "TYPE")]
+        content_types: Option<Vec<String>>,
+
+        /// Exclude content types from results
+        /// Can be specified multiple times: --exclude-type generated --exclude-type data
+        #[arg(long = "exclude-type", value_name = "TYPE")]
+        exclude_content_types: Option<Vec<String>>,
+
+        /// Filter by programming languages
+        /// Can be specified multiple times: --language rust --language python
+        #[arg(long = "language", value_name = "LANG")]
+        languages: Option<Vec<String>>,
+
+        /// Include files matching glob patterns
+        /// Can be specified multiple times: --pattern "src/**/*.rs"
+        #[arg(long = "pattern", value_name = "GLOB")]
+        file_patterns: Option<Vec<String>>,
+
+        /// Exclude files matching glob patterns
+        /// Can be specified multiple times: --exclude "**/test/**"
+        #[arg(long = "exclude", value_name = "GLOB")]
+        exclude_patterns: Option<Vec<String>>,
+
+        /// Include LLM-generated synthesis with summary, key findings, and suggested searches
+        #[arg(long)]
+        synthesize: bool,
+
+        /// Group results by file (shows file-level summary with chunk count and line ranges)
+        #[arg(long)]
+        group_by_file: bool,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
     },
 
     /// Start the MCP server

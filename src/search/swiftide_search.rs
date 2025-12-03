@@ -6,7 +6,7 @@
 use anyhow::Result;
 use async_openai::config::OpenAIConfig;
 use futures::future::join_all;
-use qdrant_client::qdrant::{ScrollPointsBuilder, SearchPointsBuilder};
+use qdrant_client::qdrant::{Condition, Filter, ScrollPointsBuilder, SearchPointsBuilder};
 use qdrant_client::Qdrant;
 use std::collections::HashSet;
 use swiftide::integrations::fastembed::FastEmbed;
@@ -16,7 +16,7 @@ use swiftide::traits::EmbeddingModel;
 use crate::config::{Config, EmbeddingProvider};
 
 use super::strategy::{CollectionTarget, QueryContext, QuerySource, QueryStrategy, determine_strategy};
-use super::{CollectionInfo, CollectionType, FileContent, MultiSearchResult, SearchResult};
+use super::{CollectionInfo, CollectionType, FileContent, MultiSearchResult, SearchFilter, SearchResult};
 
 /// Search engine using Swiftide's query pipeline
 pub struct SwiftideSearchEngine {
@@ -133,6 +133,18 @@ impl SwiftideSearchEngine {
         limit: usize,
         context: &QueryContext,
     ) -> Result<Vec<SearchResult>> {
+        self.search_with_filters(index_name, query, limit, context, &SearchFilter::default()).await
+    }
+
+    /// Perform semantic search with filters for content type, language, and file patterns
+    pub async fn search_with_filters(
+        &self,
+        index_name: &str,
+        query: &str,
+        limit: usize,
+        context: &QueryContext,
+        filter: &SearchFilter,
+    ) -> Result<Vec<SearchResult>> {
         let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
 
         // Determine query strategy based on context
@@ -160,18 +172,75 @@ impl SwiftideSearchEngine {
         // Generate embedding for query
         let query_embedding = self.embed_query(&effective_query).await?;
 
+        // Build Qdrant filter from SearchFilter
+        let qdrant_filter = self.build_qdrant_filter(filter);
+
         // Search Qdrant
-        let search_result = self
-            .qdrant
-            .search_points(
-                SearchPointsBuilder::new(&collection_name, query_embedding, limit as u64)
-                    .with_payload(true),
-            )
-            .await?;
+        let mut search_builder = SearchPointsBuilder::new(&collection_name, query_embedding, limit as u64)
+            .with_payload(true);
+
+        if let Some(f) = qdrant_filter {
+            search_builder = search_builder.filter(f);
+        }
+
+        let search_result = self.qdrant.search_points(search_builder).await?;
 
         // Convert results
-        let results = self.convert_search_results(search_result.result);
+        let mut results = self.convert_search_results(search_result.result);
+
+        // Apply post-query pattern filtering (glob patterns need client-side filtering)
+        if filter.file_patterns.is_some() || filter.exclude_patterns.is_some() {
+            results.retain(|r| filter.matches_result(r));
+        }
+
         Ok(results)
+    }
+
+    /// Build a Qdrant Filter from SearchFilter parameters
+    fn build_qdrant_filter(&self, filter: &SearchFilter) -> Option<Filter> {
+        let mut must_conditions: Vec<Condition> = Vec::new();
+        let mut must_not_conditions: Vec<Condition> = Vec::new();
+
+        // Content type inclusion filter
+        if let Some(ref content_types) = filter.content_types {
+            if !content_types.is_empty() {
+                let condition = Condition::matches("content_type", content_types.clone());
+                must_conditions.push(condition);
+            }
+        }
+
+        // Content type exclusion filter
+        if let Some(ref exclude_types) = filter.exclude_content_types {
+            if !exclude_types.is_empty() {
+                let condition = Condition::matches("content_type", exclude_types.clone());
+                must_not_conditions.push(condition);
+            }
+        }
+
+        // Language filter
+        if let Some(ref languages) = filter.languages {
+            if !languages.is_empty() {
+                let condition = Condition::matches("language", languages.clone());
+                must_conditions.push(condition);
+            }
+        }
+
+        // Build filter if we have any conditions
+        if must_conditions.is_empty() && must_not_conditions.is_empty() {
+            return None;
+        }
+
+        let mut filter_builder = Filter::default();
+
+        if !must_conditions.is_empty() {
+            filter_builder.must = must_conditions;
+        }
+
+        if !must_not_conditions.is_empty() {
+            filter_builder.must_not = must_not_conditions;
+        }
+
+        Some(filter_builder)
     }
 
     /// Search across multiple collections simultaneously
@@ -400,6 +469,21 @@ impl SwiftideSearchEngine {
             .map(|s| s.to_string())
             .unwrap_or_default();
 
+        let content_type = payload
+            .get("content_type")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
+        let symbol_scope = payload
+            .get("symbol_scope")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
+        let scope_kind = payload
+            .get("scope_kind")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
         SearchResult {
             file_path,
             start_line,
@@ -407,6 +491,10 @@ impl SwiftideSearchEngine {
             language,
             content,
             score: point.score,
+            content_type,
+            symbol_scope,
+            scope_kind,
+            match_reason: None,
         }
     }
 }

@@ -77,6 +77,10 @@ fn test_search_result_serialization() {
         language: Some("rust".to_string()),
         content: "fn example() {}".to_string(),
         score: 0.95,
+        content_type: Some("code".to_string()),
+        symbol_scope: None,
+        scope_kind: None,
+        match_reason: None,
     };
 
     let json = serde_json::to_value(&result).expect("Failed to serialize");
@@ -99,6 +103,10 @@ fn test_search_result_format() {
             language: Some("rust".to_string()),
             content: "fn main() {\n    println!(\"Hello\");\n}".to_string(),
             score: 0.95,
+            content_type: Some("code".to_string()),
+            symbol_scope: None,
+            scope_kind: None,
+            match_reason: None,
         },
         indexer::search::SearchResult {
             file_path: "src/lib.rs".to_string(),
@@ -107,6 +115,10 @@ fn test_search_result_format() {
             language: Some("rust".to_string()),
             content: "pub fn greet() {}".to_string(),
             score: 0.80,
+            content_type: Some("code".to_string()),
+            symbol_scope: None,
+            scope_kind: None,
+            match_reason: None,
         },
     ];
 
@@ -308,6 +320,10 @@ fn test_query_response_serialization() {
                 language: Some("rust".to_string()),
                 content: "mod config;\nmod search;".to_string(),
                 score: 0.95,
+                content_type: Some("code".to_string()),
+                symbol_scope: None,
+                scope_kind: None,
+                match_reason: None,
             }
             .into(),
         ],
@@ -471,3 +487,505 @@ fn test_ask_codebase_integration() {
     });
 }
 
+// ============================================================================
+// Tests for Enhanced search_code Features (Section 9.2 & 9.3)
+// ============================================================================
+
+/// Helper to create a mixed content type test project
+fn create_mixed_content_project() -> TempDir {
+    let temp_dir = TempDir::new().expect("Failed to create temp dir");
+
+    // Source code file
+    let src_dir = temp_dir.path().join("src");
+    fs::create_dir(&src_dir).expect("Failed to create src dir");
+
+    fs::write(
+        src_dir.join("auth.rs"),
+        r#"
+//! Authentication module
+
+/// Handles user authentication
+pub struct AuthHandler {
+    secret: String,
+}
+
+impl AuthHandler {
+    /// Create a new auth handler
+    pub fn new(secret: &str) -> Self {
+        Self { secret: secret.to_string() }
+    }
+
+    /// Authenticate a user with a token
+    pub fn authenticate(&self, token: &str) -> Result<User, AuthError> {
+        validate_token(token, &self.secret)?;
+        Ok(User { id: 1, name: "test".to_string() })
+    }
+}
+
+fn validate_token(token: &str, secret: &str) -> Result<(), AuthError> {
+    if token.is_empty() {
+        return Err(AuthError::InvalidToken);
+    }
+    Ok(())
+}
+
+pub struct User {
+    pub id: u32,
+    pub name: String,
+}
+
+#[derive(Debug)]
+pub enum AuthError {
+    InvalidToken,
+    ExpiredToken,
+}
+"#,
+    )
+    .expect("Failed to write auth.rs");
+
+    // Test file
+    let tests_dir = temp_dir.path().join("tests");
+    fs::create_dir(&tests_dir).expect("Failed to create tests dir");
+
+    fs::write(
+        tests_dir.join("auth_test.rs"),
+        r#"
+use crate::auth::{AuthHandler, AuthError};
+
+#[test]
+fn test_authenticate_valid_token() {
+    let handler = AuthHandler::new("secret");
+    let result = handler.authenticate("valid_token");
+    assert!(result.is_ok());
+}
+
+#[test]
+fn test_authenticate_empty_token() {
+    let handler = AuthHandler::new("secret");
+    let result = handler.authenticate("");
+    assert!(matches!(result, Err(AuthError::InvalidToken)));
+}
+"#,
+    )
+    .expect("Failed to write auth_test.rs");
+
+    // Documentation file
+    let docs_dir = temp_dir.path().join("docs");
+    fs::create_dir(&docs_dir).expect("Failed to create docs dir");
+
+    fs::write(
+        docs_dir.join("authentication.md"),
+        r#"
+# Authentication Guide
+
+This guide explains how to use the authentication system.
+
+## Quick Start
+
+1. Create an `AuthHandler` with your secret
+2. Call `authenticate()` with the user's token
+3. Handle the result
+
+## Token Format
+
+Tokens should be JWT format with HS256 algorithm.
+
+## Error Handling
+
+- `InvalidToken`: Token is empty or malformed
+- `ExpiredToken`: Token has expired
+"#,
+    )
+    .expect("Failed to write authentication.md");
+
+    // Config file
+    fs::write(
+        temp_dir.path().join("config.toml"),
+        r#"
+[auth]
+token_expiry_secs = 3600
+algorithm = "HS256"
+
+[server]
+port = 8080
+"#,
+    )
+    .expect("Failed to write config.toml");
+
+    temp_dir
+}
+
+#[test]
+fn test_search_filter_struct() {
+    let filter = indexer::search::SearchFilter::new()
+        .with_content_types(vec!["code".to_string()])
+        .with_exclude_patterns(vec!["**/test/**".to_string()]);
+
+    assert_eq!(filter.content_types, Some(vec!["code".to_string()]));
+    assert_eq!(filter.exclude_patterns, Some(vec!["**/test/**".to_string()]));
+}
+
+#[test]
+fn test_search_filter_code_only() {
+    let filter = indexer::search::SearchFilter::code_only();
+
+    assert_eq!(filter.content_types, Some(vec!["code".to_string()]));
+    // code_only() doesn't set exclude_content_types - that's handled at search time
+    assert!(filter.exclude_content_types.is_none());
+}
+
+#[test]
+fn test_search_filter_docs_only() {
+    let filter = indexer::search::SearchFilter::docs_only();
+
+    assert_eq!(filter.content_types, Some(vec!["docs".to_string()]));
+}
+
+#[test]
+fn test_file_group_struct() {
+    use indexer::search::SearchResult;
+
+    let results = vec![
+        SearchResult {
+            file_path: "src/auth.rs".to_string(),
+            start_line: 10,
+            end_line: 20,
+            language: Some("rust".to_string()),
+            content: "pub fn authenticate()".to_string(),
+            score: 0.9,
+            content_type: Some("code".to_string()),
+            symbol_scope: Some("AuthHandler".to_string()),
+            scope_kind: Some("impl".to_string()),
+            match_reason: None,
+        },
+        SearchResult {
+            file_path: "src/auth.rs".to_string(),
+            start_line: 25,
+            end_line: 35,
+            language: Some("rust".to_string()),
+            content: "fn validate_token()".to_string(),
+            score: 0.85,
+            content_type: Some("code".to_string()),
+            symbol_scope: None,
+            scope_kind: None,
+            match_reason: None,
+        },
+    ];
+
+    let groups = indexer::search::group_results_by_file(&results);
+
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].file_path, "src/auth.rs");
+    assert_eq!(groups[0].chunk_count, 2);
+    assert_eq!(groups[0].line_range, (10, 35));
+    assert!(groups[0].symbols_found.contains(&"AuthHandler".to_string()));
+}
+
+#[test]
+fn test_query_intent_heuristic_implementation() {
+    let analysis = indexer::search::detect_query_intent_heuristic("how does authentication work");
+
+    assert!(analysis.content_types.contains(&"code".to_string()));
+    assert_eq!(analysis.intent, indexer::search::QueryIntent::Implementation);
+}
+
+#[test]
+fn test_query_intent_heuristic_usage() {
+    let analysis = indexer::search::detect_query_intent_heuristic("how to use the AuthHandler");
+
+    assert!(analysis.content_types.contains(&"docs".to_string()));
+    assert_eq!(analysis.intent, indexer::search::QueryIntent::Usage);
+}
+
+#[test]
+fn test_query_intent_heuristic_testing() {
+    let analysis = indexer::search::detect_query_intent_heuristic("test authentication");
+
+    assert!(analysis.content_types.contains(&"test".to_string()));
+    assert_eq!(analysis.intent, indexer::search::QueryIntent::Testing);
+}
+
+#[test]
+fn test_query_analysis_serialization() {
+    let analysis = indexer::search::QueryAnalysis {
+        content_types: vec!["code".to_string()],
+        expanded_terms: vec!["auth".to_string(), "login".to_string()],
+        intent: indexer::search::QueryIntent::Implementation,
+        reasoning: "Looking for auth implementation".to_string(),
+    };
+
+    let json = serde_json::to_value(&analysis).expect("Failed to serialize");
+
+    assert_eq!(json["content_types"], json!(["code"]));
+    assert_eq!(json["intent"], "implementation");
+}
+
+#[test]
+fn test_search_synthesis_struct() {
+    let synthesis = indexer::search::SearchSynthesis {
+        summary: "Found authentication code".to_string(),
+        key_findings: vec!["Main handler in auth.rs".to_string()],
+        relationships: Some("AuthHandler uses TokenValidator".to_string()),
+        most_relevant: vec![0, 2],
+        suggested_searches: vec!["token validation".to_string()],
+    };
+
+    let json = serde_json::to_value(&synthesis).expect("Failed to serialize");
+
+    assert!(json["summary"].is_string());
+    assert!(json["key_findings"].is_array());
+    assert_eq!(json["most_relevant"], json!([0, 2]));
+}
+
+#[test]
+fn test_search_code_parameters_with_filters() {
+    let params = json!({
+        "query": "authentication handler",
+        "limit": 10,
+        "content_types": ["code"],
+        "exclude_content_types": ["generated"],
+        "languages": ["rust"],
+        "file_patterns": ["src/**/*.rs"],
+        "exclude_patterns": ["**/test/**"],
+        "include_file_groups": true,
+        "include_synthesis": true
+    });
+
+    assert!(params["query"].is_string());
+    assert!(params["content_types"].is_array());
+    assert!(params["exclude_content_types"].is_array());
+    assert!(params["languages"].is_array());
+    assert!(params["file_patterns"].is_array());
+    assert!(params["exclude_patterns"].is_array());
+    assert!(params["include_file_groups"].as_bool().unwrap());
+    assert!(params["include_synthesis"].as_bool().unwrap());
+}
+
+/// Integration test for full enhanced search flow
+/// Requires Qdrant and embedding endpoint
+/// Run with: `cargo test test_enhanced_search_flow -- --ignored`
+#[test]
+#[ignore]
+fn test_enhanced_search_flow() {
+    use tokio::runtime::Runtime;
+
+    let rt = Runtime::new().expect("Failed to create runtime");
+
+    rt.block_on(async {
+        let temp_dir = create_mixed_content_project();
+        let config = indexer::config::Config::default();
+
+        // Index the mixed content project
+        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let summary = pipeline
+            .index(temp_dir.path(), "enhanced_search_test", true)
+            .await
+            .expect("Indexing failed");
+
+        println!(
+            "Indexed {} files, {} chunks",
+            summary.files_processed, summary.chunks_created
+        );
+
+        // Create search engine
+        let search_engine = indexer::search::SearchEngine::new(config)
+            .await
+            .expect("Failed to create search engine");
+
+        // Test 1: Search with code-only filter
+        let code_filter = indexer::search::SearchFilter::code_only();
+        let context = indexer::search::QueryContext::for_code_search();
+        let results = search_engine
+            .search_with_filters(
+                "enhanced_search_test",
+                "authenticate",
+                10,
+                &context,
+                &code_filter,
+            )
+            .await
+            .expect("Search failed");
+
+        println!("Code-only search found {} results", results.len());
+        assert!(!results.is_empty(), "Should find authentication code");
+
+        // Verify all results are code content type
+        for result in &results {
+            if let Some(ref ct) = result.content_type {
+                assert!(
+                    ct == "code" || ct == "test",
+                    "Expected code/test content type, got {}",
+                    ct
+                );
+            }
+            println!(
+                "  {} (lines {}-{}): content_type={:?}, symbol_scope={:?}",
+                result.file_path,
+                result.start_line,
+                result.end_line,
+                result.content_type,
+                result.symbol_scope
+            );
+        }
+
+        // Test 2: File grouping
+        let groups = indexer::search::group_results_by_file(&results);
+        println!("Results grouped into {} files", groups.len());
+        for group in &groups {
+            println!(
+                "  {} ({} chunks, lines {}-{})",
+                group.file_path,
+                group.chunk_count,
+                group.line_range.0,
+                group.line_range.1
+            );
+        }
+
+        // Test 3: Query intent detection
+        let analysis = indexer::search::detect_query_intent_heuristic("how does auth work");
+        println!("Query intent: {:?}", analysis.intent);
+        println!("Content types: {:?}", analysis.content_types);
+        assert_eq!(
+            analysis.intent,
+            indexer::search::QueryIntent::Implementation
+        );
+    });
+}
+
+/// Integration test for search with LLM synthesis
+/// Requires Qdrant, embedding endpoint, and chat model
+/// Run with: `cargo test test_search_with_synthesis -- --ignored`
+#[test]
+#[ignore]
+fn test_search_with_synthesis() {
+    use tokio::runtime::Runtime;
+
+    let rt = Runtime::new().expect("Failed to create runtime");
+
+    rt.block_on(async {
+        let temp_dir = create_mixed_content_project();
+
+        // Create config with chat enabled for synthesis
+        let mut config = indexer::config::Config::default();
+        config.chat = Some(indexer::config::ChatConfig::default());
+
+        // Index the project
+        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        pipeline
+            .index(temp_dir.path(), "synthesis_test", true)
+            .await
+            .expect("Indexing failed");
+
+        // Create search engine
+        let search_engine = indexer::search::SearchEngine::new(config.clone())
+            .await
+            .expect("Failed to create search engine");
+
+        // Search for authentication code
+        let context = indexer::search::QueryContext::for_code_search();
+        let filter = indexer::search::SearchFilter::code_only();
+        let results = search_engine
+            .search_with_filters("synthesis_test", "authentication", 10, &context, &filter)
+            .await
+            .expect("Search failed");
+
+        println!("Found {} results", results.len());
+        assert!(!results.is_empty());
+
+        // Test query analysis
+        let chat_config = config.chat.as_ref().unwrap();
+        let analyzer = indexer::search::QueryAnalyzer::new(chat_config)
+            .expect("Failed to create analyzer");
+
+        let analysis = analyzer
+            .analyze("how does authentication work")
+            .await
+            .expect("Analysis failed");
+
+        println!("Query Analysis:");
+        println!("  Intent: {:?}", analysis.intent);
+        println!("  Content Types: {:?}", analysis.content_types);
+        println!("  Expanded Terms: {:?}", analysis.expanded_terms);
+        println!("  Reasoning: {}", analysis.reasoning);
+
+        // Test synthesis
+        let synthesizer = indexer::search::ResultSynthesizer::new(chat_config)
+            .expect("Failed to create synthesizer");
+
+        let synthesis = synthesizer
+            .synthesize("how does authentication work", Some(&analysis), &results)
+            .await
+            .expect("Synthesis failed");
+
+        println!("\nSynthesis:");
+        println!("  Summary: {}", synthesis.summary);
+        println!("  Key Findings: {:?}", synthesis.key_findings);
+        println!("  Most Relevant: {:?}", synthesis.most_relevant);
+        println!("  Suggested Searches: {:?}", synthesis.suggested_searches);
+
+        assert!(!synthesis.summary.is_empty());
+    });
+}
+
+/// Test content type metadata is properly indexed
+/// Requires Qdrant and embedding endpoint
+/// Run with: `cargo test test_content_type_metadata -- --ignored`
+#[test]
+#[ignore]
+fn test_content_type_metadata() {
+    use tokio::runtime::Runtime;
+
+    let rt = Runtime::new().expect("Failed to create runtime");
+
+    rt.block_on(async {
+        let temp_dir = create_mixed_content_project();
+        let config = indexer::config::Config::default();
+
+        // Index with Swiftide pipeline (includes content type classification)
+        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let summary = pipeline
+            .index(temp_dir.path(), "metadata_test", true)
+            .await
+            .expect("Indexing failed");
+
+        println!("Indexed {} chunks", summary.chunks_created);
+
+        let search_engine = indexer::search::SearchEngine::new(config)
+            .await
+            .expect("Failed to create search engine");
+
+        // Search and verify metadata
+        let context = indexer::search::QueryContext::default();
+        let filter = indexer::search::SearchFilter::new();
+        let results = search_engine
+            .search_with_filters("metadata_test", "authentication", 20, &context, &filter)
+            .await
+            .expect("Search failed");
+
+        let mut found_code = false;
+        let mut found_test = false;
+        let mut found_docs = false;
+
+        for result in &results {
+            println!(
+                "{}: content_type={:?}",
+                result.file_path,
+                result.content_type
+            );
+
+            match result.content_type.as_deref() {
+                Some("code") => found_code = true,
+                Some("test") => found_test = true,
+                Some("docs") => found_docs = true,
+                _ => {}
+            }
+        }
+
+        // We should find at least code results
+        assert!(found_code, "Should find code content");
+        println!(
+            "Found content types - code: {}, test: {}, docs: {}",
+            found_code, found_test, found_docs
+        );
+    });
+}

@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::query_analyzer::{QueryAnalysis, QueryIntent};
+
 /// Query transformation strategy
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum QueryStrategy {
@@ -184,6 +186,107 @@ pub fn contains_error_patterns(query: &str) -> bool {
     false
 }
 
+/// Detect query intent using keyword-based heuristics (fallback when LLM unavailable)
+pub fn detect_query_intent_heuristic(query: &str) -> QueryAnalysis {
+    let query_lower = query.to_lowercase();
+
+    // Detect intent and content types based on keywords
+    let (intent, content_types, expanded_terms) = if contains_error_patterns(&query_lower) {
+        // Error/debugging query
+        (
+            QueryIntent::Debugging,
+            vec!["code".to_string()],
+            extract_error_terms(&query_lower),
+        )
+    } else if query_lower.contains("test")
+        || query_lower.contains("spec")
+        || query_lower.contains("coverage")
+    {
+        // Testing query
+        (
+            QueryIntent::Testing,
+            vec!["test".to_string(), "code".to_string()],
+            vec![],
+        )
+    } else if query_lower.contains("config")
+        || query_lower.contains("setup")
+        || query_lower.contains("install")
+        || query_lower.contains("setting")
+    {
+        // Configuration query
+        (
+            QueryIntent::Configuration,
+            vec!["config".to_string(), "docs".to_string()],
+            vec![],
+        )
+    } else if query_lower.contains("how to")
+        || query_lower.contains("example")
+        || query_lower.contains("usage")
+        || query_lower.contains("tutorial")
+        || query_lower.contains("guide")
+    {
+        // Usage/documentation query
+        (
+            QueryIntent::Usage,
+            vec!["code".to_string(), "docs".to_string()],
+            vec![],
+        )
+    } else if is_question(&query_lower) {
+        // Question about implementation
+        (
+            QueryIntent::Implementation,
+            vec!["code".to_string()],
+            vec![],
+        )
+    } else {
+        // Default: implementation search
+        (
+            QueryIntent::Implementation,
+            vec!["code".to_string()],
+            vec![],
+        )
+    };
+
+    QueryAnalysis {
+        content_types,
+        expanded_terms,
+        intent,
+        reasoning: "Determined by keyword heuristics".to_string(),
+    }
+}
+
+/// Extract potential error-related terms from a query
+fn extract_error_terms(query: &str) -> Vec<String> {
+    let mut terms = Vec::new();
+
+    // Extract function-like names (snake_case or camelCase)
+    let func_pattern = regex::Regex::new(r"\b([a-z][a-z0-9_]*[a-z0-9]|[a-z][a-zA-Z0-9]*[a-z])\b").ok();
+    if let Some(re) = func_pattern {
+        for cap in re.captures_iter(query) {
+            let term = cap.get(1).map(|m| m.as_str().to_string());
+            if let Some(t) = term {
+                if t.len() > 3 && !is_common_word(&t) {
+                    terms.push(t);
+                }
+            }
+        }
+    }
+
+    // Limit to 5 terms
+    terms.truncate(5);
+    terms
+}
+
+/// Check if a word is a common English word (not useful for search)
+fn is_common_word(word: &str) -> bool {
+    matches!(
+        word.to_lowercase().as_str(),
+        "error" | "failed" | "exception" | "null" | "undefined"
+            | "true" | "false" | "none" | "some" | "this" | "that"
+            | "with" | "from" | "into" | "have" | "been"
+    )
+}
+
 /// Classify a query's type based on content analysis
 pub fn classify_query_type(query: &str) -> QueryType {
     if is_question(query) {
@@ -244,6 +347,41 @@ mod tests {
             query_type: QueryType::SearchTerm,
         };
         assert_eq!(determine_strategy("connection timeout", &ctx), QueryStrategy::None);
+    }
+
+    #[test]
+    fn test_detect_query_intent_heuristic_implementation() {
+        let analysis = detect_query_intent_heuristic("AuthService login handler");
+        assert_eq!(analysis.intent, QueryIntent::Implementation);
+        assert!(analysis.content_types.contains(&"code".to_string()));
+    }
+
+    #[test]
+    fn test_detect_query_intent_heuristic_debugging() {
+        let analysis = detect_query_intent_heuristic("Error: connection refused in auth_handler");
+        assert_eq!(analysis.intent, QueryIntent::Debugging);
+        assert!(analysis.content_types.contains(&"code".to_string()));
+    }
+
+    #[test]
+    fn test_detect_query_intent_heuristic_testing() {
+        let analysis = detect_query_intent_heuristic("test authentication flow");
+        assert_eq!(analysis.intent, QueryIntent::Testing);
+        assert!(analysis.content_types.contains(&"test".to_string()));
+    }
+
+    #[test]
+    fn test_detect_query_intent_heuristic_configuration() {
+        let analysis = detect_query_intent_heuristic("configure database connection");
+        assert_eq!(analysis.intent, QueryIntent::Configuration);
+        assert!(analysis.content_types.contains(&"config".to_string()));
+    }
+
+    #[test]
+    fn test_detect_query_intent_heuristic_usage() {
+        let analysis = detect_query_intent_heuristic("how to use the search API");
+        assert_eq!(analysis.intent, QueryIntent::Usage);
+        assert!(analysis.content_types.contains(&"docs".to_string()));
     }
 }
 

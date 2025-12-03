@@ -201,6 +201,9 @@ impl IndexingPipeline {
                 start_line: *start_line,
                 end_line: *end_line,
                 language: language.clone(),
+                content_type: Some("code".to_string()),
+                symbol_scope: None,
+                scope_kind: None,
             };
 
             // Create point

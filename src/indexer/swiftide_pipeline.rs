@@ -21,6 +21,7 @@ use swiftide::traits::{ChunkerTransformer, EmbeddingModel, Transformer, WithInde
 use crate::config::{Config, EmbeddingProvider};
 use crate::symbols::SymbolExtractor;
 
+use super::content_type::ContentTypeClassifier;
 use super::language_detection::detect_language;
 use super::{FileDiscovery, IndexingSummary};
 
@@ -309,6 +310,12 @@ impl SwiftidePipeline {
         // Extract line numbers from byte offset and store in metadata
         // This must happen right after chunking while we still have the byte offset
         let pipeline = pipeline.then(LineNumberExtractor::new());
+
+        // Classify content type (code, test, docs, config, generated, data)
+        let pipeline = pipeline.then(ContentTypeTransformer::new());
+
+        // Extract symbol scope for code chunks (containing function/class)
+        let pipeline = pipeline.then(SymbolScopeExtractor::new());
 
         // Track chunks and update progress during execution
         let progress_clone = progress.clone();
@@ -749,5 +756,372 @@ impl Transformer for LineNumberExtractor {
     fn concurrency(&self) -> Option<usize> {
         // Allow parallel processing since we're just reading files
         Some(8)
+    }
+}
+
+/// Content type classifier transformer that sets content_type metadata
+#[derive(Clone)]
+struct ContentTypeTransformer {
+    classifier: ContentTypeClassifier,
+}
+
+impl ContentTypeTransformer {
+    fn new() -> Self {
+        Self {
+            classifier: ContentTypeClassifier::new(),
+        }
+    }
+}
+
+impl WithIndexingDefaults for ContentTypeTransformer {}
+
+#[async_trait::async_trait]
+impl Transformer for ContentTypeTransformer {
+    async fn transform_node(&self, mut node: Node) -> Result<Node> {
+        let content_type = self.classifier.classify(&node.path);
+        node.metadata.insert("content_type", content_type.as_str().to_string());
+        Ok(node)
+    }
+
+    fn concurrency(&self) -> Option<usize> {
+        Some(16) // Pure CPU work, can be highly parallel
+    }
+}
+
+/// Symbol scope extractor that identifies the containing function/class for code chunks
+#[derive(Clone)]
+struct SymbolScopeExtractor;
+
+impl SymbolScopeExtractor {
+    fn new() -> Self {
+        Self
+    }
+
+    /// Extract containing scope from chunk content based on file extension
+    fn extract_scope(&self, content: &str, path: &Path) -> Option<(String, String)> {
+        let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+
+        match extension {
+            "rs" => self.extract_rust_scope(content),
+            "py" => self.extract_python_scope(content),
+            "ts" | "tsx" | "js" | "jsx" => self.extract_typescript_scope(content),
+            "go" => self.extract_go_scope(content),
+            "java" => self.extract_java_scope(content),
+            _ => None,
+        }
+    }
+
+    fn extract_rust_scope(&self, content: &str) -> Option<(String, String)> {
+        // Look for function/method/struct/impl definitions at the start of lines
+        for line in content.lines() {
+            let trimmed = line.trim();
+
+            // impl Type or impl Trait for Type
+            if trimmed.starts_with("impl ") || trimmed.starts_with("impl<") {
+                let rest = trimmed.strip_prefix("impl").unwrap_or(trimmed);
+                let rest = rest.trim_start_matches(|c: char| c == '<' || c.is_whitespace());
+                // Skip generic parameters
+                let rest = if rest.starts_with('<') {
+                    if let Some(end) = Self::find_matching_bracket(rest, '<', '>') {
+                        rest[end + 1..].trim()
+                    } else {
+                        rest
+                    }
+                } else {
+                    rest
+                };
+
+                if let Some(for_idx) = rest.find(" for ") {
+                    let trait_name = Self::extract_identifier(rest);
+                    let type_part = &rest[for_idx + 5..];
+                    let type_name = Self::extract_identifier(type_part.trim());
+                    return Some((format!("{} for {}", trait_name, type_name), "impl".to_string()));
+                } else {
+                    let name = Self::extract_identifier(rest);
+                    if !name.is_empty() {
+                        return Some((format!("impl {}", name), "impl".to_string()));
+                    }
+                }
+            }
+
+            // pub fn name or fn name or async fn name
+            if let Some(idx) = trimmed.find("fn ") {
+                let rest = &trimmed[idx + 3..];
+                let name = Self::extract_identifier(rest);
+                if !name.is_empty() {
+                    return Some((name, "function".to_string()));
+                }
+            }
+
+            // struct Name
+            if trimmed.contains("struct ") {
+                if let Some(idx) = trimmed.find("struct ") {
+                    let rest = &trimmed[idx + 7..];
+                    let name = Self::extract_identifier(rest);
+                    if !name.is_empty() {
+                        return Some((name, "struct".to_string()));
+                    }
+                }
+            }
+
+            // trait Name
+            if trimmed.contains("trait ") {
+                if let Some(idx) = trimmed.find("trait ") {
+                    let rest = &trimmed[idx + 6..];
+                    let name = Self::extract_identifier(rest);
+                    if !name.is_empty() {
+                        return Some((name, "trait".to_string()));
+                    }
+                }
+            }
+
+            // mod name
+            if trimmed.starts_with("mod ") || trimmed.starts_with("pub mod ") {
+                let idx = trimmed.find("mod ").unwrap();
+                let rest = &trimmed[idx + 4..];
+                let name = Self::extract_identifier(rest);
+                if !name.is_empty() {
+                    return Some((name, "module".to_string()));
+                }
+            }
+        }
+        None
+    }
+
+    fn extract_python_scope(&self, content: &str) -> Option<(String, String)> {
+        for line in content.lines() {
+            let trimmed = line.trim();
+
+            // class ClassName
+            if let Some(rest) = trimmed.strip_prefix("class ") {
+                let name_end = rest.find(['(', ':'])
+                    .unwrap_or(rest.len());
+                let name = rest[..name_end].trim();
+                if !name.is_empty() {
+                    return Some((name.to_string(), "class".to_string()));
+                }
+            }
+
+            // def function_name or async def function_name
+            let fn_start = if trimmed.starts_with("async def ") {
+                Some(10)
+            } else if trimmed.starts_with("def ") {
+                Some(4)
+            } else {
+                None
+            };
+
+            if let Some(start) = fn_start {
+                let rest = &trimmed[start..];
+                if let Some(paren_idx) = rest.find('(') {
+                    let name = rest[..paren_idx].trim();
+                    if !name.is_empty() {
+                        return Some((name.to_string(), "function".to_string()));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn extract_typescript_scope(&self, content: &str) -> Option<(String, String)> {
+        for line in content.lines() {
+            let trimmed = line.trim();
+
+            // Remove export prefix if present
+            let trimmed = trimmed.strip_prefix("export ").unwrap_or(trimmed);
+
+            // class ClassName
+            if let Some(rest) = trimmed.strip_prefix("class ") {
+                let name = Self::extract_identifier(rest);
+                if !name.is_empty() {
+                    return Some((name, "class".to_string()));
+                }
+            }
+
+            // interface InterfaceName
+            if let Some(rest) = trimmed.strip_prefix("interface ") {
+                let name = Self::extract_identifier(rest);
+                if !name.is_empty() {
+                    return Some((name, "interface".to_string()));
+                }
+            }
+
+            // function name or async function name
+            let fn_start = if trimmed.starts_with("async function ") {
+                Some(15)
+            } else if trimmed.starts_with("function ") {
+                Some(9)
+            } else {
+                None
+            };
+
+            if let Some(start) = fn_start {
+                let rest = &trimmed[start..];
+                if let Some(paren_idx) = rest.find('(') {
+                    let name = rest[..paren_idx].trim();
+                    if !name.is_empty() {
+                        return Some((name.to_string(), "function".to_string()));
+                    }
+                }
+            }
+
+            // const name = ... (arrow function)
+            if trimmed.starts_with("const ") && trimmed.contains("=>") {
+                let rest = &trimmed[6..];
+                if let Some(eq_idx) = rest.find('=') {
+                    let name = rest[..eq_idx].trim();
+                    if !name.is_empty() {
+                        return Some((name.to_string(), "function".to_string()));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn extract_go_scope(&self, content: &str) -> Option<(String, String)> {
+        for line in content.lines() {
+            let trimmed = line.trim();
+
+            // func Name or func (r *Receiver) Name
+            if let Some(rest) = trimmed.strip_prefix("func ") {
+                // Method with receiver
+                if rest.starts_with('(') {
+                    if let Some(paren_end) = rest.find(')') {
+                        let after_receiver = rest[paren_end + 1..].trim();
+                        if let Some(paren_idx) = after_receiver.find('(') {
+                            let name = after_receiver[..paren_idx].trim();
+                            if !name.is_empty() {
+                                return Some((name.to_string(), "method".to_string()));
+                            }
+                        }
+                    }
+                } else {
+                    // Regular function
+                    if let Some(paren_idx) = rest.find('(') {
+                        let name = rest[..paren_idx].trim();
+                        if !name.is_empty() {
+                            return Some((name.to_string(), "function".to_string()));
+                        }
+                    }
+                }
+            }
+
+            // type Name struct/interface
+            if let Some(rest) = trimmed.strip_prefix("type ") {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                if parts.len() >= 2 {
+                    let name = parts[0];
+                    let kind = match parts[1] {
+                        "struct" => "struct",
+                        "interface" => "interface",
+                        _ => "type",
+                    };
+                    return Some((name.to_string(), kind.to_string()));
+                }
+            }
+        }
+        None
+    }
+
+    fn extract_java_scope(&self, content: &str) -> Option<(String, String)> {
+        for line in content.lines() {
+            let trimmed = line.trim();
+
+            // Remove visibility and modifiers
+            let trimmed = trimmed
+                .strip_prefix("public ")
+                .or_else(|| trimmed.strip_prefix("private "))
+                .or_else(|| trimmed.strip_prefix("protected "))
+                .unwrap_or(trimmed);
+            let trimmed = trimmed
+                .strip_prefix("static ")
+                .or_else(|| trimmed.strip_prefix("final "))
+                .or_else(|| trimmed.strip_prefix("abstract "))
+                .unwrap_or(trimmed);
+
+            // class ClassName
+            if let Some(rest) = trimmed.strip_prefix("class ") {
+                let name = Self::extract_identifier(rest);
+                if !name.is_empty() {
+                    return Some((name, "class".to_string()));
+                }
+            }
+
+            // interface InterfaceName
+            if let Some(rest) = trimmed.strip_prefix("interface ") {
+                let name = Self::extract_identifier(rest);
+                if !name.is_empty() {
+                    return Some((name, "interface".to_string()));
+                }
+            }
+
+            // Method: looks like "ReturnType methodName("
+            if trimmed.contains('(') && !trimmed.starts_with("if ") && !trimmed.starts_with("for ")
+                && !trimmed.starts_with("while ") && !trimmed.contains("new ") {
+                if let Some(paren_idx) = trimmed.find('(') {
+                    let before_paren = &trimmed[..paren_idx];
+                    let parts: Vec<&str> = before_paren.split_whitespace().collect();
+                    if parts.len() >= 2 {
+                        let name = parts.last().unwrap();
+                        // Skip constructors (capitalized names)
+                        if !name.chars().next().map(|c| c.is_uppercase()).unwrap_or(true) {
+                            return Some((name.to_string(), "method".to_string()));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn extract_identifier(text: &str) -> String {
+        text.chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect()
+    }
+
+    fn find_matching_bracket(text: &str, open: char, close: char) -> Option<usize> {
+        let mut depth = 0;
+        for (i, c) in text.char_indices() {
+            if c == open {
+                depth += 1;
+            } else if c == close {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        }
+        None
+    }
+}
+
+impl WithIndexingDefaults for SymbolScopeExtractor {}
+
+#[async_trait::async_trait]
+impl Transformer for SymbolScopeExtractor {
+    async fn transform_node(&self, mut node: Node) -> Result<Node> {
+        // Only extract scope for code content types
+        let content_type = node.metadata
+            .get("content_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("code");
+
+        if content_type != "code" && content_type != "test" {
+            return Ok(node);
+        }
+
+        if let Some((scope_name, scope_kind)) = self.extract_scope(&node.chunk, &node.path) {
+            node.metadata.insert("symbol_scope", scope_name);
+            node.metadata.insert("scope_kind", scope_kind);
+        }
+
+        Ok(node)
+    }
+
+    fn concurrency(&self) -> Option<usize> {
+        Some(16) // Pure CPU work, can be highly parallel
     }
 }

@@ -147,11 +147,45 @@ Arguments:
   <QUERY>  Search query
 
 Options:
-  -l, --limit <N>      Maximum results (default: 10)
-  -i, --index <NAME>   Index name to search
-      --fastembed      Use FastEmbed for local embedding generation
-  -c, --config <FILE>  Path to configuration file
-  -v, --verbose        Enable verbose output
+  -l, --limit <N>           Maximum results (default: 10)
+  -i, --index <NAME>        Index name to search
+      --fastembed           Use FastEmbed for local embedding generation
+      --hybrid              Use hybrid search (dense + sparse vectors)
+      --content-type <TYPE> Filter by content type (code, test, docs, config, generated, data)
+                            Can be specified multiple times
+      --exclude-type <TYPE> Exclude content types from results
+                            Can be specified multiple times
+      --language <LANG>     Filter by programming language (rust, python, etc.)
+                            Can be specified multiple times
+      --pattern <GLOB>      Include files matching glob patterns
+      --exclude <GLOB>      Exclude files matching glob patterns
+      --synthesize          Include LLM-generated synthesis with summary and key findings
+      --group-by-file       Group results by file with aggregated metadata
+      --json                Output as JSON
+  -c, --config <FILE>       Path to configuration file
+  -v, --verbose             Enable verbose output
+```
+
+**Examples:**
+
+```bash
+# Basic search
+indexer search "authentication handler"
+
+# Search only code files, exclude tests
+indexer search "database connection" --content-type code --exclude-type test
+
+# Search Rust files only
+indexer search "error handling" --language rust
+
+# Search with LLM synthesis
+indexer search "how does caching work" --synthesize
+
+# Search with file grouping
+indexer search "config parsing" --group-by-file
+
+# Combined filters with JSON output
+indexer search "API endpoint" --content-type code --language rust --synthesize --json
 ```
 
 **Automatic Query Transformation:**
@@ -1286,13 +1320,61 @@ The MCP server exposes the following tools:
 
 ### search_code
 
-Search the indexed codebase using semantic similarity.
+Search the indexed codebase using semantic similarity. Returns relevant code chunks with file paths and line numbers. Supports session tracking for multi-turn debugging workflows.
 
 **Parameters:**
-- `query` (required): Natural language search query
-- `limit` (optional): Maximum number of results (default: 10)
+- `query` (required): The search query - describe what you're looking for
+- `limit` (optional): Maximum number of results to return (default: 10)
+- `session_id` (optional): Session ID for tracking context across multiple tool calls
+- `focus_session_files` (optional): When true, prioritize results from files previously found relevant in the session
+- `content_types` (optional): Filter by content types: `code`, `test`, `docs`, `config`, `generated`, `data`. If not specified, uses LLM-assisted query analysis to determine optimal types.
+- `exclude_content_types` (optional): Content types to exclude (e.g., `["generated", "data"]`)
+- `languages` (optional): Filter by programming languages (e.g., `["rust", "python"]`)
+- `file_patterns` (optional): Include files matching these glob patterns (e.g., `["src/**/*.rs"]`)
+- `exclude_patterns` (optional): Exclude files matching these glob patterns (e.g., `["**/test/**"]`)
+- `include_file_groups` (optional): Include `file_groups` in response which clusters results by file
+- `include_synthesis` (optional): Include LLM-generated synthesis with summary, key findings, and suggested searches (default: false)
 
-**Returns:** Array of results with file path, line numbers, content, and relevance score.
+**Returns:** Structured response including:
+- `results`: Array of results with file path, line numbers, content, score, content_type, symbol_scope, and scope_kind
+- `query_analysis` (when no explicit content_types provided): Detected intent, content types used, expanded terms, and reasoning
+- `file_groups` (when `include_file_groups` is true): Results clustered by file with aggregated metadata
+- `synthesis` (when `include_synthesis` is true): LLM-generated summary, key findings, relationships, most relevant indices, and suggested searches
+
+**Example Response with Synthesis:**
+```json
+{
+  "results": [
+    {
+      "file_path": "src/auth/handler.rs",
+      "start_line": 42,
+      "end_line": 65,
+      "language": "rust",
+      "content": "pub fn authenticate(&self, token: &str) -> Result<User> {...}",
+      "score": 0.92,
+      "content_type": "code",
+      "symbol_scope": "AuthHandler",
+      "scope_kind": "impl"
+    }
+  ],
+  "query_analysis": {
+    "detected_intent": "implementation",
+    "content_types_used": ["code"],
+    "expanded_terms": ["authentication", "login", "session"],
+    "reasoning": "Query asks about authentication implementation"
+  },
+  "synthesis": {
+    "summary": "Authentication is handled in src/auth/handler.rs via the AuthHandler struct.",
+    "key_findings": [
+      "Main entry point: authenticate() at handler.rs:42",
+      "Token validation uses JWT with HS256 algorithm"
+    ],
+    "relationships": "AuthHandler calls TokenValidator and UserRepository",
+    "most_relevant": [0],
+    "suggested_searches": ["token validation", "user session management"]
+  }
+}
+```
 
 ### get_file
 

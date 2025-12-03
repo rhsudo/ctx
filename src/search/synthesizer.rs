@@ -1,0 +1,285 @@
+//! Result synthesizer for LLM-assisted search result analysis
+//!
+//! Synthesizes search results into a coherent summary with key findings,
+//! relationships, and suggested next steps.
+
+use anyhow::Result;
+use async_openai::{
+    config::OpenAIConfig,
+    types::{
+        ChatCompletionRequestMessage, ChatCompletionRequestSystemMessageArgs,
+        ChatCompletionRequestUserMessageArgs, CreateChatCompletionRequestArgs,
+    },
+    Client,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::config::ChatConfig;
+
+use super::{QueryAnalysis, SearchResult};
+
+/// Synthesized analysis of search results
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchSynthesis {
+    /// High-level summary of what was found
+    pub summary: String,
+    /// Key findings with specific details
+    pub key_findings: Vec<String>,
+    /// How the results relate to each other
+    pub relationships: Option<String>,
+    /// Indices of the most relevant results (0-indexed into results array)
+    pub most_relevant: Vec<usize>,
+    /// Suggested follow-up searches
+    pub suggested_searches: Vec<String>,
+}
+
+/// Synthesizer for analyzing and summarizing search results
+pub struct ResultSynthesizer {
+    client: Client<OpenAIConfig>,
+    model: String,
+}
+
+impl ResultSynthesizer {
+    /// Create a new ResultSynthesizer with the given chat configuration
+    pub fn new(config: &ChatConfig) -> Result<Self> {
+        let mut openai_config = OpenAIConfig::new();
+
+        if let Some(ref api_base) = config.api_base {
+            openai_config = openai_config.with_api_base(api_base);
+        }
+
+        if let Some(ref api_key) = config.api_key {
+            openai_config = openai_config.with_api_key(api_key);
+        }
+
+        Ok(Self {
+            client: Client::with_config(openai_config),
+            model: config.model.clone(),
+        })
+    }
+
+    /// Synthesize search results into a coherent analysis
+    pub async fn synthesize(
+        &self,
+        query: &str,
+        query_analysis: Option<&QueryAnalysis>,
+        results: &[SearchResult],
+    ) -> Result<SearchSynthesis> {
+        if results.is_empty() {
+            return Ok(SearchSynthesis {
+                summary: "No results found for this query.".to_string(),
+                key_findings: vec![],
+                relationships: None,
+                most_relevant: vec![],
+                suggested_searches: vec![],
+            });
+        }
+
+        let system_prompt = SYNTHESIS_SYSTEM_PROMPT;
+        let user_prompt = self.build_synthesis_prompt(query, query_analysis, results);
+
+        let messages: Vec<ChatCompletionRequestMessage> = vec![
+            ChatCompletionRequestSystemMessageArgs::default()
+                .content(system_prompt)
+                .build()?
+                .into(),
+            ChatCompletionRequestUserMessageArgs::default()
+                .content(user_prompt)
+                .build()?
+                .into(),
+        ];
+
+        let request = CreateChatCompletionRequestArgs::default()
+            .model(&self.model)
+            .messages(messages)
+            .temperature(0.1)
+            .build()?;
+
+        let response = self.client.chat().create(request).await?;
+
+        let content = response
+            .choices
+            .first()
+            .and_then(|c| c.message.content.as_ref())
+            .ok_or_else(|| anyhow::anyhow!("No response from LLM"))?;
+
+        self.parse_synthesis_response(content, results.len())
+    }
+
+    /// Build the prompt for synthesis
+    fn build_synthesis_prompt(
+        &self,
+        query: &str,
+        query_analysis: Option<&QueryAnalysis>,
+        results: &[SearchResult],
+    ) -> String {
+        let mut prompt = format!("Query: {}\n\n", query);
+
+        if let Some(analysis) = query_analysis {
+            prompt.push_str(&format!(
+                "Query Intent: {:?}\nContent Types Searched: {:?}\n\n",
+                analysis.intent, analysis.content_types
+            ));
+        }
+
+        prompt.push_str("Search Results:\n\n");
+
+        for (idx, result) in results.iter().enumerate() {
+            prompt.push_str(&format!(
+                "--- Result {} ---\n",
+                idx
+            ));
+            prompt.push_str(&format!("File: {} (lines {}-{})\n", result.file_path, result.start_line, result.end_line));
+
+            if let Some(ref lang) = result.language {
+                prompt.push_str(&format!("Language: {}\n", lang));
+            }
+
+            if let Some(ref content_type) = result.content_type {
+                prompt.push_str(&format!("Content Type: {}\n", content_type));
+            }
+
+            if let Some(ref scope) = result.symbol_scope {
+                let scope_kind = result.scope_kind.as_deref().unwrap_or("scope");
+                prompt.push_str(&format!("Within {}: {}\n", scope_kind, scope));
+            }
+
+            prompt.push_str(&format!("Score: {:.3}\n", result.score));
+            prompt.push_str(&format!("Content:\n```\n{}\n```\n\n", result.content));
+        }
+
+        prompt.push_str("Provide your synthesis as JSON.");
+        prompt
+    }
+
+    /// Parse the LLM response into SearchSynthesis
+    fn parse_synthesis_response(&self, content: &str, result_count: usize) -> Result<SearchSynthesis> {
+        let json_str = extract_json(content);
+
+        if let Ok(parsed) = serde_json::from_str::<SynthesisResponse>(&json_str) {
+            // Validate and clamp most_relevant indices
+            let most_relevant: Vec<usize> = parsed
+                .most_relevant
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|&idx| idx < result_count)
+                .collect();
+
+            return Ok(SearchSynthesis {
+                summary: parsed.summary,
+                key_findings: parsed.key_findings.unwrap_or_default(),
+                relationships: parsed.relationships,
+                most_relevant,
+                suggested_searches: parsed.suggested_searches.unwrap_or_default(),
+            });
+        }
+
+        // Fallback: return a basic synthesis
+        tracing::warn!("Failed to parse synthesis response, using fallback");
+        Ok(SearchSynthesis {
+            summary: format!("Found {} results. Review the results below.", result_count),
+            key_findings: vec![],
+            relationships: None,
+            most_relevant: if result_count > 0 { vec![0] } else { vec![] },
+            suggested_searches: vec![],
+        })
+    }
+}
+
+/// Internal response structure for JSON parsing
+#[derive(Debug, Deserialize)]
+struct SynthesisResponse {
+    summary: String,
+    #[serde(default)]
+    key_findings: Option<Vec<String>>,
+    #[serde(default)]
+    relationships: Option<String>,
+    #[serde(default)]
+    most_relevant: Option<Vec<usize>>,
+    #[serde(default)]
+    suggested_searches: Option<Vec<String>>,
+}
+
+/// Extract JSON from a response that may contain markdown code blocks
+fn extract_json(content: &str) -> String {
+    // Try to find JSON in code blocks
+    if let Some(start) = content.find("```json") {
+        if let Some(end) = content[start + 7..].find("```") {
+            return content[start + 7..start + 7 + end].trim().to_string();
+        }
+    }
+
+    // Try to find JSON in generic code blocks
+    if let Some(start) = content.find("```") {
+        if let Some(end) = content[start + 3..].find("```") {
+            let inner = content[start + 3..start + 3 + end].trim();
+            if let Some(newline_pos) = inner.find('\n') {
+                let potential_json = inner[newline_pos + 1..].trim();
+                if potential_json.starts_with('{') {
+                    return potential_json.to_string();
+                }
+            }
+        }
+    }
+
+    // Try to find raw JSON object
+    if let Some(start) = content.find('{') {
+        if let Some(end) = content.rfind('}') {
+            return content[start..=end].to_string();
+        }
+    }
+
+    content.to_string()
+}
+
+const SYNTHESIS_SYSTEM_PROMPT: &str = r#"You are a code search result analyzer. Synthesize the search results into actionable insights.
+
+Respond with JSON only:
+{
+  "summary": "Concise 1-2 sentence summary of what was found and its relevance to the query",
+  "key_findings": [
+    "Specific finding 1 with file and line reference",
+    "Specific finding 2 with details"
+  ],
+  "relationships": "How the results relate to each other (call chains, dependencies, etc.) or null if not applicable",
+  "most_relevant": [0, 2],  // 0-indexed array of the most relevant result indices
+  "suggested_searches": ["follow-up search 1", "related concept to explore"]
+}
+
+Guidelines:
+- Be specific and information-dense in findings
+- Reference file paths and line numbers
+- Identify entry points, main implementations, and helpers
+- Note any patterns (e.g., "all results are in the auth module")
+- Suggest searches for related code the user might need
+- most_relevant should contain 1-3 indices of the best results"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_json() {
+        let with_code_block = r#"Here's the synthesis:
+```json
+{"summary": "Found auth code", "key_findings": ["Login in auth.rs"]}
+```"#;
+        let extracted = extract_json(with_code_block);
+        assert!(extracted.contains("summary"));
+
+        let raw_json = r#"{"summary": "Found code"}"#;
+        assert_eq!(extract_json(raw_json), raw_json);
+    }
+
+    #[test]
+    fn test_empty_results_synthesis() {
+        let synthesis = SearchSynthesis {
+            summary: "No results found".to_string(),
+            key_findings: vec![],
+            relationships: None,
+            most_relevant: vec![],
+            suggested_searches: vec![],
+        };
+        assert!(synthesis.key_findings.is_empty());
+    }
+}

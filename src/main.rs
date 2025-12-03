@@ -95,7 +95,21 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Search { query, limit, index, fastembed, hybrid } => {
+        Commands::Search {
+            query,
+            limit,
+            index,
+            fastembed,
+            hybrid,
+            content_types,
+            exclude_content_types,
+            languages,
+            file_patterns,
+            exclude_patterns,
+            synthesize,
+            group_by_file,
+            json,
+        } => {
             // Check if embeddings are configured (unless using fastembed override)
             if !fastembed {
                 ensure_embeddings_configured(&mut config).await?;
@@ -117,15 +131,129 @@ async fn main() -> Result<()> {
             tracing::info!("Searching '{}' in index '{}'{}", query, index_name, search_mode);
 
             let engine = if fastembed {
-                SearchEngine::new_with_fastembed_override(config).await?
+                SearchEngine::new_with_fastembed_override(config.clone()).await?
             } else {
-                SearchEngine::new(config).await?
+                SearchEngine::new(config.clone()).await?
             };
-            let results = engine.search(&index_name, &query, limit).await?;
 
-            if results.is_empty() {
+            // Build search filter from CLI options
+            let filter = indexer::search::SearchFilter {
+                content_types,
+                exclude_content_types,
+                languages,
+                file_patterns,
+                exclude_patterns,
+            };
+
+            let results = engine
+                .search_with_filters(
+                    &index_name,
+                    &query,
+                    limit,
+                    &indexer::search::QueryContext::default(),
+                    &filter,
+                )
+                .await?;
+
+            // Generate file groups if requested
+            let file_groups = if group_by_file {
+                Some(indexer::search::group_results_by_file(&results))
+            } else {
+                None
+            };
+
+            // Generate synthesis if requested and chat is configured
+            let synthesis = if synthesize {
+                if let Some(ref chat_config) = config.chat {
+                    match indexer::search::ResultSynthesizer::new(chat_config) {
+                        Ok(synthesizer) => {
+                            match synthesizer.synthesize(&query, None, &results).await {
+                                Ok(s) => Some(s),
+                                Err(e) => {
+                                    tracing::warn!("Synthesis failed: {}", e);
+                                    None
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!("Failed to create synthesizer: {}", e);
+                            None
+                        }
+                    }
+                } else {
+                    eprintln!("Warning: --synthesize requires [chat] configuration. Skipping synthesis.");
+                    None
+                }
+            } else {
+                None
+            };
+
+            if json {
+                let mut output = serde_json::json!({
+                    "query": query,
+                    "index": index_name,
+                    "count": results.len(),
+                    "results": results,
+                });
+
+                if let Some(groups) = &file_groups {
+                    output["file_groups"] = serde_json::json!(groups);
+                }
+
+                if let Some(synth) = &synthesis {
+                    output["synthesis"] = serde_json::json!(synth);
+                }
+
+                println!("{}", serde_json::to_string_pretty(&output)?);
+            } else if results.is_empty() {
                 println!("No results found for: {}", query);
             } else {
+                // Print synthesis first if available
+                if let Some(synth) = &synthesis {
+                    println!("📊 Synthesis");
+                    println!("────────────");
+                    println!("{}\n", synth.summary);
+
+                    if !synth.key_findings.is_empty() {
+                        println!("Key Findings:");
+                        for finding in &synth.key_findings {
+                            println!("  • {}", finding);
+                        }
+                        println!();
+                    }
+
+                    if let Some(ref relationships) = synth.relationships {
+                        println!("Relationships: {}\n", relationships);
+                    }
+
+                    if !synth.suggested_searches.is_empty() {
+                        println!("Suggested Searches:");
+                        for search in &synth.suggested_searches {
+                            println!("  → {}", search);
+                        }
+                        println!();
+                    }
+                    println!("────────────\n");
+                }
+
+                // Print file groups if requested
+                if let Some(groups) = &file_groups {
+                    println!("📁 File Groups ({} files)\n", groups.len());
+                    for group in groups {
+                        println!(
+                            "  {} ({} chunks, lines {}-{})",
+                            group.file_path,
+                            group.chunk_count,
+                            group.line_range.0,
+                            group.line_range.1
+                        );
+                        if !group.symbols_found.is_empty() {
+                            println!("    Symbols: {}", group.symbols_found.join(", "));
+                        }
+                    }
+                    println!();
+                }
+
                 println!("Found {} results:\n", results.len());
                 print!("{}", format_results(&results));
             }

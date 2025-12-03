@@ -1,9 +1,11 @@
+pub mod content_type;
 mod discovery;
 pub mod language_detection;
 mod pipeline;
 mod swiftide_pipeline;
 mod watcher;
 
+pub use content_type::{ContentType, ContentTypeClassifier};
 pub use discovery::FileDiscovery;
 pub use pipeline::IndexingPipeline;
 pub use swiftide_pipeline::SwiftidePipeline;
@@ -19,6 +21,12 @@ pub struct ChunkMetadata {
     pub start_line: u32,
     pub end_line: u32,
     pub language: Option<String>,
+    /// Content type classification (code, test, docs, config, generated, data)
+    pub content_type: Option<String>,
+    /// Containing symbol scope (e.g., function/class name)
+    pub symbol_scope: Option<String>,
+    /// Kind of the containing scope (function, method, class, struct, impl, module)
+    pub scope_kind: Option<String>,
 }
 
 /// Summary of indexing results

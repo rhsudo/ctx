@@ -19,7 +19,11 @@ use crate::config::Config;
 use crate::debug::DebugEngine;
 use crate::docgen::DocgenEngine;
 use crate::logs::{LogAnalysisEngine, LogParser};
-use crate::search::{CollectionType, QueryContext, ReasoningPipeline, SearchEngine, SearchResult};
+use crate::search::{
+    CollectionType, QueryAnalysis, QueryAnalyzer, QueryContext, ReasoningPipeline,
+    ResultSynthesizer, SearchEngine, SearchFilter, SearchResult, SearchSynthesis,
+    detect_query_intent_heuristic, group_results_by_file,
+};
 use crate::symbols::{SymbolIndex, SymbolKind, SymbolQuery};
 
 use super::query::QueryEngine;
@@ -240,6 +244,39 @@ impl McpHandler {
                         "focus_session_files": {
                             "type": "boolean",
                             "description": "When true, prioritize results from files previously found relevant in this session. Falls back to all files if no matches. Requires session_id."
+                        },
+                        "content_types": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Filter by content types: 'code', 'test', 'docs', 'config', 'generated', 'data'. If not specified, uses LLM-assisted query analysis to determine optimal types."
+                        },
+                        "exclude_content_types": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Content types to exclude from results (e.g., ['generated', 'data'])"
+                        },
+                        "languages": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Filter by programming languages (e.g., ['rust', 'python'])"
+                        },
+                        "file_patterns": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Include files matching these glob patterns (e.g., ['src/**/*.rs'])"
+                        },
+                        "exclude_patterns": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Exclude files matching these glob patterns (e.g., ['**/test/**', '**/*_test.rs'])"
+                        },
+                        "include_file_groups": {
+                            "type": "boolean",
+                            "description": "Include file_groups in response which clusters results by file with aggregated metadata"
+                        },
+                        "include_synthesis": {
+                            "type": "boolean",
+                            "description": "Include LLM-generated synthesis of results with summary, key findings, and suggested searches (default: false)"
                         }
                     },
                     "required": ["query"]
@@ -1289,6 +1326,71 @@ impl McpHandler {
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
         let focus_session_files = args.get("focus_session_files").and_then(|v| v.as_bool()).unwrap_or(false);
+        let include_file_groups = args.get("include_file_groups").and_then(|v| v.as_bool()).unwrap_or(false);
+        let include_synthesis = args.get("include_synthesis").and_then(|v| v.as_bool()).unwrap_or(false);
+
+        // Parse explicit filter parameters
+        let explicit_content_types: Option<Vec<String>> = args
+            .get("content_types")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+
+        let exclude_content_types: Option<Vec<String>> = args
+            .get("exclude_content_types")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+
+        let languages: Option<Vec<String>> = args
+            .get("languages")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+
+        let file_patterns: Option<Vec<String>> = args
+            .get("file_patterns")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+
+        let exclude_patterns: Option<Vec<String>> = args
+            .get("exclude_patterns")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+
+        // Determine query analysis - use LLM if available, otherwise heuristics
+        let query_analysis: Option<QueryAnalysis> = if explicit_content_types.is_none() {
+            // Try LLM analysis if chat is configured
+            if let Some(ref chat_config) = self.config.chat {
+                match QueryAnalyzer::new(chat_config) {
+                    Ok(analyzer) => {
+                        match analyzer.analyze(query).await {
+                            Ok(analysis) => Some(analysis),
+                            Err(e) => {
+                                tracing::warn!("LLM query analysis failed, using heuristics: {}", e);
+                                Some(detect_query_intent_heuristic(query))
+                            }
+                        }
+                    }
+                    Err(_) => Some(detect_query_intent_heuristic(query)),
+                }
+            } else {
+                Some(detect_query_intent_heuristic(query))
+            }
+        } else {
+            None // User provided explicit filters, no need for analysis
+        };
+
+        // Build search filter
+        let filter = SearchFilter {
+            content_types: explicit_content_types.or_else(|| {
+                query_analysis.as_ref().map(|a| a.content_types.clone())
+            }),
+            exclude_content_types: exclude_content_types.or_else(|| {
+                // Always exclude generated unless explicitly included
+                Some(vec!["generated".to_string()])
+            }),
+            languages,
+            file_patterns,
+            exclude_patterns,
+        };
 
         // Use code search context for automatic query transformation
         let context = QueryContext::for_code_search();
@@ -1300,18 +1402,37 @@ impl McpHandler {
         let indexes = self.get_search_indexes().await?;
 
         let mut results = if indexes.len() == 1 {
-            // Single index - use direct search
+            // Single index - use direct search with filters
             self.search_engine
-                .search_with_context(&indexes[0], query, search_limit, &context)
+                .search_with_filters(&indexes[0], query, search_limit, &context, &filter)
                 .await
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?
         } else {
             // Multiple indexes - use multi-search and convert results
+            // Note: multi-search doesn't support filters yet, so we filter post-hoc
             let multi_results = self.search_engine
                 .search_multi_with_context(&indexes, query, search_limit, &context)
                 .await
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-            multi_results.into_iter().map(|mr| mr.result).collect()
+            let results: Vec<SearchResult> = multi_results.into_iter().map(|mr| mr.result).collect();
+            // Apply content type filtering post-hoc for multi-index search
+            results.into_iter().filter(|r| {
+                // Check content type inclusion
+                if let Some(ref types) = filter.content_types {
+                    let result_type = r.content_type.as_deref().unwrap_or("code");
+                    if !types.iter().any(|t| t == result_type) {
+                        return false;
+                    }
+                }
+                // Check content type exclusion
+                if let Some(ref exclude) = filter.exclude_content_types {
+                    let result_type = r.content_type.as_deref().unwrap_or("code");
+                    if exclude.iter().any(|t| t == result_type) {
+                        return false;
+                    }
+                }
+                filter.matches_result(r)
+            }).collect()
         };
 
         // Apply session-aware boosting if session_id is provided (Phase 5)
@@ -1322,7 +1443,7 @@ impl McpHandler {
             if results.is_empty() && focus_session_files {
                 results = if indexes.len() == 1 {
                     self.search_engine
-                        .search_with_context(&indexes[0], query, limit, &context)
+                        .search_with_filters(&indexes[0], query, limit, &context, &filter)
                         .await
                         .map_err(|e| McpError::internal_error(e.to_string(), None))?
                 } else {
@@ -1344,16 +1465,83 @@ impl McpHandler {
         self.record_search_in_session(args, "search_code", results.len(), None);
         self.add_files_to_session(args, files);
 
-        Ok(json!({
+        // Build file groups if requested
+        let file_groups = if include_file_groups {
+            Some(group_results_by_file(&results))
+        } else {
+            None
+        };
+
+        // Generate synthesis if requested and chat is configured
+        let synthesis: Option<SearchSynthesis> = if include_synthesis {
+            if let Some(ref chat_config) = self.config.chat {
+                match ResultSynthesizer::new(chat_config) {
+                    Ok(synthesizer) => {
+                        match synthesizer.synthesize(query, query_analysis.as_ref(), &results).await {
+                            Ok(s) => Some(s),
+                            Err(e) => {
+                                tracing::warn!("Result synthesis failed: {}", e);
+                                None
+                            }
+                        }
+                    }
+                    Err(_) => None,
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // Build response with enriched result fields
+        let mut response = json!({
             "results": results.iter().map(|r| json!({
                 "file_path": r.file_path,
                 "start_line": r.start_line,
                 "end_line": r.end_line,
                 "language": r.language,
                 "content": r.content,
-                "score": r.score
+                "score": r.score,
+                "content_type": r.content_type,
+                "symbol_scope": r.symbol_scope,
+                "scope_kind": r.scope_kind
             })).collect::<Vec<_>>()
-        }))
+        });
+
+        // Add optional fields
+        if let Some(analysis) = &query_analysis {
+            response["query_analysis"] = json!({
+                "detected_intent": analysis.intent.as_str(),
+                "content_types_used": analysis.content_types,
+                "expanded_terms": analysis.expanded_terms,
+                "reasoning": analysis.reasoning
+            });
+        }
+
+        if let Some(groups) = file_groups {
+            response["file_groups"] = json!(groups.iter().map(|g| json!({
+                "file_path": g.file_path,
+                "chunk_count": g.chunk_count,
+                "line_range": [g.line_range.0, g.line_range.1],
+                "symbols_found": g.symbols_found,
+                "chunk_indices": g.chunk_indices,
+                "language": g.language,
+                "content_type": g.content_type
+            })).collect::<Vec<_>>());
+        }
+
+        if let Some(synth) = synthesis {
+            response["synthesis"] = json!({
+                "summary": synth.summary,
+                "key_findings": synth.key_findings,
+                "relationships": synth.relationships,
+                "most_relevant": synth.most_relevant,
+                "suggested_searches": synth.suggested_searches
+            });
+        }
+
+        Ok(response)
     }
 
     async fn handle_get_file(&self, args: &Value) -> Result<Value, McpError> {
