@@ -1225,11 +1225,25 @@ vector_size = 768
 
 ### Configuration Loading
 
-Configuration is loaded from (in order):
-1. Path specified via `--config`
-2. `indexer.toml` in current directory
-3. `.indexer.toml` in current directory
-4. `~/.config/indexer/config.toml`
+Configuration is loaded from (in order of priority):
+1. Path specified via `-c/--config`
+2. `~/.indexer.toml` (global config - recommended)
+3. `indexer.toml` in current directory
+4. `.indexer.toml` in current directory
+5. `~/.config/indexer/config.toml` (legacy XDG path)
+
+The `indexer init` command saves to `~/.indexer.toml` by default, making the configuration available to all projects.
+
+```bash
+# Initialize global config (interactive prompts)
+indexer init
+
+# Initialize with specific output path
+indexer init --output ./indexer.toml
+
+# Quiet mode with CLI flags
+indexer init --quiet --embedding-api-base http://localhost:11434/v1 --embedding-model nomic-embed-text
+```
 
 ## Docker
 

@@ -27,11 +27,11 @@ use super::session::{SessionAction, SessionManager};
 /// MCP Server for the indexer
 pub struct McpServer {
     config: Config,
-    index_name: String,
+    index_name: Option<String>,
 }
 
 impl McpServer {
-    pub fn new(config: Config, index_name: String) -> Self {
+    pub fn new(config: Config, index_name: Option<String>) -> Self {
         Self { config, index_name }
     }
 
@@ -81,12 +81,13 @@ struct McpHandler {
     log_analysis_engine: Option<Arc<LogAnalysisEngine>>,
     log_parser: Arc<LogParser>,
     session_manager: SessionManager,
-    index_name: String,
+    /// Optional index name. When None, searches across all available indexes.
+    index_name: Option<String>,
     config: Config,
 }
 
 impl McpHandler {
-    async fn new(config: Config, index_name: String) -> Result<Self> {
+    async fn new(config: Config, index_name: Option<String>) -> Result<Self> {
         let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
         let log_parser = Arc::new(LogParser::default());
 
@@ -97,28 +98,42 @@ impl McpHandler {
         );
 
         // Create QueryEngine, ReasoningPipeline, DebugEngine, and LogAnalysisEngine if chat is configured
+        // Note: These are created lazily when index_name is None, or with specific index when provided
         let (query_engine, reasoning_pipeline, debug_engine, log_analysis_engine) = if config.is_chat_configured() {
             let chat_config = config.chat.clone().unwrap();
+
+            // For engines that require an index name, use "default" as placeholder
+            // The actual search will use discover_indexes() when index_name is None
+            let effective_index = index_name.clone().unwrap_or_else(|| "default".to_string());
+
             let query = Some(Arc::new(QueryEngine::new(
                 chat_config.clone(),
                 search_engine.clone(),
-                index_name.clone(),
+                effective_index.clone(),
             )?));
             let reasoning = Some(Arc::new(ReasoningPipeline::new(
                 chat_config.clone(),
                 config.reasoning.clone(),
                 search_engine.clone(),
-                index_name.clone(),
+                effective_index.clone(),
             )?));
             let debug = Some(Arc::new(DebugEngine::new(
                 chat_config.clone(),
                 search_engine.clone(),
-                index_name.clone(),
+                effective_index.clone(),
             )?));
+
+            // For log analysis, use all indexes when none specified
+            let log_indexes = if let Some(ref idx) = index_name {
+                vec![idx.clone()]
+            } else {
+                // Will be populated dynamically during analysis
+                vec![]
+            };
             let log_analysis = Some(Arc::new(LogAnalysisEngine::new(
                 chat_config,
                 search_engine.clone(),
-                vec![index_name.clone()],
+                log_indexes,
             )?));
             (query, reasoning, debug, log_analysis)
         } else {
@@ -135,6 +150,30 @@ impl McpHandler {
             session_manager,
             index_name,
             config,
+        })
+    }
+
+    /// Get all index names to search. If a specific index is configured, returns that.
+    /// Otherwise, discovers all available code indexes.
+    async fn get_search_indexes(&self) -> Result<Vec<String>, McpError> {
+        match &self.index_name {
+            Some(name) => Ok(vec![name.clone()]),
+            None => {
+                self.search_engine
+                    .discover_indexes()
+                    .await
+                    .map_err(|e| McpError::internal_error(format!("Failed to discover indexes: {}", e), None))
+            }
+        }
+    }
+
+    /// Get a single index name, returning an error if multiple indexes would be needed
+    fn get_single_index(&self) -> Result<&str, McpError> {
+        self.index_name.as_deref().ok_or_else(|| {
+            McpError::invalid_params(
+                "This operation requires a specific index. Start the server with --index <name> or specify the index in the request.",
+                None,
+            )
         })
     }
 
@@ -177,14 +216,15 @@ impl McpHandler {
                 name: Cow::Borrowed("get_file"),
                 title: Some("Get File".to_string()),
                 description: Some(Cow::Borrowed(
-                    "Get file content by path. Supports optional line range for reading specific portions of large files."
+                    "Get file content by path. Supports optional line range for reading specific portions of large files. \
+                     IMPORTANT: Use absolute paths only (e.g., /Users/name/project/src/file.rs). Relative paths will fail."
                 )),
                 input_schema: Arc::new(create_schema(json!({
                     "type": "object",
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "The file path to read"
+                            "description": "Absolute file path to read (e.g., /Users/name/project/src/file.rs)"
                         },
                         "start_line": {
                             "type": "integer",
@@ -1219,11 +1259,23 @@ impl McpHandler {
         // Request more results if we're going to filter by session files
         let search_limit = if focus_session_files { limit * 3 } else { limit };
 
-        let mut results = self
-            .search_engine
-            .search_with_context(&self.index_name, query, search_limit, &context)
-            .await
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        // Get indexes to search (specific one or all available)
+        let indexes = self.get_search_indexes().await?;
+
+        let mut results = if indexes.len() == 1 {
+            // Single index - use direct search
+            self.search_engine
+                .search_with_context(&indexes[0], query, search_limit, &context)
+                .await
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        } else {
+            // Multiple indexes - use multi-search and convert results
+            let multi_results = self.search_engine
+                .search_multi_with_context(&indexes, query, search_limit, &context)
+                .await
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            multi_results.into_iter().map(|mr| mr.result).collect()
+        };
 
         // Apply session-aware boosting if session_id is provided (Phase 5)
         if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
@@ -1231,11 +1283,18 @@ impl McpHandler {
 
             // If focus_session_files resulted in no results, retry without focus
             if results.is_empty() && focus_session_files {
-                results = self
-                    .search_engine
-                    .search_with_context(&self.index_name, query, limit, &context)
-                    .await
-                    .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                results = if indexes.len() == 1 {
+                    self.search_engine
+                        .search_with_context(&indexes[0], query, limit, &context)
+                        .await
+                        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+                } else {
+                    let multi_results = self.search_engine
+                        .search_multi_with_context(&indexes, query, limit, &context)
+                        .await
+                        .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                    multi_results.into_iter().map(|mr| mr.result).collect()
+                };
                 results = self.boost_results_with_session(results, session_id, false);
             }
         }
@@ -1265,6 +1324,15 @@ impl McpHandler {
             McpError::invalid_params("Missing required parameter: path", None)
         })?;
 
+        // Validate absolute path
+        let path_obj = std::path::Path::new(path);
+        if !path_obj.is_absolute() {
+            return Err(McpError::invalid_params(
+                format!("Path must be absolute. Got relative path: '{}'. Use absolute paths like /Users/name/project/src/file.rs", path),
+                None
+            ));
+        }
+
         let start_line = args.get("start_line").and_then(|v| v.as_u64()).map(|v| v as u32);
         let end_line = args.get("end_line").and_then(|v| v.as_u64()).map(|v| v as u32);
 
@@ -1289,15 +1357,26 @@ impl McpHandler {
     async fn handle_list_files(&self, args: &Value) -> Result<Value, McpError> {
         let pattern = args.get("pattern").and_then(|v| v.as_str());
 
-        let files = self
-            .search_engine
-            .list_files(&self.index_name, pattern)
-            .await
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        // Get all indexes to list files from
+        let indexes = self.get_search_indexes().await?;
+
+        let mut all_files = Vec::new();
+        for index_name in &indexes {
+            let files = self
+                .search_engine
+                .list_files(index_name, pattern)
+                .await
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            all_files.extend(files);
+        }
+
+        // Remove duplicates and sort
+        all_files.sort();
+        all_files.dedup();
 
         Ok(json!({
-            "files": files,
-            "count": files.len()
+            "files": all_files,
+            "count": all_files.len()
         }))
     }
 
@@ -1652,7 +1731,7 @@ impl McpHandler {
         };
 
         let index_name = if include_code {
-            Some(self.index_name.as_str())
+            self.index_name.as_deref()
         } else {
             None
         };
@@ -1703,7 +1782,7 @@ impl McpHandler {
         };
 
         let index_name = if include_code {
-            Some(self.index_name.as_str())
+            self.index_name.as_deref()
         } else {
             None
         };
@@ -1896,11 +1975,16 @@ impl McpHandler {
             .and_then(|v| v.as_str())
             .unwrap_or("./docs");
 
+        // Get index name from args or use configured default
         let index = args
             .get("index")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
-            .unwrap_or_else(|| self.index_name.clone());
+            .or_else(|| self.index_name.clone())
+            .ok_or_else(|| McpError::invalid_params(
+                "Index name required for generate_docs. Provide 'index' parameter or start server with --index.",
+                None,
+            ))?;
 
         let sections: Option<Vec<String>> = args
             .get("sections")
@@ -1953,14 +2037,17 @@ impl McpHandler {
         let file = args.get("file").and_then(|v| v.as_str());
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
 
-        let symbol_index = SymbolIndex::new(self.config.clone(), &self.index_name)
+        // Symbol operations require a specific index
+        let index_name = self.get_single_index()?;
+
+        let symbol_index = SymbolIndex::new(self.config.clone(), index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         let mut query = SymbolQuery::new().name(name);
 
         if let Some(kind) = kind_str {
-            if let Some(symbol_kind) = SymbolKind::from_str(kind) {
+            if let Some(symbol_kind) = SymbolKind::parse(kind) {
                 query = query.kind(symbol_kind);
             }
         }
@@ -2013,7 +2100,7 @@ impl McpHandler {
             .and_then(|v| v.as_str())
             .ok_or_else(|| McpError::invalid_params("Missing required parameter: direction", None))?;
 
-        let direction = CallDirection::from_str(direction_str)
+        let direction = CallDirection::parse(direction_str)
             .ok_or_else(|| McpError::invalid_params(
                 format!("Invalid direction '{}'. Must be 'callers', 'callees', or 'both'", direction_str),
                 None
@@ -2021,7 +2108,8 @@ impl McpHandler {
 
         let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
 
-        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+        let index_name = self.get_single_index()?;
+        let store = SymbolStore::new(self.config.clone(), index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2116,7 +2204,8 @@ impl McpHandler {
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
 
-        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+        let index_name = self.get_single_index()?;
+        let store = SymbolStore::new(self.config.clone(), index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2157,7 +2246,8 @@ impl McpHandler {
             .and_then(|v| v.as_str())
             .ok_or_else(|| McpError::invalid_params("Missing required parameter: symbol", None))?;
 
-        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+        let index_name = self.get_single_index()?;
+        let store = SymbolStore::new(self.config.clone(), index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2215,7 +2305,8 @@ impl McpHandler {
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
 
-        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+        let index_name = self.get_single_index()?;
+        let store = SymbolStore::new(self.config.clone(), index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2258,7 +2349,8 @@ impl McpHandler {
 
         let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(3) as u32;
 
-        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+        let index_name = self.get_single_index()?;
+        let store = SymbolStore::new(self.config.clone(), index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2312,7 +2404,8 @@ impl McpHandler {
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         if include_impact {
-            let impact = analyze_diff_impact(&self.config, &self.index_name, &diff)
+            let index_name = self.get_single_index()?;
+            let impact = analyze_diff_impact(&self.config, index_name, &diff)
                 .await
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2423,7 +2516,8 @@ impl McpHandler {
             ));
         }
 
-        let impact = analyze_file_impact(&self.config, &self.index_name, file)
+        let index_name = self.get_single_index()?;
+        let impact = analyze_file_impact(&self.config, index_name, file)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2441,7 +2535,7 @@ impl McpHandler {
         let direction = args
             .get("direction")
             .and_then(|v| v.as_str())
-            .and_then(TypeHierarchyDirection::from_str)
+            .and_then(TypeHierarchyDirection::parse)
             .unwrap_or(TypeHierarchyDirection::Both);
 
         let depth = args
@@ -2450,7 +2544,8 @@ impl McpHandler {
             .map(|d| d as u32)
             .unwrap_or(3);
 
-        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+        let index_name = self.get_single_index()?;
+        let store = SymbolStore::new(self.config.clone(), index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2476,7 +2571,8 @@ impl McpHandler {
             .map(|l| l as usize)
             .unwrap_or(50);
 
-        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+        let index_name = self.get_single_index()?;
+        let store = SymbolStore::new(self.config.clone(), index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2504,7 +2600,8 @@ impl McpHandler {
             .map(|l| l as usize)
             .unwrap_or(50);
 
-        let store = SymbolStore::new(self.config.clone(), &self.index_name)
+        let index_name = self.get_single_index()?;
+        let store = SymbolStore::new(self.config.clone(), index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 

@@ -200,12 +200,12 @@ fn test_symbol_kind_string_conversion() {
     assert_eq!(SymbolKind::Trait.as_str(), "trait");
     assert_eq!(SymbolKind::Interface.as_str(), "interface");
 
-    // Test from_str (case insensitive due to to_lowercase())
-    assert_eq!(SymbolKind::from_str("function"), Some(SymbolKind::Function));
-    assert_eq!(SymbolKind::from_str("fn"), Some(SymbolKind::Function));
-    assert_eq!(SymbolKind::from_str("class"), Some(SymbolKind::Class));
-    assert_eq!(SymbolKind::from_str("STRUCT"), Some(SymbolKind::Struct)); // case insensitive
-    assert_eq!(SymbolKind::from_str("unknown"), None);
+    // Test parse (case insensitive due to to_lowercase())
+    assert_eq!(SymbolKind::parse("function"), Some(SymbolKind::Function));
+    assert_eq!(SymbolKind::parse("fn"), Some(SymbolKind::Function));
+    assert_eq!(SymbolKind::parse("class"), Some(SymbolKind::Class));
+    assert_eq!(SymbolKind::parse("STRUCT"), Some(SymbolKind::Struct)); // case insensitive
+    assert_eq!(SymbolKind::parse("unknown"), None);
 }
 
 #[test]

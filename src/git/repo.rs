@@ -94,7 +94,7 @@ impl GitRepo {
         // Handle HEAD
         if reference == "HEAD" {
             let head = self.repo.head()?;
-            return Ok(head.target().context("HEAD has no target")?);
+            return head.target().context("HEAD has no target");
         }
 
         // Try as a commit SHA

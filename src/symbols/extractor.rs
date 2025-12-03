@@ -264,8 +264,10 @@ impl SymbolExtractor {
             }
 
             // Store the implementation relationship
-            let mut relations = SymbolRelations::default();
-            relations.implements = vec![trait_name.clone()];
+            let relations = SymbolRelations {
+                implements: vec![trait_name.clone()],
+                ..Default::default()
+            };
 
             return Some(Symbol {
                 name: format!("{} for {}", trait_name, type_name),
@@ -342,7 +344,7 @@ impl SymbolExtractor {
 
         // Strip trailing whitespace and punctuation
         result
-            .trim_end_matches(|c: char| c == '{' || c == ' ' || c == '\t')
+            .trim_end_matches(['{', ' ', '\t'])
             .to_string()
     }
 
@@ -422,12 +424,12 @@ impl SymbolExtractor {
     }
 
     fn extract_rust_visibility<'a>(&self, line: &'a str) -> (Visibility, &'a str) {
-        if line.starts_with("pub(crate) ") {
-            (Visibility::Crate, &line[11..])
-        } else if line.starts_with("pub(super) ") {
-            (Visibility::Internal, &line[11..])
-        } else if line.starts_with("pub ") {
-            (Visibility::Public, &line[4..])
+        if let Some(rest) = line.strip_prefix("pub(crate) ") {
+            (Visibility::Crate, rest)
+        } else if let Some(rest) = line.strip_prefix("pub(super) ") {
+            (Visibility::Internal, rest)
+        } else if let Some(rest) = line.strip_prefix("pub ") {
+            (Visibility::Public, rest)
         } else {
             (Visibility::Private, line)
         }
@@ -598,8 +600,8 @@ impl SymbolExtractor {
     }
 
     fn parse_ts_function(&self, line: &str, file_path: &str, line_num: u32) -> Option<Symbol> {
-        let (visibility, rest) = if line.starts_with("export ") {
-            (Visibility::Public, &line[7..])
+        let (visibility, rest) = if let Some(rest) = line.strip_prefix("export ") {
+            (Visibility::Public, rest)
         } else {
             (Visibility::Private, line)
         };
@@ -636,8 +638,8 @@ impl SymbolExtractor {
     }
 
     fn parse_ts_arrow_fn(&self, line: &str, file_path: &str, line_num: u32) -> Option<Symbol> {
-        let (visibility, rest) = if line.starts_with("export ") {
-            (Visibility::Public, &line[7..])
+        let (visibility, rest) = if let Some(rest) = line.strip_prefix("export ") {
+            (Visibility::Public, rest)
         } else {
             (Visibility::Private, line)
         };
@@ -675,8 +677,8 @@ impl SymbolExtractor {
     }
 
     fn parse_ts_class(&self, line: &str, file_path: &str, line_num: u32) -> Option<Symbol> {
-        let (visibility, rest) = if line.starts_with("export ") {
-            (Visibility::Public, &line[7..])
+        let (visibility, rest) = if let Some(rest) = line.strip_prefix("export ") {
+            (Visibility::Public, rest)
         } else {
             (Visibility::Private, line)
         };
@@ -699,7 +701,7 @@ impl SymbolExtractor {
         if let Some(extends_idx) = rest.to_lowercase().find(" extends ") {
             let after_extends = &rest[extends_idx + 9..];
             let end_idx = after_extends
-                .find(|c: char| c == ' ' || c == '{' || c == '<')
+                .find([' ', '{', '<'])
                 .unwrap_or(after_extends.len());
             let parent_class = after_extends[..end_idx].trim();
             if !parent_class.is_empty() {
@@ -746,8 +748,8 @@ impl SymbolExtractor {
     }
 
     fn parse_ts_interface(&self, line: &str, file_path: &str, line_num: u32) -> Option<Symbol> {
-        let (visibility, rest) = if line.starts_with("export ") {
-            (Visibility::Public, &line[7..])
+        let (visibility, rest) = if let Some(rest) = line.strip_prefix("export ") {
+            (Visibility::Public, rest)
         } else {
             (Visibility::Private, line)
         };
@@ -805,8 +807,8 @@ impl SymbolExtractor {
     }
 
     fn parse_ts_type(&self, line: &str, file_path: &str, line_num: u32) -> Option<Symbol> {
-        let (visibility, rest) = if line.starts_with("export ") {
-            (Visibility::Public, &line[7..])
+        let (visibility, rest) = if let Some(rest) = line.strip_prefix("export ") {
+            (Visibility::Public, rest)
         } else {
             (Visibility::Private, line)
         };
@@ -1103,12 +1105,12 @@ impl SymbolExtractor {
     }
 
     fn extract_java_visibility<'a>(&self, line: &'a str) -> (Visibility, &'a str) {
-        if line.starts_with("public ") {
-            (Visibility::Public, &line[7..])
-        } else if line.starts_with("private ") {
-            (Visibility::Private, &line[8..])
-        } else if line.starts_with("protected ") {
-            (Visibility::Protected, &line[10..])
+        if let Some(rest) = line.strip_prefix("public ") {
+            (Visibility::Public, rest)
+        } else if let Some(rest) = line.strip_prefix("private ") {
+            (Visibility::Private, rest)
+        } else if let Some(rest) = line.strip_prefix("protected ") {
+            (Visibility::Protected, rest)
         } else {
             (Visibility::Internal, line)
         }
@@ -1157,7 +1159,7 @@ impl SymbolExtractor {
 
     fn extract_signature(&self, line: &str) -> String {
         // Clean up the signature by removing trailing {
-        let trimmed = line.trim_end_matches(|c| c == '{' || c == ' ');
+        let trimmed = line.trim_end_matches(['{', ' ']);
         trimmed.to_string()
     }
 }

@@ -110,19 +110,15 @@ fn test_is_embeddings_not_configured_default() {
 #[test]
 fn test_config_save_and_load() {
     let dir = tempdir().unwrap();
-    let original_dir = std::env::current_dir().unwrap();
+    let config_path = dir.path().join("indexer.toml");
 
-    // Change to temp directory
-    std::env::set_current_dir(&dir).unwrap();
-
-    // Create and save config
+    // Create and save config to specific path
     let mut config = Config::default();
     config.embedding.model = "test-model".to_string();
     config.embedding.api_base = Some("http://test:1234".to_string());
-    config.save().unwrap();
+    config.save_to(config_path.clone()).unwrap();
 
     // Verify file was created
-    let config_path = dir.path().join("indexer.toml");
     assert!(config_path.exists());
 
     // Load the config
@@ -132,9 +128,6 @@ fn test_config_save_and_load() {
         loaded.embedding.api_base,
         Some("http://test:1234".to_string())
     );
-
-    // Restore original directory
-    std::env::set_current_dir(original_dir).unwrap();
 }
 
 #[test]

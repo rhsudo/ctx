@@ -160,9 +160,9 @@ pub enum Commands {
         #[arg(short, long)]
         quiet: bool,
 
-        /// Output path for configuration file
-        #[arg(short, long, default_value = "indexer.toml")]
-        output: PathBuf,
+        /// Output path for configuration file (defaults to ~/.indexer.toml)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
     },
 
     /// Ask a question about the codebase and get an AI-generated answer

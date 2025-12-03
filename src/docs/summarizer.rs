@@ -12,8 +12,10 @@ use async_openai::types::{
     ChatCompletionRequestUserMessageArgs, CreateChatCompletionRequestArgs,
 };
 use async_openai::Client;
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::io::Write;
 
 use crate::config::Config;
 
@@ -121,6 +123,38 @@ impl DocsSummarizer {
         let overview = self.generate_overview(collection_name, &section_summaries).await?;
 
         // Build table of contents
+        let toc = self.build_toc(&section_summaries);
+
+        Ok(DocsSummary {
+            name: collection_name.to_string(),
+            overview,
+            sections: section_summaries,
+            toc,
+        })
+    }
+
+    /// Generate a comprehensive summary with streaming output for the overview
+    pub async fn summarize_streaming(&self, collection_name: &str, writer: &mut dyn Write) -> Result<DocsSummary> {
+        let all_results = self
+            .search_engine
+            .search(collection_name, "*", 1000)
+            .await?;
+
+        if all_results.is_empty() {
+            anyhow::bail!("No documentation found in collection '{}'", collection_name);
+        }
+
+        let sections = self.group_by_section(&all_results);
+
+        let mut section_summaries = Vec::new();
+        for (section_name, section_content) in &sections {
+            let summary = self.summarize_section(section_name, section_content).await?;
+            section_summaries.push(summary);
+        }
+
+        // Stream the overview generation
+        let overview = self.generate_overview_streaming(collection_name, &section_summaries, writer).await?;
+
         let toc = self.build_toc(&section_summaries);
 
         Ok(DocsSummary {
@@ -263,6 +297,75 @@ impl DocsSummarizer {
             .unwrap_or_else(|| format!("Documentation for {}.", name));
 
         Ok(overview)
+    }
+
+    /// Generate overall documentation summary with streaming output
+    async fn generate_overview_streaming(
+        &self,
+        name: &str,
+        sections: &[SectionSummary],
+        writer: &mut dyn Write,
+    ) -> Result<String> {
+        let sections_overview: String = sections
+            .iter()
+            .map(|s| format!("- **{}**: {}", s.title, s.summary))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let chat_config = self.config.chat.as_ref().unwrap();
+
+        let system_message = ChatCompletionRequestSystemMessageArgs::default()
+            .content(
+                "You are a technical documentation summarizer. \
+                 Create a high-level overview that helps developers quickly understand \
+                 what this library/tool does and its main capabilities.",
+            )
+            .build()?;
+
+        let user_message = ChatCompletionRequestUserMessageArgs::default()
+            .content(format!(
+                "Create a comprehensive overview for the '{}' documentation based on these section summaries:\n\n{}\n\n\
+                 Provide a 3-4 paragraph overview suitable for developers encountering this library for the first time.",
+                name, sections_overview
+            ))
+            .build()?;
+
+        let request = CreateChatCompletionRequestArgs::default()
+            .model(&chat_config.model)
+            .messages(vec![
+                ChatCompletionRequestMessage::System(system_message),
+                ChatCompletionRequestMessage::User(user_message),
+            ])
+            .temperature(0.3)
+            .stream(true)
+            .build()?;
+
+        let mut stream = self.llm_client.chat().create_stream(request).await?;
+        let mut full_overview = String::new();
+
+        while let Some(result) = stream.next().await {
+            match result {
+                Ok(response) => {
+                    for choice in response.choices {
+                        if let Some(content) = choice.delta.content {
+                            full_overview.push_str(&content);
+                            let _ = writer.write_all(content.as_bytes());
+                            let _ = writer.flush();
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Stream error: {}", e);
+                    break;
+                }
+            }
+        }
+
+        if full_overview.is_empty() {
+            full_overview = format!("Documentation for {}.", name);
+        }
+
+        Ok(full_overview)
     }
 
     /// Build table of contents from section summaries

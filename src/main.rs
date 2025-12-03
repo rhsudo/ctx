@@ -3,7 +3,7 @@ use clap::Parser;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 use indexer::cli::{Cli, Commands, ConfigAction, DocsAction, PipelineType, SessionAction};
-use indexer::config::{Config, InitOptions};
+use indexer::config::{home_config_path, Config, InitOptions};
 use indexer::debug::DebugEngine;
 use indexer::docs::{DocsCrawler, DocsIndexingPipeline, DocsSearchEngine, DocsSummarizer, format_docs_results};
 use indexer::eval::{EvalSample, EvalSet, RagasEvaluator};
@@ -13,7 +13,7 @@ use indexer::mcp::McpServer;
 use indexer::search::{format_results, ReasoningPipeline, SearchEngine};
 use indexer::symbols::{SymbolIndex, SymbolKind, SymbolQuery};
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -138,14 +138,8 @@ async fn main() -> Result<()> {
             port,
             index,
         } => {
-            let index_name = index.unwrap_or_else(|| {
-                std::env::current_dir()
-                    .ok()
-                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
-                    .unwrap_or_else(|| "default".to_string())
-            });
-
-            let server = McpServer::new(config.clone(), index_name);
+            // index is Option<String> - when None, server will search all indexes
+            let server = McpServer::new(config.clone(), index);
 
             // Determine transport (default to stdio)
             if sse {
@@ -300,11 +294,17 @@ async fn main() -> Result<()> {
             quiet,
             output,
         } => {
+            // Determine output path (default to ~/.indexer.toml)
+            let output_path = output.unwrap_or_else(|| {
+                home_config_path().unwrap_or_else(|| PathBuf::from("indexer.toml"))
+            });
+
             println!("🚀 Initializing indexer configuration\n");
+            println!("   Config will be saved to: {}\n", output_path.display());
 
             // Start with defaults or existing config at output path
-            let mut config = if output.exists() {
-                Config::load(Some(&output)).unwrap_or_default()
+            let mut config = if output_path.exists() {
+                Config::load(Some(&output_path)).unwrap_or_default()
             } else {
                 Config::default()
             };
@@ -324,15 +324,14 @@ async fn main() -> Result<()> {
             // Apply CLI and env var overrides
             config.apply_init_options(&options);
 
-            // Check if embeddings are configured after applying options
-            if !config.is_embeddings_configured() {
-                if quiet {
-                    anyhow::bail!(
-                        "Embedding configuration required. Provide --embedding-api-base or set INDEXER_EMBEDDING_API_BASE environment variable."
-                    );
-                }
-                // Prompt for embeddings config
+            // Always prompt for embeddings config in interactive mode
+            // (CLI args already applied above, prompt lets user confirm/change)
+            if !quiet {
                 config.prompt_embeddings_config()?;
+            } else if !config.is_embeddings_configured() {
+                anyhow::bail!(
+                    "Embedding configuration required. Provide --embedding-api-base or set INDEXER_EMBEDDING_API_BASE environment variable."
+                );
             }
 
             // Detect vector size from the embedding API
@@ -349,7 +348,7 @@ async fn main() -> Result<()> {
             }
 
             // Save to output path
-            config.save_to(output)?;
+            config.save_to(output_path)?;
 
             println!("\n✓ Configuration initialized successfully!");
         }
@@ -562,12 +561,23 @@ async fn main() -> Result<()> {
                     index_name,
                 )?;
 
-                let answer = pipeline.reason(&question, use_hyde, use_expand, limit).await?;
-
                 if json {
+                    let answer = pipeline.reason(&question, use_hyde, use_expand, limit).await?;
                     println!("{}", serde_json::to_string_pretty(&answer)?);
                 } else {
-                    print_reasoning_answer(&answer);
+                    // Stream the answer to stdout
+                    eprintln!("{}", "═".repeat(60));
+                    eprintln!(" Answer ");
+                    eprintln!("{}\n", "═".repeat(60));
+
+                    let mut stdout = std::io::stdout();
+                    let answer = pipeline
+                        .reason_streaming(&question, use_hyde, use_expand, limit, &mut stdout)
+                        .await?;
+
+                    // Print context after streaming completes
+                    println!("\n");
+                    print_reasoning_context(&answer);
                 }
             }
         }
@@ -626,14 +636,25 @@ async fn main() -> Result<()> {
                 index_name,
             )?;
 
-            let analysis = debug_engine
-                .analyze(&desc, error_text.as_deref())
-                .await?;
-
             if json {
+                let analysis = debug_engine
+                    .analyze(&desc, error_text.as_deref())
+                    .await?;
                 println!("{}", serde_json::to_string_pretty(&analysis)?);
             } else {
-                print_debug_analysis(&analysis);
+                // Stream the analysis to stdout
+                eprintln!("{}", "═".repeat(60));
+                eprintln!(" Debug Analysis ");
+                eprintln!("{}\n", "═".repeat(60));
+
+                let mut stdout = std::io::stdout();
+                let analysis = debug_engine
+                    .analyze_streaming(&desc, error_text.as_deref(), &mut stdout)
+                    .await?;
+
+                // Print structured summary after streaming
+                println!("\n");
+                print_debug_summary(&analysis);
             }
         }
 
@@ -686,20 +707,37 @@ async fn main() -> Result<()> {
                 index_names,
             )?;
 
-            let analysis = if stdin {
-                let mut buffer = String::new();
-                io::stdin().read_to_string(&mut buffer)?;
-                engine.analyze_content(&buffer, "stdin").await?
-            } else if let Some(log_path) = path {
-                engine.analyze_path(&log_path).await?
-            } else {
-                anyhow::bail!("Either --stdin or a path must be provided");
-            };
-
             if json {
+                let analysis = if stdin {
+                    let mut buffer = String::new();
+                    io::stdin().read_to_string(&mut buffer)?;
+                    engine.analyze_content(&buffer, "stdin").await?
+                } else if let Some(log_path) = path {
+                    engine.analyze_path(&log_path).await?
+                } else {
+                    anyhow::bail!("Either --stdin or a path must be provided");
+                };
                 println!("{}", serde_json::to_string_pretty(&analysis)?);
             } else {
-                print_log_analysis(&analysis);
+                // Stream the analysis to stdout
+                eprintln!("{}", "═".repeat(60));
+                eprintln!(" Log Analysis ");
+                eprintln!("{}\n", "═".repeat(60));
+
+                let mut stdout = std::io::stdout();
+                let analysis = if stdin {
+                    let mut buffer = String::new();
+                    io::stdin().read_to_string(&mut buffer)?;
+                    engine.analyze_content_streaming(&buffer, "stdin", &mut stdout).await?
+                } else if let Some(log_path) = path {
+                    engine.analyze_path_streaming(&log_path, &mut stdout).await?
+                } else {
+                    anyhow::bail!("Either --stdin or a path must be provided");
+                };
+
+                // Print structured summary after streaming
+                println!("\n");
+                print_log_summary(&analysis);
             }
         }
 
@@ -1085,23 +1123,31 @@ async fn main() -> Result<()> {
                         );
                     }
 
-                    if !json {
-                        eprintln!("📝 Generating summary for '{}'...\n", collection);
-                    }
-
                     let summarizer = DocsSummarizer::new(config.clone()).await?;
-                    let summary = summarizer.summarize(&collection).await?;
 
                     if json {
+                        let summary = summarizer.summarize(&collection).await?;
                         println!("{}", serde_json::to_string_pretty(&summary)?);
-                    } else {
-                        print_docs_summary(&summary);
-                    }
 
-                    if let Some(output_path) = output {
-                        let content = summary.to_markdown();
-                        std::fs::write(&output_path, content)?;
-                        if !json {
+                        if let Some(output_path) = output {
+                            let content = summary.to_markdown();
+                            std::fs::write(&output_path, content)?;
+                        }
+                    } else {
+                        eprintln!("{}", "═".repeat(60));
+                        eprintln!(" Documentation Summary: {} ", collection);
+                        eprintln!("{}\n", "═".repeat(60));
+
+                        let mut stdout = std::io::stdout();
+                        let summary = summarizer.summarize_streaming(&collection, &mut stdout).await?;
+
+                        // Print summary metadata after streaming
+                        println!("\n");
+                        print_docs_summary_meta(&summary);
+
+                        if let Some(output_path) = output {
+                            let content = summary.to_markdown();
+                            std::fs::write(&output_path, content)?;
                             eprintln!("\n✓ Summary saved to {}", output_path.display());
                         }
                     }
@@ -1937,17 +1983,9 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// Print debug analysis in a human-readable format
-fn print_debug_analysis(analysis: &indexer::debug::DebugAnalysis) {
+/// Print debug analysis summary without the main text (for streaming mode)
+fn print_debug_summary(analysis: &indexer::debug::DebugAnalysis) {
     use colored::Colorize;
-
-    println!("{}", "═".repeat(60).bright_blue());
-    println!("{}", " Debug Analysis ".bright_blue().bold());
-    println!("{}", "═".repeat(60).bright_blue());
-
-    // Summary
-    println!("\n{}", "Summary".bold().underline());
-    println!("{}", analysis.summary);
 
     // Parsed error info
     println!("\n{}", "Error Type".bold().underline());
@@ -2016,25 +2054,15 @@ fn print_debug_analysis(analysis: &indexer::debug::DebugAnalysis) {
             println!("• {}", file);
         }
     }
-
-    println!("\n{}", "═".repeat(60).bright_blue());
 }
 
-/// Print log analysis in a human-readable format
-fn print_log_analysis(analysis: &indexer::logs::LogAnalysis) {
+/// Print log analysis summary info after streaming (without the analysis text)
+fn print_log_summary(analysis: &indexer::logs::LogAnalysis) {
     use colored::Colorize;
-
-    println!("{}", "═".repeat(60).bright_blue());
-    println!("{}", " Log Analysis ".bright_blue().bold());
-    println!("{}", "═".repeat(60).bright_blue());
-
-    // Summary
-    println!("\n{}", "Summary".bold().underline());
-    println!("{}", analysis.summary);
 
     // Timeline
     if !analysis.timeline.is_empty() {
-        println!("\n{}", "Timeline".bold().underline());
+        println!("{}", "Timeline".bold().underline());
         for event in analysis.timeline.iter().take(15) {
             let ts_str = event.timestamp
                 .map(|ts| ts.format("%H:%M:%S%.3f").to_string())
@@ -2176,16 +2204,9 @@ fn print_eval_results(results: &[indexer::eval::EvalResult], aggregate: &indexer
     println!("\n{}", "═".repeat(60).bright_blue());
 }
 
-/// Print reasoning answer in a human-readable format
-fn print_reasoning_answer(answer: &indexer::search::ReasoningAnswer) {
+/// Print reasoning context (sources, sub-questions, HyDE info) without the answer
+fn print_reasoning_context(answer: &indexer::search::ReasoningAnswer) {
     use colored::Colorize;
-
-    println!("{}", "═".repeat(60).bright_blue());
-    println!("{}", " Answer ".bright_blue().bold());
-    println!("{}", "═".repeat(60).bright_blue());
-
-    // Answer
-    println!("\n{}", answer.answer);
 
     // Sub-questions (if any)
     if !answer.sub_questions.is_empty() {
@@ -2221,8 +2242,6 @@ fn print_reasoning_answer(answer: &indexer::search::ReasoningAnswer) {
             println!("   ... and {} more sources", answer.context.len() - 5);
         }
     }
-
-    println!("\n{}", "═".repeat(60).bright_blue());
 }
 
 /// Ensure embeddings are configured, prompting the user if necessary
@@ -2458,25 +2477,13 @@ fn extract_domain_name(url: &str) -> String {
 }
 
 /// Print documentation summary in a human-readable format
-fn print_docs_summary(summary: &indexer::docs::DocsSummary) {
+/// Print docs summary metadata after streaming (without the overview text)
+fn print_docs_summary_meta(summary: &indexer::docs::DocsSummary) {
     use colored::Colorize;
-
-    println!("{}", "═".repeat(60).bright_blue());
-    println!(
-        "{}",
-        format!(" {} Documentation Summary ", summary.name)
-            .bright_blue()
-            .bold()
-    );
-    println!("{}", "═".repeat(60).bright_blue());
-
-    // Overview
-    println!("\n{}", "Overview".bold().underline());
-    println!("{}", summary.overview);
 
     // Table of Contents
     if !summary.toc.is_empty() {
-        println!("\n{}", "Contents".bold().underline());
+        println!("{}", "Contents".bold().underline());
         for entry in &summary.toc {
             let indent = "  ".repeat((entry.level - 1) as usize);
             println!("{}• {}", indent, entry.title);
@@ -2805,10 +2812,10 @@ fn print_file_impact_analysis(impact: &indexer::git::FileImpactAnalysis) {
     };
 
     println!(
-        "\n{}: {} ({})",
+        "\n{}: {} ({:.0}%)",
         "Risk Level".bold(),
         impact.risk_level.as_str().to_uppercase().color(risk_color),
-        format!("{:.0}%", impact.overall_impact_score * 100.0)
+        impact.overall_impact_score * 100.0
     );
     println!("{}: {}", "Total Affected Files".bold(), impact.total_affected_files);
 

@@ -825,8 +825,9 @@ impl Config {
             }
         }
 
-        // Try default locations
+        // Try default locations (home config first, then local, then XDG)
         let default_paths = [
+            home_config_path(),
             Some(PathBuf::from("indexer.toml")),
             Some(PathBuf::from(".indexer.toml")),
             dirs_config_path(),
@@ -976,9 +977,11 @@ impl Config {
         Ok(())
     }
 
-    /// Save configuration to indexer.toml in the current directory
+    /// Save configuration to ~/.indexer.toml (the default global location)
     pub fn save(&self) -> Result<PathBuf> {
-        self.save_to(PathBuf::from("indexer.toml"))
+        let path = home_config_path()
+            .unwrap_or_else(|| PathBuf::from("indexer.toml"));
+        self.save_to(path)
     }
 
     /// Save configuration to a specified path
@@ -1182,6 +1185,12 @@ pub struct InitOptions {
     pub chat_api_key: Option<String>,
 }
 
+/// Returns the default config path: ~/.indexer.toml
+pub fn home_config_path() -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join(".indexer.toml"))
+}
+
+/// Returns the legacy XDG config path: ~/.config/indexer/config.toml
 fn dirs_config_path() -> Option<PathBuf> {
     dirs::config_dir().map(|p| p.join("indexer").join("config.toml"))
 }
@@ -1189,6 +1198,21 @@ fn dirs_config_path() -> Option<PathBuf> {
 // Re-export dirs for config path detection
 mod dirs {
     use std::path::PathBuf;
+
+    pub fn home_dir() -> Option<PathBuf> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            std::env::var_os("HOME").map(PathBuf::from)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            std::env::var_os("USERPROFILE").map(PathBuf::from)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        {
+            None
+        }
+    }
 
     pub fn config_dir() -> Option<PathBuf> {
         #[cfg(target_os = "macos")]

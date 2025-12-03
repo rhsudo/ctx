@@ -17,8 +17,10 @@ use async_openai::{
     },
     Client,
 };
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -326,6 +328,216 @@ impl DebugEngine {
             .unwrap_or_else(|| "Unable to analyze the issue.".to_string());
 
         self.parse_analysis_response(&answer, all_references, related_files, parsed_error)
+    }
+
+    /// Analyze an issue with streaming output for the final synthesis
+    pub async fn analyze_streaming(
+        &self,
+        description: &str,
+        error_text: Option<&str>,
+        writer: &mut dyn Write,
+    ) -> Result<DebugAnalysis> {
+        self.analyze_streaming_with_session(description, error_text, None, writer).await
+    }
+
+    /// Analyze an issue with streaming output and optional session context
+    pub async fn analyze_streaming_with_session(
+        &self,
+        description: &str,
+        error_text: Option<&str>,
+        session_context: Option<&str>,
+        writer: &mut dyn Write,
+    ) -> Result<DebugAnalysis> {
+        let input_to_parse = error_text.unwrap_or(description);
+        let parsed_error = self.error_parser.parse(input_to_parse);
+
+        let user_message = self.build_user_message_with_session(
+            description,
+            error_text,
+            &parsed_error,
+            session_context,
+        );
+
+        let mut messages: Vec<ChatCompletionRequestMessage> = vec![
+            ChatCompletionRequestSystemMessageArgs::default()
+                .content(DEBUG_SYSTEM_PROMPT)
+                .build()?
+                .into(),
+            ChatCompletionRequestUserMessageArgs::default()
+                .content(user_message)
+                .build()?
+                .into(),
+        ];
+
+        let tools = vec![self.create_search_tool()?, self.create_get_file_tool()?];
+        let mut all_references: Vec<CodeReference> = Vec::new();
+        let mut related_files: Vec<String> = Vec::new();
+        let mut iterations = 0;
+
+        // Agentic loop: let the LLM search and analyze (tool calls are not streamed)
+        loop {
+            if iterations >= self.config.max_iterations {
+                tracing::debug!(
+                    "Reached maximum iterations ({}), synthesizing answer with streaming",
+                    self.config.max_iterations
+                );
+                break;
+            }
+
+            let request = CreateChatCompletionRequestArgs::default()
+                .model(&self.config.model)
+                .messages(messages.clone())
+                .tools(tools.clone())
+                .build()?;
+
+            let response = self
+                .client
+                .chat()
+                .create(request)
+                .await
+                .context("Failed to call chat completion API")?;
+
+            let choice = response
+                .choices
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("No response from chat model"))?;
+
+            if let Some(tool_calls) = choice.message.tool_calls {
+                for tool_call in tool_calls {
+                    let args: Value =
+                        serde_json::from_str(&tool_call.function.arguments).unwrap_or_default();
+
+                    let result = match tool_call.function.name.as_str() {
+                        "search_code" => {
+                            let query = args
+                                .get("query")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default();
+                            let limit = args
+                                .get("limit")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(5) as usize;
+
+                            tracing::debug!("Debug search: \"{}\"", query);
+
+                            let mut context = QueryContext::for_debug();
+                            context.query_type = classify_query_type(query);
+                            let results = self
+                                .search_engine
+                                .search_with_context(&self.index_name, query, limit, &context)
+                                .await?;
+
+                            for result in &results {
+                                all_references.push(CodeReference::from(result.clone()));
+                                if !related_files.contains(&result.file_path) {
+                                    related_files.push(result.file_path.clone());
+                                }
+                            }
+
+                            self.format_search_results(&results)
+                        }
+                        "get_file" => {
+                            let path = args
+                                .get("path")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default();
+
+                            tracing::debug!("Debug get_file: \"{}\"", path);
+
+                            match self.search_engine.get_file(path, None, None).await {
+                                Ok(file_content) => {
+                                    if !related_files.contains(&path.to_string()) {
+                                        related_files.push(path.to_string());
+                                    }
+                                    format!("File: {}\n\n{}", path, file_content.content)
+                                }
+                                Err(e) => format!("Error reading file: {}", e),
+                            }
+                        }
+                        _ => "Unknown tool".to_string(),
+                    };
+
+                    messages.push(
+                        ChatCompletionRequestAssistantMessageArgs::default()
+                            .tool_calls(vec![tool_call.clone()])
+                            .build()?
+                            .into(),
+                    );
+
+                    messages.push(ChatCompletionRequestMessage::Tool(
+                        async_openai::types::ChatCompletionRequestToolMessageArgs::default()
+                            .tool_call_id(tool_call.id)
+                            .content(result)
+                            .build()?,
+                    ));
+                }
+                iterations += 1;
+            } else {
+                // Model finished - stream the final response
+                let answer = choice
+                    .message
+                    .content
+                    .unwrap_or_else(|| "Unable to analyze the issue.".to_string());
+
+                // Print the answer to writer
+                let _ = writer.write_all(answer.as_bytes());
+                let _ = writer.flush();
+
+                return self.parse_analysis_response(
+                    &answer,
+                    all_references,
+                    related_files,
+                    parsed_error,
+                );
+            }
+        }
+
+        // If we hit max iterations, stream the final analysis
+        messages.push(
+            ChatCompletionRequestUserMessageArgs::default()
+                .content(
+                    "Based on your investigation, please provide your final analysis now with:\n\
+                     1. A one-line summary\n\
+                     2. Likely causes (ranked by confidence)\n\
+                     3. Investigation steps",
+                )
+                .build()?
+                .into(),
+        );
+
+        let final_request = CreateChatCompletionRequestArgs::default()
+            .model(&self.config.model)
+            .messages(messages)
+            .stream(true)
+            .build()?;
+
+        let mut stream = self.client.chat().create_stream(final_request).await?;
+        let mut full_answer = String::new();
+
+        while let Some(result) = stream.next().await {
+            match result {
+                Ok(response) => {
+                    for choice in response.choices {
+                        if let Some(content) = choice.delta.content {
+                            full_answer.push_str(&content);
+                            let _ = writer.write_all(content.as_bytes());
+                            let _ = writer.flush();
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Stream error: {}", e);
+                    break;
+                }
+            }
+        }
+
+        if full_answer.is_empty() {
+            full_answer = "Unable to analyze the issue.".to_string();
+        }
+
+        self.parse_analysis_response(&full_answer, all_references, related_files, parsed_error)
     }
 
     #[allow(dead_code)]

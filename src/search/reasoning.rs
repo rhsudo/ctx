@@ -14,7 +14,9 @@ use async_openai::{
     },
     Client,
 };
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -315,6 +317,79 @@ impl ReasoningPipeline {
         Ok(answer)
     }
 
+    /// Generate an answer with streaming output to a writer
+    pub async fn generate_answer_streaming(
+        &self,
+        query: &str,
+        context: &[SearchResult],
+        session_context: Option<&str>,
+        writer: &mut dyn Write,
+    ) -> Result<String> {
+        let system_prompt = self
+            .reasoning_config
+            .system_prompt
+            .as_deref()
+            .unwrap_or(ANSWER_SYSTEM_PROMPT);
+
+        let context_str = self.format_context(context);
+
+        let user_prompt = if let Some(session_ctx) = session_context {
+            format!(
+                "## Session Context\n\nThe following is context from the current debugging/exploration session. Use it to understand what has already been searched, discovered, and tried.\n\n{}\n\n## Code Context\n\n{}\n\n## Question\n\n{}",
+                session_ctx, context_str, query
+            )
+        } else {
+            format!(
+                "## Code Context\n\n{}\n\n## Question\n\n{}",
+                context_str, query
+            )
+        };
+
+        let messages: Vec<ChatCompletionRequestMessage> = vec![
+            ChatCompletionRequestSystemMessageArgs::default()
+                .content(system_prompt)
+                .build()?
+                .into(),
+            ChatCompletionRequestUserMessageArgs::default()
+                .content(user_prompt)
+                .build()?
+                .into(),
+        ];
+
+        let request = CreateChatCompletionRequestArgs::default()
+            .model(self.get_model())
+            .messages(messages)
+            .stream(true)
+            .build()?;
+
+        let mut stream = self.client.chat().create_stream(request).await?;
+        let mut full_answer = String::new();
+
+        while let Some(result) = stream.next().await {
+            match result {
+                Ok(response) => {
+                    for choice in response.choices {
+                        if let Some(content) = choice.delta.content {
+                            full_answer.push_str(&content);
+                            let _ = writer.write_all(content.as_bytes());
+                            let _ = writer.flush();
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Stream error: {}", e);
+                    break;
+                }
+            }
+        }
+
+        if full_answer.is_empty() {
+            full_answer = "Unable to generate answer.".to_string();
+        }
+
+        Ok(full_answer)
+    }
+
     /// Format search results as context for the LLM
     fn format_context(&self, results: &[SearchResult]) -> String {
         let mut output = String::new();
@@ -412,6 +487,68 @@ impl ReasoningPipeline {
         // Generate answer with session context
         let answer = self
             .generate_answer_with_session(query, &all_results, session_context)
+            .await?;
+
+        Ok(ReasoningAnswer {
+            answer,
+            context: all_results,
+            sub_questions: transformed.sub_questions,
+            used_hyde: use_hyde,
+            hypothetical_doc: transformed.hypothetical_doc,
+        })
+    }
+
+    /// Full reasoning pipeline with streaming output
+    pub async fn reason_streaming(
+        &self,
+        query: &str,
+        use_hyde: bool,
+        use_subquestions: bool,
+        limit: usize,
+        writer: &mut dyn Write,
+    ) -> Result<ReasoningAnswer> {
+        self.reason_streaming_with_session(query, use_hyde, use_subquestions, limit, None, writer)
+            .await
+    }
+
+    /// Full reasoning pipeline with streaming output and session context
+    pub async fn reason_streaming_with_session(
+        &self,
+        query: &str,
+        use_hyde: bool,
+        use_subquestions: bool,
+        limit: usize,
+        session_context: Option<&str>,
+        writer: &mut dyn Write,
+    ) -> Result<ReasoningAnswer> {
+        // Transform the query
+        let transformed = self.transform_query(query, use_hyde, use_subquestions).await?;
+
+        // Search with all queries and merge results
+        let mut all_results: Vec<SearchResult> = Vec::new();
+        let mut seen_keys = std::collections::HashSet::new();
+
+        for search_query in &transformed.queries {
+            let results = self
+                .search_engine
+                .search(&self.index_name, search_query, limit)
+                .await?;
+
+            for result in results {
+                let key = format!("{}:{}", result.file_path, result.start_line);
+                if seen_keys.insert(key) {
+                    all_results.push(result);
+                }
+            }
+        }
+
+        // Sort by score and take top results
+        all_results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        all_results.truncate(self.reasoning_config.max_context_chunks);
+
+        // Generate answer with streaming
+        let answer = self
+            .generate_answer_streaming(query, &all_results, session_context, writer)
             .await?;
 
         Ok(ReasoningAnswer {

@@ -94,7 +94,7 @@ impl SymbolKind {
         }
     }
 
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "function" | "fn" => Some(SymbolKind::Function),
             "method" => Some(SymbolKind::Method),
@@ -243,7 +243,7 @@ pub enum TypeHierarchyDirection {
 }
 
 impl TypeHierarchyDirection {
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "supertypes" | "super" | "up" | "parents" => Some(Self::Supertypes),
             "subtypes" | "sub" | "down" | "children" => Some(Self::Subtypes),
@@ -315,7 +315,7 @@ mod tests {
 
         for kind in kinds {
             let s = kind.as_str();
-            let parsed = SymbolKind::from_str(s).unwrap();
+            let parsed = SymbolKind::parse(s).unwrap();
             assert_eq!(kind, parsed);
         }
     }
@@ -344,17 +344,17 @@ mod tests {
     #[test]
     fn test_type_hierarchy_direction() {
         assert_eq!(
-            TypeHierarchyDirection::from_str("subtypes"),
+            TypeHierarchyDirection::parse("subtypes"),
             Some(TypeHierarchyDirection::Subtypes)
         );
         assert_eq!(
-            TypeHierarchyDirection::from_str("supertypes"),
+            TypeHierarchyDirection::parse("supertypes"),
             Some(TypeHierarchyDirection::Supertypes)
         );
         assert_eq!(
-            TypeHierarchyDirection::from_str("both"),
+            TypeHierarchyDirection::parse("both"),
             Some(TypeHierarchyDirection::Both)
         );
-        assert_eq!(TypeHierarchyDirection::from_str("invalid"), None);
+        assert_eq!(TypeHierarchyDirection::parse("invalid"), None);
     }
 }

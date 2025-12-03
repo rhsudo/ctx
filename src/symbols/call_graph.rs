@@ -60,7 +60,7 @@ impl std::fmt::Display for CallDirection {
 }
 
 impl CallDirection {
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "callers" => Some(CallDirection::Callers),
             "callees" => Some(CallDirection::Callees),
@@ -473,18 +473,18 @@ if (condition) {
     #[test]
     fn test_call_direction_from_str() {
         assert_eq!(
-            CallDirection::from_str("callers"),
+            CallDirection::parse("callers"),
             Some(CallDirection::Callers)
         );
         assert_eq!(
-            CallDirection::from_str("callees"),
+            CallDirection::parse("callees"),
             Some(CallDirection::Callees)
         );
-        assert_eq!(CallDirection::from_str("both"), Some(CallDirection::Both));
+        assert_eq!(CallDirection::parse("both"), Some(CallDirection::Both));
         assert_eq!(
-            CallDirection::from_str("CALLERS"),
+            CallDirection::parse("CALLERS"),
             Some(CallDirection::Callers)
         );
-        assert_eq!(CallDirection::from_str("invalid"), None);
+        assert_eq!(CallDirection::parse("invalid"), None);
     }
 }

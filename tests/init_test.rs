@@ -89,14 +89,16 @@ fn test_init_quiet_partial_flags_fails() {
     );
 }
 
-/// Test that the default output path is indexer.toml
+/// Test that the output flag is available (default is ~/.indexer.toml, handled at runtime)
 #[test]
-fn test_init_default_output_path() {
+fn test_init_output_flag_available() {
     let mut cmd = cargo_bin_cmd!("indexer");
     cmd.arg("init").arg("--help");
 
     cmd.assert()
         .success()
-        .stdout(predicate::str::contains("[default: indexer.toml]"));
+        .stdout(predicate::str::contains("--output"))
+        .stdout(predicate::str::contains("Output path for configuration file"))
+        .stdout(predicate::str::contains("~/.indexer.toml"));
 }
 

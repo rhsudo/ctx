@@ -62,21 +62,17 @@ impl DocsDiscovery {
     pub async fn discover_from_url(&self, base_url: &str) -> Result<DiscoveryResult> {
         let base = base_url.trim_end_matches('/');
 
-        // Try llms-full.txt first
-        if let Ok(result) = self.try_llms_txt(base, "llms-full.txt").await {
-            if !result.urls.is_empty() || result.raw_content.is_some() {
-                tracing::info!(
-                    "Discovered {} URLs from llms-full.txt",
-                    result.urls.len()
-                );
-                return Ok(DiscoveryResult {
-                    source: DiscoverySource::LlmsFullTxt,
-                    ..result
-                });
-            }
+        // Try llms-full.txt first - always treated as raw content (complete docs)
+        if let Ok(content) = self.fetch_text_file(base, "llms-full.txt").await {
+            tracing::info!("Found llms-full.txt, using as raw content");
+            return Ok(DiscoveryResult {
+                source: DiscoverySource::LlmsFullTxt,
+                urls: vec![],
+                raw_content: Some(content),
+            });
         }
 
-        // Try llms.txt
+        // Try llms.txt - can be either URL list or raw content
         if let Ok(result) = self.try_llms_txt(base, "llms.txt").await {
             if !result.urls.is_empty() || result.raw_content.is_some() {
                 tracing::info!("Discovered {} URLs from llms.txt", result.urls.len());
@@ -104,8 +100,8 @@ impl DocsDiscovery {
         })
     }
 
-    /// Try to fetch and parse llms.txt or llms-full.txt
-    async fn try_llms_txt(&self, base_url: &str, filename: &str) -> Result<DiscoveryResult> {
+    /// Fetch a text file from URL
+    async fn fetch_text_file(&self, base_url: &str, filename: &str) -> Result<String> {
         let url = format!("{}/{}", base_url, filename);
         tracing::debug!("Trying to fetch: {}", url);
 
@@ -114,16 +110,21 @@ impl DocsDiscovery {
             .get(&url)
             .send()
             .await
-            .context("Failed to fetch llms.txt")?;
+            .context("Failed to fetch file")?;
 
         if !response.status().is_success() {
             anyhow::bail!("{} not found (status: {})", filename, response.status());
         }
 
-        let content = response
+        response
             .text()
             .await
-            .context("Failed to read llms.txt content")?;
+            .context("Failed to read file content")
+    }
+
+    /// Try to fetch and parse llms.txt (URL list format)
+    async fn try_llms_txt(&self, base_url: &str, filename: &str) -> Result<DiscoveryResult> {
+        let content = self.fetch_text_file(base_url, filename).await?;
 
         let entries = parse_llms_txt(&content);
 
@@ -285,7 +286,16 @@ fn extract_url(text: &str) -> Option<&str> {
         .find(|c: char| c.is_whitespace())
         .unwrap_or(url_part.len());
 
-    Some(&url_part[..end])
+    let url = &url_part[..end];
+
+    // Strip trailing punctuation commonly found in markdown/text (e.g., from "[text](url)")
+    let url = url.trim_end_matches([')', ']', ',', '.', ';', ':', '>', '"', '\'']);
+
+    if url.is_empty() {
+        None
+    } else {
+        Some(url)
+    }
 }
 
 /// Parse sitemap.xml content into entries
@@ -411,5 +421,34 @@ https://example.com/docs/install
             Some("https://example.com/docs")
         );
         assert_eq!(extract_url("no url here"), None);
+    }
+
+    #[test]
+    fn test_extract_url_strips_trailing_punctuation() {
+        // Markdown link syntax: [text](url)
+        assert_eq!(
+            extract_url("- [Agent Protocol](https://example.com/protocol)"),
+            Some("https://example.com/protocol")
+        );
+        // URL with fragment and trailing paren
+        assert_eq!(
+            extract_url("https://example.com/docs#section)"),
+            Some("https://example.com/docs#section")
+        );
+        // Multiple trailing chars
+        assert_eq!(
+            extract_url("https://example.com/path),"),
+            Some("https://example.com/path")
+        );
+        // Trailing bracket
+        assert_eq!(
+            extract_url("[https://example.com/docs]"),
+            Some("https://example.com/docs")
+        );
+        // Quote endings
+        assert_eq!(
+            extract_url("\"https://example.com/api\""),
+            Some("https://example.com/api")
+        );
     }
 }

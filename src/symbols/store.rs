@@ -813,7 +813,7 @@ impl SymbolStore {
             .filter_map(|p| self.payload_to_symbol(&p.payload))
             .filter(|s| {
                 // Find impl blocks for this type
-                s.containing_type.as_ref().map_or(false, |ct| {
+                s.containing_type.as_ref().is_some_and(|ct| {
                     ct == type_name
                         || ct.ends_with(&format!("::{}", type_name))
                         || ct.contains(type_name)
@@ -857,7 +857,7 @@ impl SymbolStore {
                 let matches_signature = s
                     .signature
                     .as_ref()
-                    .map_or(false, |sig| sig.to_lowercase().contains(&pattern_lower));
+                    .is_some_and(|sig| sig.to_lowercase().contains(&pattern_lower));
 
                 let matches_name = s.qualified_name.to_lowercase().contains(&pattern_lower);
 
@@ -1419,7 +1419,7 @@ impl SymbolStore {
         let name = get_string(payload, "name")?;
         let qualified_name = get_string(payload, "qualified_name")?;
         let kind_str = get_string(payload, "kind")?;
-        let kind = SymbolKind::from_str(&kind_str)?;
+        let kind = SymbolKind::parse(&kind_str)?;
         let file_path = get_string(payload, "file_path")?;
         let start_line = get_i64(payload, "start_line")? as u32;
         let end_line = get_i64(payload, "end_line")? as u32;

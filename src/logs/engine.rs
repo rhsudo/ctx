@@ -11,8 +11,10 @@ use async_openai::{
     },
     Client,
 };
+use futures::StreamExt;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -268,6 +270,192 @@ impl LogAnalysisEngine {
             .unwrap_or_else(|| "Unable to analyze logs.".to_string());
 
         self.build_analysis_result(&answer, entries, all_code_refs, timeline, correlations)
+    }
+
+    /// Analyze logs from a file or directory with streaming output
+    pub async fn analyze_path_streaming(&self, path: &Path, writer: &mut dyn Write) -> Result<LogAnalysis> {
+        let entries = if path.is_dir() {
+            self.parse_directory(path)?
+        } else {
+            self.parser.parse_file(path)?
+        };
+
+        self.analyze_entries_streaming(&entries, writer).await
+    }
+
+    /// Analyze log content from a string with streaming output
+    pub async fn analyze_content_streaming(&self, content: &str, source: &str, writer: &mut dyn Write) -> Result<LogAnalysis> {
+        let entries = self.parser.parse_content(content, source, None)?;
+        self.analyze_entries_streaming(&entries, writer).await
+    }
+
+    /// Analyze parsed log entries with streaming output
+    pub async fn analyze_entries_streaming(&self, entries: &[LogEntry], writer: &mut dyn Write) -> Result<LogAnalysis> {
+        if entries.is_empty() {
+            return Ok(LogAnalysis {
+                summary: "No log entries to analyze".to_string(),
+                ..Default::default()
+            });
+        }
+
+        let error_entries: Vec<_> = entries.iter().filter(|e| e.is_error()).collect();
+        let timeline = self.build_preliminary_timeline(entries);
+        let correlations = self.extract_correlations(entries);
+
+        let user_message = self.build_analysis_prompt(entries, &error_entries, &timeline, &correlations);
+
+        let mut messages: Vec<ChatCompletionRequestMessage> = vec![
+            ChatCompletionRequestSystemMessageArgs::default()
+                .content(LOG_ANALYSIS_SYSTEM_PROMPT)
+                .build()?
+                .into(),
+            ChatCompletionRequestUserMessageArgs::default()
+                .content(user_message)
+                .build()?
+                .into(),
+        ];
+
+        let tools = vec![self.create_search_tool()?, self.create_get_file_tool()?];
+        let mut all_code_refs: Vec<CodeReference> = Vec::new();
+        let mut iterations = 0;
+
+        // Agentic loop (tool calls are not streamed)
+        loop {
+            if iterations >= self.config.max_iterations {
+                tracing::debug!(
+                    "Reached maximum iterations ({}), synthesizing with streaming",
+                    self.config.max_iterations
+                );
+                break;
+            }
+
+            let request = CreateChatCompletionRequestArgs::default()
+                .model(&self.config.model)
+                .messages(messages.clone())
+                .tools(tools.clone())
+                .build()?;
+
+            let response = self
+                .client
+                .chat()
+                .create(request)
+                .await
+                .context("Failed to call chat completion API")?;
+
+            let choice = response
+                .choices
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("No response from chat model"))?;
+
+            if let Some(tool_calls) = choice.message.tool_calls {
+                for tool_call in tool_calls {
+                    let args: Value =
+                        serde_json::from_str(&tool_call.function.arguments).unwrap_or_default();
+
+                    let result = match tool_call.function.name.as_str() {
+                        "search_code" => {
+                            let query = args.get("query").and_then(|v| v.as_str()).unwrap_or_default();
+                            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+                            let index = args.get("index").and_then(|v| v.as_str());
+
+                            tracing::debug!("Log analysis search: \"{}\"", query);
+
+                            let results = self.search_indexes(query, limit, index).await?;
+
+                            for result in &results {
+                                all_code_refs.push(CodeReference::from(result.clone()));
+                            }
+
+                            self.format_search_results(&results)
+                        }
+                        "get_file" => {
+                            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or_default();
+
+                            tracing::debug!("Log analysis get_file: \"{}\"", path);
+
+                            match self.search_engine.get_file(path, None, None).await {
+                                Ok(file_content) => format!("File: {}\n\n{}", path, file_content.content),
+                                Err(e) => format!("Error reading file: {}", e),
+                            }
+                        }
+                        _ => "Unknown tool".to_string(),
+                    };
+
+                    messages.push(
+                        ChatCompletionRequestAssistantMessageArgs::default()
+                            .tool_calls(vec![tool_call.clone()])
+                            .build()?
+                            .into(),
+                    );
+
+                    messages.push(ChatCompletionRequestMessage::Tool(
+                        async_openai::types::ChatCompletionRequestToolMessageArgs::default()
+                            .tool_call_id(tool_call.id)
+                            .content(result)
+                            .build()?,
+                    ));
+                }
+                iterations += 1;
+            } else {
+                let answer = choice
+                    .message
+                    .content
+                    .unwrap_or_else(|| "Unable to analyze logs.".to_string());
+
+                let _ = writer.write_all(answer.as_bytes());
+                let _ = writer.flush();
+
+                return self.build_analysis_result(&answer, entries, all_code_refs, timeline, correlations);
+            }
+        }
+
+        // Stream the final synthesis
+        messages.push(
+            ChatCompletionRequestUserMessageArgs::default()
+                .content(
+                    "Based on your investigation, please provide your final analysis now with:\n\
+                     1. A one-line summary\n\
+                     2. Timeline of key events\n\
+                     3. Likely causes (ranked by confidence)\n\
+                     4. Investigation steps",
+                )
+                .build()?
+                .into(),
+        );
+
+        let final_request = CreateChatCompletionRequestArgs::default()
+            .model(&self.config.model)
+            .messages(messages)
+            .stream(true)
+            .build()?;
+
+        let mut stream = self.client.chat().create_stream(final_request).await?;
+        let mut full_answer = String::new();
+
+        while let Some(result) = stream.next().await {
+            match result {
+                Ok(response) => {
+                    for choice in response.choices {
+                        if let Some(content) = choice.delta.content {
+                            full_answer.push_str(&content);
+                            let _ = writer.write_all(content.as_bytes());
+                            let _ = writer.flush();
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Stream error: {}", e);
+                    break;
+                }
+            }
+        }
+
+        if full_answer.is_empty() {
+            full_answer = "Unable to analyze logs.".to_string();
+        }
+
+        self.build_analysis_result(&full_answer, entries, all_code_refs, timeline, correlations)
     }
 
     /// Parse all log files in a directory

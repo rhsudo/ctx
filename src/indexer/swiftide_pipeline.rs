@@ -344,7 +344,7 @@ impl SwiftidePipeline {
             let count = embedding_count_clone.fetch_add(1, Ordering::Relaxed) + 1;
             if count == 1 {
                 progress_clone2.set_message("Generating embeddings (this takes the longest)...");
-            } else if count % 100 == 0 {
+            } else if count.is_multiple_of(100) {
                 progress_clone2.set_message(format!("Generating embeddings... {} chunks queued", count));
             }
             Ok(node)
