@@ -75,9 +75,80 @@ configs:
       server:
         secret_key: 'a2fb23f1b02e6ee83875b09826990de0f6bd908b6638e8c10277d415f6ab852b'
 
+      outgoing:
+        # Add delays between requests to search engines
+        request_timeout: 5.0
+        max_request_timeout: 15.0
+        # Pool connections and add jitter
+        pool_connections: 100
+        pool_maxsize: 20
+        # Enable keepalive for connection reuse
+        enable_http2: true
+
+      # Engine-specific settings to reduce CAPTCHA triggers
       engines:
-      - name: wolframalpha
-        disabled: false
+        - name: duckduckgo
+          disabled: false
+          # Longer timeout, fewer concurrent requests
+          timeout: 6.0
+          # Add delay between DDG requests
+          soft_max_redirects: 3
+
+        - name: google
+          disabled: false
+          timeout: 4.0
+
+        - name: bing
+          disabled: false
+          timeout: 4.0
+
+        - name: brave
+          disabled: false
+          timeout: 4.0
+
+        - name: startpage
+          disabled: false
+          timeout: 5.0
+
+        - name: qwant
+          disabled: false
+          timeout: 4.0
+
+        - name: mojeek
+          disabled: false
+          timeout: 4.0
+
+        - name: yandex
+          disabled: true
+          # Often blocked outside Russia
+
+        - name: wolframalpha
+          disabled: false
+
+        # IT-specific engines (good for code queries)
+        - name: github
+          disabled: false
+          timeout: 4.0
+
+        - name: stackoverflow
+          disabled: false
+          timeout: 4.0
+
+        - name: mdn
+          disabled: false
+
+        - name: arch linux wiki
+          disabled: false
+
+        - name: npm
+          disabled: false
+
+        - name: pypi
+          disabled: false
+
+        - name: crates.io
+          disabled: false
+
   searxng_limiter:
     content: |
       [botdetection.ip_limit]

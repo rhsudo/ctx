@@ -14,7 +14,9 @@ use async_openai::{
     },
     Client,
 };
+use futures::StreamExt;
 use std::collections::HashSet;
+use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -123,6 +125,7 @@ impl ResearchEngine {
         include_code_index: bool,
         index_name: Option<&str>,
         manager: &SessionManager,
+        stream: bool,
     ) -> Result<ResearchReport> {
         let session_config = WebSessionConfig {
             max_results_per_query: self.config.web.max_results_per_query,
@@ -281,7 +284,7 @@ impl ResearchEngine {
         manager.start_task("report");
 
         let report = self
-            .generate_report(topic, &all_pages, &code_references, &session)
+            .generate_report(topic, &all_pages, &code_references, &session, stream)
             .await?;
 
         manager.complete_task("report");
@@ -444,6 +447,7 @@ impl ResearchEngine {
         pages: &[CrawledPage],
         code_refs: &[CodeReference],
         session: &WebSession,
+        stream: bool,
     ) -> Result<ResearchReport> {
         let chat_config = self.config.chat.as_ref().unwrap();
 
@@ -488,24 +492,70 @@ impl ResearchEngine {
                 .into(),
         ];
 
-        let request = CreateChatCompletionRequestArgs::default()
-            .model(&chat_config.model)
-            .messages(messages)
-            .build()?;
+        let report_content = if stream {
+            let request = CreateChatCompletionRequestArgs::default()
+                .model(&chat_config.model)
+                .messages(messages)
+                .stream(true)
+                .build()?;
 
-        let response = self
-            .client
-            .chat()
-            .create(request)
-            .await
-            .context("Failed to generate report")?;
+            let mut response_stream = self
+                .client
+                .chat()
+                .create_stream(request)
+                .await
+                .context("Failed to create streaming report")?;
 
-        let report_content = response
-            .choices
-            .into_iter()
-            .next()
-            .and_then(|c| c.message.content)
-            .unwrap_or_else(|| "Unable to generate report.".to_string());
+            let mut full_content = String::new();
+            let mut stdout = std::io::stdout();
+
+            while let Some(result) = response_stream.next().await {
+                match result {
+                    Ok(response) => {
+                        for choice in response.choices {
+                            if let Some(content) = choice.delta.content {
+                                full_content.push_str(&content);
+                                let _ = stdout.write_all(content.as_bytes());
+                                let _ = stdout.flush();
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("Stream error: {}", e);
+                        break;
+                    }
+                }
+            }
+
+            // Add newline after streaming completes
+            let _ = stdout.write_all(b"\n");
+            let _ = stdout.flush();
+
+            if full_content.is_empty() {
+                "Unable to generate report.".to_string()
+            } else {
+                full_content
+            }
+        } else {
+            let request = CreateChatCompletionRequestArgs::default()
+                .model(&chat_config.model)
+                .messages(messages)
+                .build()?;
+
+            let response = self
+                .client
+                .chat()
+                .create(request)
+                .await
+                .context("Failed to generate report")?;
+
+            response
+                .choices
+                .into_iter()
+                .next()
+                .and_then(|c| c.message.content)
+                .unwrap_or_else(|| "Unable to generate report.".to_string())
+        };
 
         // Parse report into sections
         let (summary, sections) = parse_report(&report_content);

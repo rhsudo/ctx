@@ -1710,7 +1710,7 @@ impl McpHandler {
 
         let manager = research_engine.create_session_manager();
         let report = research_engine
-            .research(topic, include_code, index_name, &manager)
+            .research(topic, include_code, index_name, &manager, false)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 

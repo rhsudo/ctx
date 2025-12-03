@@ -804,10 +804,18 @@ async fn main() -> Result<()> {
             index,
             output,
             persist: _,
-            max_queries: _,
-            max_iterations: _,
+            max_queries,
+            max_iterations,
             json,
         } => {
+            // Apply CLI overrides for research limits
+            if let Some(mq) = max_queries {
+                config.web.research.max_queries = mq;
+            }
+            if let Some(mi) = max_iterations {
+                config.web.research.max_iterations = mi;
+            }
+
             // Check if chat is configured
             if !config.is_chat_configured() {
                 anyhow::bail!(
@@ -849,8 +857,11 @@ async fn main() -> Result<()> {
             };
 
             let manager = research_engine.create_session_manager();
+
+            // Stream to console when not outputting JSON
+            let stream = !json;
             let report = research_engine
-                .research(&topic, include_code, index_name, &manager)
+                .research(&topic, include_code, index_name, &manager, stream)
                 .await?;
 
             if !json {
