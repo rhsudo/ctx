@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_openai::config::OpenAIConfig;
+use indicatif::{ProgressBar, ProgressStyle};
 use swiftide::indexing;
 use swiftide::indexing::loaders::FileLoader;
 use swiftide::indexing::transformers::{ChunkText, Embed, SparseEmbed};
@@ -56,6 +57,8 @@ impl SwiftidePipeline {
             });
         }
 
+        tracing::info!("📁 Discovered {} files to index", files.len());
+
         let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
 
         // Delete collection if force is specified (using qdrant-client directly)
@@ -100,6 +103,13 @@ impl SwiftidePipeline {
             let mut errs = errors.lock().unwrap();
             errs.push(format!("Pipeline error: {}", e));
         }
+
+        let chunks_count = chunks_created.load(Ordering::Relaxed);
+        tracing::info!(
+            "📊 Indexing stats: {} files → {} chunks",
+            files_count,
+            chunks_count
+        );
 
         // Build reverse call index if symbols are enabled
         let symbols_updated = if self.config.symbols.enabled && self.config.symbols.extract_calls {
@@ -194,6 +204,8 @@ impl SwiftidePipeline {
         chunks_counter: Arc<AtomicU64>,
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
     ) -> Result<()> {
+        tracing::info!("🔢 Using FastEmbed for local embeddings");
+
         // Build FastEmbed client for dense embeddings
         let fastembed = FastEmbed::builder().build()?;
 
@@ -221,17 +233,29 @@ impl SwiftidePipeline {
         let chunk_size = self.config.indexing.chunk_size;
         let symbols_enabled = self.config.symbols.enabled;
 
-        // Log which advanced features are enabled
-        tracing::info!(
-            "Advanced indexing: code_chunking={}, refs_defs={}, outline={}, sparse={}, metadata_qa={}, metadata_keywords={}, symbols={}",
-            advanced.code_chunking,
-            advanced.extract_refs_defs,
-            advanced.generate_outline,
-            advanced.sparse_embeddings,
-            advanced.metadata_qa,
-            advanced.metadata_keywords,
-            symbols_enabled
-        );
+        // Build a list of enabled features for cleaner logging
+        let mut features = Vec::new();
+        if advanced.code_chunking {
+            features.push("AST-aware chunking");
+        }
+        if advanced.extract_refs_defs {
+            features.push("refs/defs extraction");
+        }
+        if advanced.generate_outline {
+            features.push("code outlines");
+        }
+        if advanced.sparse_embeddings {
+            features.push("sparse vectors");
+        }
+        if symbols_enabled {
+            features.push("symbol indexing");
+        }
+
+        if features.is_empty() {
+            tracing::info!("⚙️ Running with default settings (chunk_size={})", chunk_size);
+        } else {
+            tracing::info!("⚙️ Features enabled: {}", features.join(", "));
+        }
 
         // Note: metadata_qa and metadata_keywords require LLM at index time
         // These are opt-in features that require chat configuration
@@ -246,6 +270,16 @@ impl SwiftidePipeline {
             // when they become available, or implement custom LLM-based transformers
         }
 
+        // Set up progress bar for visual feedback during indexing
+        let progress = ProgressBar::new_spinner();
+        progress.set_style(
+            ProgressStyle::default_spinner()
+                .template("{spinner:.green} [{elapsed_precise}] {msg}")
+                .expect("Invalid progress bar template")
+        );
+        progress.enable_steady_tick(std::time::Duration::from_millis(100));
+        progress.set_message("Starting pipeline...");
+
         // Start with file loader
         let pipeline = indexing::Pipeline::from_loader(FileLoader::new(root));
 
@@ -256,6 +290,8 @@ impl SwiftidePipeline {
         } else {
             pipeline
         };
+
+        progress.set_message("Chunking code...");
 
         // Apply chunking strategy based on configuration
         // We use a custom chunker that selects ChunkCode or ChunkText per file
@@ -270,9 +306,18 @@ impl SwiftidePipeline {
             .log_errors()
             .filter_errors();
 
-        // Track chunks
+        // Track chunks and update progress during execution
+        let progress_clone = progress.clone();
+        let last_update = Arc::new(AtomicU64::new(0));
+        let last_update_clone = last_update.clone();
         let pipeline = pipeline.then(move |node| {
-            chunks_counter.fetch_add(1, Ordering::Relaxed);
+            let count = chunks_counter.fetch_add(1, Ordering::Relaxed) + 1;
+            let last = last_update_clone.load(Ordering::Relaxed);
+            // Update progress every 25 chunks
+            if count - last >= 25 {
+                last_update_clone.store(count, Ordering::Relaxed);
+                progress_clone.set_message(format!("Chunking... {} chunks", count));
+            }
             Ok(node)
         });
 
@@ -290,7 +335,22 @@ impl SwiftidePipeline {
             pipeline
         };
 
-        // Add dense embeddings
+        // Track when we're entering the embedding phase
+        // The message shows immediately when the first chunk enters this stage
+        let progress_clone2 = progress.clone();
+        let embedding_count = Arc::new(AtomicU64::new(0));
+        let embedding_count_clone = embedding_count.clone();
+        let pipeline = pipeline.then(move |node| {
+            let count = embedding_count_clone.fetch_add(1, Ordering::Relaxed) + 1;
+            if count == 1 {
+                progress_clone2.set_message("Generating embeddings (this takes the longest)...");
+            } else if count % 100 == 0 {
+                progress_clone2.set_message(format!("Generating embeddings... {} chunks queued", count));
+            }
+            Ok(node)
+        });
+
+        // Add dense embeddings - this is where most of the time is spent
         let pipeline = pipeline.then_in_batch(Embed::new(embedder));
 
         // Add sparse embeddings if enabled (Phase 2)
@@ -300,8 +360,21 @@ impl SwiftidePipeline {
             pipeline
         };
 
+        // Log when we start storing (after embedding completes)
+        let progress_clone3 = progress.clone();
+        let storing_logged = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let storing_logged_clone = storing_logged.clone();
+        let pipeline = pipeline.then(move |node| {
+            if !storing_logged_clone.swap(true, Ordering::Relaxed) {
+                progress_clone3.set_message("Storing vectors in Qdrant...");
+            }
+            Ok(node)
+        });
+
         // Store in Qdrant
         pipeline.then_store_with(qdrant).run().await?;
+
+        progress.finish_with_message("✅ Pipeline complete");
 
         Ok(())
     }
