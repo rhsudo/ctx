@@ -8,7 +8,7 @@ use async_openai::config::OpenAIConfig;
 use indicatif::{ProgressBar, ProgressStyle};
 use swiftide::indexing;
 use swiftide::indexing::loaders::FileLoader;
-use swiftide::indexing::transformers::{ChunkText, Embed, SparseEmbed};
+use swiftide::indexing::transformers::{ChunkMarkdown, ChunkText, Embed, SparseEmbed};
 use swiftide::indexing::{EmbeddedField, IndexingStream, Node};
 use swiftide::integrations::fastembed::FastEmbed;
 use swiftide::integrations::openai::OpenAI;
@@ -474,8 +474,19 @@ impl AdaptiveCodeChunker {
 #[async_trait::async_trait]
 impl ChunkerTransformer for AdaptiveCodeChunker {
     async fn transform_node(&self, node: Node) -> IndexingStream {
-        // Detect language from file path
-        if let Some(lang) = detect_language(&node.path) {
+        let path = &node.path;
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+
+        // Use ChunkMarkdown for markdown files - respects header boundaries
+        if ext == "md" || ext == "mdx" {
+            tracing::debug!("Using markdown-aware chunking for {}", path.display());
+            return ChunkMarkdown::from_chunk_range(100..self.chunk_size)
+                .transform_node(node)
+                .await;
+        }
+
+        // Detect language from file path for code files
+        if let Some(lang) = detect_language(path) {
             // Check if file content looks valid for AST parsing
             // Skip AST chunking for very small files or files that might cause issues
             let content = &node.chunk;
@@ -487,7 +498,7 @@ impl ChunkerTransformer for AdaptiveCodeChunker {
                     Ok(chunker) => {
                         tracing::debug!(
                             "Using AST-based chunking for {} ({})",
-                            node.path.display(),
+                            path.display(),
                             lang
                         );
                         // Note: If AST chunking fails mid-stream, the error will propagate.
@@ -498,7 +509,7 @@ impl ChunkerTransformer for AdaptiveCodeChunker {
                     Err(e) => {
                         tracing::debug!(
                             "Failed to create ChunkCode for {}: {}, falling back to text chunking",
-                            node.path.display(),
+                            path.display(),
                             e
                         );
                     }
@@ -506,13 +517,13 @@ impl ChunkerTransformer for AdaptiveCodeChunker {
             } else {
                 tracing::debug!(
                     "Skipping AST chunking for {} (content too small or empty)",
-                    node.path.display()
+                    path.display()
                 );
             }
         }
 
         // Fall back to text chunking for unsupported languages or failed AST setup
-        tracing::debug!("Using text chunking for {}", node.path.display());
+        tracing::debug!("Using text chunking for {}", path.display());
         ChunkText::from_max_characters(self.chunk_size)
             .transform_node(node)
             .await
