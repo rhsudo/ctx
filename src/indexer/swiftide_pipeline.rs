@@ -306,6 +306,10 @@ impl SwiftidePipeline {
             .log_errors()
             .filter_errors();
 
+        // Extract line numbers from byte offset and store in metadata
+        // This must happen right after chunking while we still have the byte offset
+        let pipeline = pipeline.then(LineNumberExtractor::new());
+
         // Track chunks and update progress during execution
         let progress_clone = progress.clone();
         let last_update = Arc::new(AtomicU64::new(0));
@@ -623,5 +627,116 @@ impl Transformer for OutlineExtractor {
 
     fn concurrency(&self) -> Option<usize> {
         None
+    }
+}
+
+/// Line number extractor that calculates start_line and end_line from byte offset
+/// and stores them in the node's metadata for persistence to Qdrant.
+#[derive(Clone)]
+struct LineNumberExtractor;
+
+impl LineNumberExtractor {
+    fn new() -> Self {
+        Self
+    }
+
+    /// Calculate line number from byte offset by counting newlines
+    fn byte_offset_to_line(content: &str, byte_offset: usize) -> u32 {
+        let clamped_offset = byte_offset.min(content.len());
+        let prefix = &content[..clamped_offset];
+        // Line numbers are 1-based
+        (prefix.matches('\n').count() + 1) as u32
+    }
+
+    /// Calculate end line by counting newlines in the chunk
+    fn calculate_end_line(start_line: u32, chunk: &str) -> u32 {
+        let newlines_in_chunk = chunk.matches('\n').count();
+        start_line + newlines_in_chunk as u32
+    }
+
+    /// Find the byte offset of a chunk within the original content.
+    /// Returns the offset if found, or 0 if not found.
+    /// This handles cases where the chunker doesn't set the offset (e.g., ChunkText).
+    fn find_chunk_offset(original: &str, chunk: &str) -> usize {
+        // If chunk is empty or too short, can't reliably find it
+        if chunk.len() < 10 {
+            return 0;
+        }
+
+        // Try to find the chunk in the original content
+        // Use the first 100 chars as a search key to handle minor whitespace differences
+        let search_key: String = chunk.chars().take(100).collect();
+        if let Some(offset) = original.find(&search_key) {
+            return offset;
+        }
+
+        // If exact match fails, try trimmed version
+        let trimmed_key = search_key.trim();
+        if trimmed_key.len() >= 20 {
+            if let Some(offset) = original.find(trimmed_key) {
+                return offset;
+            }
+        }
+
+        0
+    }
+}
+
+impl WithIndexingDefaults for LineNumberExtractor {}
+
+#[async_trait::async_trait]
+impl Transformer for LineNumberExtractor {
+    async fn transform_node(&self, mut node: Node) -> Result<Node> {
+        // Read the original file to calculate line numbers from byte offset
+        let file_path = node.path.clone();
+
+        // Try to read the file - if we can't, log and continue without line numbers
+        let original_content = match tokio::fs::read_to_string(&file_path).await {
+            Ok(content) => content,
+            Err(e) => {
+                tracing::debug!(
+                    "Could not read file {} for line number calculation: {}",
+                    file_path.display(),
+                    e
+                );
+                // Set defaults in metadata
+                node.metadata.insert("start_line", 0i64);
+                node.metadata.insert("end_line", 0i64);
+                return Ok(node);
+            }
+        };
+
+        // Use node.offset if set, otherwise try to find the chunk in the file
+        let byte_offset = if node.offset > 0 {
+            node.offset
+        } else {
+            Self::find_chunk_offset(&original_content, &node.chunk)
+        };
+
+        // Calculate start line from byte offset
+        let start_line = Self::byte_offset_to_line(&original_content, byte_offset);
+
+        // Calculate end line based on chunk content
+        let end_line = Self::calculate_end_line(start_line, &node.chunk);
+
+        // Store in metadata so it gets persisted to Qdrant
+        node.metadata.insert("start_line", start_line as i64);
+        node.metadata.insert("end_line", end_line as i64);
+
+        tracing::trace!(
+            "Calculated line numbers for {}: {}-{} (offset: {}, computed: {})",
+            file_path.display(),
+            start_line,
+            end_line,
+            node.offset,
+            byte_offset != node.offset
+        );
+
+        Ok(node)
+    }
+
+    fn concurrency(&self) -> Option<usize> {
+        // Allow parallel processing since we're just reading files
+        Some(8)
     }
 }
