@@ -2796,6 +2796,20 @@ impl McpHandler {
             .and_then(|v| v.as_str())
             .ok_or_else(|| McpError::invalid_params("Missing required parameter: file", None))?;
 
+        // Normalize file path to match index format (./path/to/file)
+        let normalized_path = if file.starts_with("./") {
+            file.to_string()
+        } else if file.starts_with('/') {
+            let current_dir = std::env::current_dir()
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            match std::path::Path::new(file).strip_prefix(&current_dir) {
+                Ok(rel) => format!("./{}", rel.display()),
+                Err(_) => file.to_string(),
+            }
+        } else {
+            format!("./{}", file)
+        };
+
         let current_dir = std::env::current_dir()
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2807,7 +2821,7 @@ impl McpHandler {
         }
 
         let index_name = self.get_single_index_or_discover(args).await?;
-        let impact = analyze_file_impact(&self.config, &index_name, file)
+        let impact = analyze_file_impact(&self.config, &index_name, &normalized_path)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 

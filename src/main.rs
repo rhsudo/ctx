@@ -1824,7 +1824,7 @@ async fn main() -> Result<()> {
                 file_patterns
             } else {
                 // Default to all tracked files
-                repo.changed_files("HEAD~100", "HEAD")
+                repo.tracked_files()
                     .unwrap_or_default()
             };
 
@@ -1893,11 +1893,25 @@ async fn main() -> Result<()> {
                     .unwrap_or_else(|| "default".to_string())
             });
 
+            // Normalize file path to match index format (./path/to/file)
+            let normalized_path = if file.starts_with("./") {
+                file.clone()
+            } else if file.starts_with('/') {
+                // Absolute path - make relative to current dir
+                let current_dir = std::env::current_dir()?;
+                match std::path::Path::new(&file).strip_prefix(&current_dir) {
+                    Ok(rel) => format!("./{}", rel.display()),
+                    Err(_) => file.clone(),
+                }
+            } else {
+                format!("./{}", file)
+            };
+
             if !json {
-                eprintln!("🔍 Analyzing impact of changes to '{}'...\n", file);
+                eprintln!("🔍 Analyzing impact of changes to '{}'...\n", normalized_path);
             }
 
-            let impact = indexer::git::analyze_file_impact(&config, &index_name, &file).await?;
+            let impact = indexer::git::analyze_file_impact(&config, &index_name, &normalized_path).await?;
 
             if json {
                 println!("{}", serde_json::to_string_pretty(&impact)?);

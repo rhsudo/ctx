@@ -132,7 +132,6 @@ impl Transformer for SymbolStorageTransformer {
 mod tests {
     use super::*;
     use crate::symbols::{SymbolKind, SymbolRelations, Visibility};
-    use std::path::PathBuf;
 
     fn create_test_symbol(name: &str, file_path: &str) -> Symbol {
         Symbol {
@@ -177,7 +176,7 @@ mod tests {
         let symbols = vec![create_test_symbol("test_fn", "src/test.rs")];
         let symbols_json = serde_json::to_string(&symbols).unwrap();
 
-        let mut node = Node::new(PathBuf::from("src/test.rs"));
+        let mut node = Node::new("src/test.rs");
         node.metadata.insert(
             "extracted_symbols".to_string(),
             serde_json::Value::String(symbols_json),

@@ -185,6 +185,20 @@ impl GitRepo {
         let head = self.repo.head()?;
         Ok(head.shorthand().map(String::from))
     }
+
+    /// List all tracked files in the repository
+    pub fn tracked_files(&self) -> Result<Vec<String>> {
+        let index = self.repo.index()?;
+        let mut files = Vec::new();
+
+        for entry in index.iter() {
+            let path = String::from_utf8_lossy(&entry.path).to_string();
+            files.push(path);
+        }
+
+        files.sort();
+        Ok(files)
+    }
 }
 
 #[cfg(test)]
