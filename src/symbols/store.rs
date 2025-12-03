@@ -1469,6 +1469,11 @@ impl SymbolStore {
         }
     }
 
+    /// Public method to generate embedding for external use (e.g., symbol storage middleware)
+    pub async fn generate_embedding_for_text(&self, text: &str) -> Result<Vec<f32>> {
+        self.generate_embedding(text).await
+    }
+
     async fn generate_openai_embedding(&self, text: &str) -> Result<Vec<f32>> {
         use async_openai::config::OpenAIConfig;
         use async_openai::types::{CreateEmbeddingRequestArgs, EmbeddingInput};

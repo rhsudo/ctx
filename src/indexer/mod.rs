@@ -3,12 +3,14 @@ mod discovery;
 pub mod language_detection;
 mod pipeline;
 mod swiftide_pipeline;
+pub mod symbol_storage;
 mod watcher;
 
 pub use content_type::{ContentType, ContentTypeClassifier};
 pub use discovery::FileDiscovery;
 pub use pipeline::IndexingPipeline;
 pub use swiftide_pipeline::SwiftidePipeline;
+pub use symbol_storage::{SymbolCollector, SymbolStorageTransformer};
 pub use watcher::{FileWatcher, WatchEvent};
 
 use serde::{Deserialize, Serialize};

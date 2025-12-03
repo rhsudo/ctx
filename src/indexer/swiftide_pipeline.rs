@@ -23,6 +23,7 @@ use crate::symbols::SymbolExtractor;
 
 use super::content_type::ContentTypeClassifier;
 use super::language_detection::detect_language;
+use super::symbol_storage::{SymbolCollector, SymbolStorageTransformer};
 use super::{FileDiscovery, IndexingSummary};
 
 /// Pipeline implementation using Swiftide for semantic code chunking
@@ -88,14 +89,21 @@ impl SwiftidePipeline {
 
         let files_count = files.len();
 
+        // Create symbol collector if symbols are enabled
+        let symbol_collector = if self.config.symbols.enabled {
+            Some(SymbolCollector::new(self.config.clone(), index_name))
+        } else {
+            None
+        };
+
         // Create pipeline based on embedding provider
         let result = match self.config.embedding.provider {
             EmbeddingProvider::OpenAI => {
-                self.run_openai_pipeline(root, qdrant, chunks_counter, errors_clone)
+                self.run_openai_pipeline(root, qdrant, chunks_counter, errors_clone, symbol_collector.clone())
                     .await
             }
             EmbeddingProvider::FastEmbed => {
-                self.run_fastembed_pipeline(root, qdrant, chunks_counter, errors_clone)
+                self.run_fastembed_pipeline(root, qdrant, chunks_counter, errors_clone, symbol_collector.clone())
                     .await
             }
         };
@@ -112,26 +120,43 @@ impl SwiftidePipeline {
             chunks_count
         );
 
-        // Build reverse call index if symbols are enabled
-        let symbols_updated = if self.config.symbols.enabled && self.config.symbols.extract_calls {
-            tracing::info!("📊 Building symbol call graph index...");
-            match crate::symbols::SymbolStore::new(self.config.clone(), index_name).await {
-                Ok(store) => {
-                    match store.build_reverse_call_index().await {
-                        Ok(count) => {
-                            tracing::info!("✅ Symbol call graph complete: {} relationships indexed", count);
-                            count
-                        }
-                        Err(e) => {
-                            tracing::warn!("Failed to build reverse call index: {}", e);
-                            0
-                        }
-                    }
+        // Persist collected symbols and build reverse call index
+        let symbols_updated = if let Some(collector) = symbol_collector {
+            // First persist all collected symbols
+            let symbols_count = match collector.persist().await {
+                Ok(count) => {
+                    tracing::info!("📊 Persisted {} symbols to symbol store", count);
+                    count
                 }
                 Err(e) => {
-                    tracing::warn!("Failed to connect to symbol store: {}", e);
+                    tracing::warn!("Failed to persist symbols: {}", e);
                     0
                 }
+            };
+
+            // Then build reverse call index if enabled
+            if self.config.symbols.extract_calls && symbols_count > 0 {
+                tracing::info!("📊 Building symbol call graph index...");
+                match crate::symbols::SymbolStore::new(self.config.clone(), index_name).await {
+                    Ok(store) => {
+                        match store.build_reverse_call_index().await {
+                            Ok(count) => {
+                                tracing::info!("✅ Symbol call graph complete: {} relationships indexed", count);
+                                count
+                            }
+                            Err(e) => {
+                                tracing::warn!("Failed to build reverse call index: {}", e);
+                                0
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("Failed to connect to symbol store: {}", e);
+                        0
+                    }
+                }
+            } else {
+                symbols_count
             }
         } else {
             0
@@ -169,6 +194,7 @@ impl SwiftidePipeline {
         qdrant: Qdrant,
         chunks_counter: Arc<AtomicU64>,
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
+        symbol_collector: Option<SymbolCollector>,
     ) -> Result<()> {
         // Build OpenAIConfig with custom base URL if configured
         let mut openai_config = OpenAIConfig::new();
@@ -194,7 +220,7 @@ impl SwiftidePipeline {
             .default_embed_model(&self.config.embedding.model)
             .build()?;
 
-        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, openai, None)
+        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, openai, None, symbol_collector)
             .await
     }
 
@@ -204,6 +230,7 @@ impl SwiftidePipeline {
         qdrant: Qdrant,
         chunks_counter: Arc<AtomicU64>,
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
+        symbol_collector: Option<SymbolCollector>,
     ) -> Result<()> {
         tracing::info!("🔢 Using FastEmbed for local embeddings");
 
@@ -217,7 +244,7 @@ impl SwiftidePipeline {
             None
         };
 
-        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, fastembed, sparse_fastembed)
+        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, fastembed, sparse_fastembed, symbol_collector)
             .await
     }
 
@@ -229,6 +256,7 @@ impl SwiftidePipeline {
         chunks_counter: Arc<AtomicU64>,
         embedder: E,
         sparse_embedder: Option<FastEmbed>,
+        symbol_collector: Option<SymbolCollector>,
     ) -> Result<()> {
         let advanced = &self.config.indexing.advanced;
         let chunk_size = self.config.indexing.chunk_size;
@@ -346,6 +374,13 @@ impl SwiftidePipeline {
             pipeline
         };
 
+        // Collect extracted symbols for later persistence to the symbol collection
+        let pipeline = if let Some(ref collector) = symbol_collector {
+            pipeline.then(SymbolStorageTransformer::new(collector.clone()))
+        } else {
+            pipeline
+        };
+
         // Track when we're entering the embedding phase
         // The message shows immediately when the first chunk enters this stage
         let progress_clone2 = progress.clone();
@@ -404,13 +439,14 @@ impl SwiftidePipeline {
         // Get parent directory for the file loader
         let parent = file_path.parent().unwrap_or(file_path);
 
+        // Single file indexing doesn't collect symbols (full index handles that)
         let result = match self.config.embedding.provider {
             EmbeddingProvider::OpenAI => {
-                self.run_openai_pipeline(parent, qdrant, chunks_counter, errors.clone())
+                self.run_openai_pipeline(parent, qdrant, chunks_counter, errors.clone(), None)
                     .await
             }
             EmbeddingProvider::FastEmbed => {
-                self.run_fastembed_pipeline(parent, qdrant, chunks_counter, errors.clone())
+                self.run_fastembed_pipeline(parent, qdrant, chunks_counter, errors.clone(), None)
                     .await
             }
         };
