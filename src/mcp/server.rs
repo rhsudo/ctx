@@ -179,11 +179,29 @@ impl McpHandler {
         }
     }
 
-    /// Get a single index name, returning an error if multiple indexes would be needed
-    fn get_single_index(&self) -> Result<&str, McpError> {
-        self.index_name.as_deref().ok_or_else(|| {
+    /// Get a single index name for operations that work best with one index.
+    /// Priority: 1) explicit index from args, 2) server's configured index, 3) first discovered index.
+    /// Returns an error only if no indexes are available at all.
+    async fn get_single_index_or_discover(&self, args: &Value) -> Result<String, McpError> {
+        // First, check if an explicit index was provided in the args
+        if let Some(index) = args.get("index").and_then(|v| v.as_str()) {
+            return Ok(index.to_string());
+        }
+
+        // Second, use the server's configured index if available
+        if let Some(ref name) = self.index_name {
+            return Ok(name.clone());
+        }
+
+        // Third, discover available indexes and use the first one
+        let indexes = self.search_engine
+            .discover_indexes()
+            .await
+            .map_err(|e| McpError::internal_error(format!("Failed to discover indexes: {}", e), None))?;
+
+        indexes.into_iter().next().ok_or_else(|| {
             McpError::invalid_params(
-                "This operation requires a specific index. Start the server with --index <name> or specify the index in the request.",
+                "No indexes available. Index a codebase first with 'indexer index <path>'.",
                 None,
             )
         })
@@ -707,6 +725,10 @@ impl McpHandler {
                         "type": "integer",
                         "description": "Maximum number of results to return (default: 20)"
                     },
+                    "index": {
+                        "type": "string",
+                        "description": "Optional index name to search in. If not provided, uses the first available index."
+                    },
                     "session_id": {
                         "type": "string",
                         "description": "Optional session ID for tracking discovered symbols across multiple tool calls."
@@ -743,6 +765,10 @@ impl McpHandler {
                         "type": "integer",
                         "description": "Maximum depth to traverse in the call chain (default: 1)"
                     },
+                    "index": {
+                        "type": "string",
+                        "description": "Optional index name to search in. If not provided, uses the first available index."
+                    },
                     "session_id": {
                         "type": "string",
                         "description": "Optional session ID for tracking discovered symbols and call chains across tool calls."
@@ -774,6 +800,10 @@ impl McpHandler {
                         "type": "integer",
                         "description": "Maximum number of results to return (default: 50)"
                     },
+                    "index": {
+                        "type": "string",
+                        "description": "Optional index name to search in. If not provided, uses the first available index."
+                    },
                     "session_id": {
                         "type": "string",
                         "description": "Optional session ID for tracking discovered files and symbols."
@@ -800,6 +830,10 @@ impl McpHandler {
                     "symbol": {
                         "type": "string",
                         "description": "Symbol name to find definition of"
+                    },
+                    "index": {
+                        "type": "string",
+                        "description": "Optional index name to search in. If not provided, uses the first available index."
                     },
                     "session_id": {
                         "type": "string",
@@ -832,6 +866,10 @@ impl McpHandler {
                         "type": "integer",
                         "description": "Maximum number of results to return (default: 50)"
                     },
+                    "index": {
+                        "type": "string",
+                        "description": "Optional index name to search in. If not provided, uses the first available index."
+                    },
                     "session_id": {
                         "type": "string",
                         "description": "Optional session ID for tracking discovered implementations."
@@ -863,6 +901,10 @@ impl McpHandler {
                         "type": "integer",
                         "description": "Maximum depth of call chain to analyze (default: 3)"
                     },
+                    "index": {
+                        "type": "string",
+                        "description": "Optional index name to search in. If not provided, uses the first available index."
+                    },
                     "session_id": {
                         "type": "string",
                         "description": "Optional session ID for tracking impact analysis across related symbols."
@@ -893,6 +935,10 @@ impl McpHandler {
                     "include_impact": {
                         "type": "boolean",
                         "description": "Include code impact analysis using symbol index (default: true)"
+                    },
+                    "index": {
+                        "type": "string",
+                        "description": "Optional index name to use for impact analysis. If not provided, uses the first available index."
                     }
                 },
                 "required": ["range"]
@@ -948,6 +994,10 @@ impl McpHandler {
                     "file": {
                         "type": "string",
                         "description": "File path to analyze (relative to repository root)"
+                    },
+                    "index": {
+                        "type": "string",
+                        "description": "Optional index name to use for impact analysis. If not provided, uses the first available index."
                     }
                 },
                 "required": ["file"]
@@ -980,6 +1030,10 @@ impl McpHandler {
                     "depth": {
                         "type": "integer",
                         "description": "Maximum depth to traverse (default: 3)"
+                    },
+                    "index": {
+                        "type": "string",
+                        "description": "Optional index name to search in. If not provided, uses the first available index."
                     }
                 },
                 "required": ["type_name"]
@@ -1007,6 +1061,10 @@ impl McpHandler {
                     "limit": {
                         "type": "integer",
                         "description": "Maximum number of results (default: 50)"
+                    },
+                    "index": {
+                        "type": "string",
+                        "description": "Optional index name to search in. If not provided, uses the first available index."
                     }
                 },
                 "required": ["pattern"]
@@ -1034,6 +1092,10 @@ impl McpHandler {
                     "limit": {
                         "type": "integer",
                         "description": "Maximum number of results (default: 50)"
+                    },
+                    "index": {
+                        "type": "string",
+                        "description": "Optional index name to search in. If not provided, uses the first available index."
                     }
                 },
                 "required": ["generic_type"]
@@ -2213,16 +2275,7 @@ impl McpHandler {
             .and_then(|v| v.as_str())
             .unwrap_or("./docs");
 
-        // Get index name from args or use configured default
-        let index = args
-            .get("index")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .or_else(|| self.index_name.clone())
-            .ok_or_else(|| McpError::invalid_params(
-                "Index name required for generate_docs. Provide 'index' parameter or start server with --index.",
-                None,
-            ))?;
+        let index = self.get_single_index_or_discover(args).await?;
 
         let sections: Option<Vec<String>> = args
             .get("sections")
@@ -2275,10 +2328,9 @@ impl McpHandler {
         let file = args.get("file").and_then(|v| v.as_str());
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
 
-        // Symbol operations require a specific index
-        let index_name = self.get_single_index()?;
+        let index_name = self.get_single_index_or_discover(args).await?;
 
-        let symbol_index = SymbolIndex::new(self.config.clone(), index_name)
+        let symbol_index = SymbolIndex::new(self.config.clone(), &index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2346,8 +2398,8 @@ impl McpHandler {
 
         let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
 
-        let index_name = self.get_single_index()?;
-        let store = SymbolStore::new(self.config.clone(), index_name)
+        let index_name = self.get_single_index_or_discover(args).await?;
+        let store = SymbolStore::new(self.config.clone(), &index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2442,8 +2494,8 @@ impl McpHandler {
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
 
-        let index_name = self.get_single_index()?;
-        let store = SymbolStore::new(self.config.clone(), index_name)
+        let index_name = self.get_single_index_or_discover(args).await?;
+        let store = SymbolStore::new(self.config.clone(), &index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2484,8 +2536,8 @@ impl McpHandler {
             .and_then(|v| v.as_str())
             .ok_or_else(|| McpError::invalid_params("Missing required parameter: symbol", None))?;
 
-        let index_name = self.get_single_index()?;
-        let store = SymbolStore::new(self.config.clone(), index_name)
+        let index_name = self.get_single_index_or_discover(args).await?;
+        let store = SymbolStore::new(self.config.clone(), &index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2543,8 +2595,8 @@ impl McpHandler {
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
 
-        let index_name = self.get_single_index()?;
-        let store = SymbolStore::new(self.config.clone(), index_name)
+        let index_name = self.get_single_index_or_discover(args).await?;
+        let store = SymbolStore::new(self.config.clone(), &index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2587,8 +2639,8 @@ impl McpHandler {
 
         let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(3) as u32;
 
-        let index_name = self.get_single_index()?;
-        let store = SymbolStore::new(self.config.clone(), index_name)
+        let index_name = self.get_single_index_or_discover(args).await?;
+        let store = SymbolStore::new(self.config.clone(), &index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2642,8 +2694,8 @@ impl McpHandler {
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         if include_impact {
-            let index_name = self.get_single_index()?;
-            let impact = analyze_diff_impact(&self.config, index_name, &diff)
+            let index_name = self.get_single_index_or_discover(args).await?;
+            let impact = analyze_diff_impact(&self.config, &index_name, &diff)
                 .await
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2754,8 +2806,8 @@ impl McpHandler {
             ));
         }
 
-        let index_name = self.get_single_index()?;
-        let impact = analyze_file_impact(&self.config, index_name, file)
+        let index_name = self.get_single_index_or_discover(args).await?;
+        let impact = analyze_file_impact(&self.config, &index_name, file)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2782,8 +2834,8 @@ impl McpHandler {
             .map(|d| d as u32)
             .unwrap_or(3);
 
-        let index_name = self.get_single_index()?;
-        let store = SymbolStore::new(self.config.clone(), index_name)
+        let index_name = self.get_single_index_or_discover(args).await?;
+        let store = SymbolStore::new(self.config.clone(), &index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2809,8 +2861,8 @@ impl McpHandler {
             .map(|l| l as usize)
             .unwrap_or(50);
 
-        let index_name = self.get_single_index()?;
-        let store = SymbolStore::new(self.config.clone(), index_name)
+        let index_name = self.get_single_index_or_discover(args).await?;
+        let store = SymbolStore::new(self.config.clone(), &index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -2838,8 +2890,8 @@ impl McpHandler {
             .map(|l| l as usize)
             .unwrap_or(50);
 
-        let index_name = self.get_single_index()?;
-        let store = SymbolStore::new(self.config.clone(), index_name)
+        let index_name = self.get_single_index_or_discover(args).await?;
+        let store = SymbolStore::new(self.config.clone(), &index_name)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
