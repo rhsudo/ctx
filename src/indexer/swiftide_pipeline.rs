@@ -637,6 +637,21 @@ impl OutlineExtractor {
     fn new(min_file_size: usize) -> Self {
         Self { min_file_size }
     }
+
+    /// Check if a language has full outliner support in swiftide-integrations v0.30.1
+    /// Some languages have unimplemented!() panics in CodeOutliner::is_unneeded_node
+    fn has_outliner_support(lang: &swiftide::integrations::treesitter::SupportedLanguages) -> bool {
+        use swiftide::integrations::treesitter::SupportedLanguages;
+        matches!(
+            lang,
+            SupportedLanguages::Rust
+                | SupportedLanguages::Python
+                | SupportedLanguages::Javascript
+                | SupportedLanguages::Typescript
+                | SupportedLanguages::Java
+                | SupportedLanguages::Ruby
+        )
+    }
 }
 
 impl WithIndexingDefaults for OutlineExtractor {}
@@ -651,6 +666,17 @@ impl Transformer for OutlineExtractor {
 
         // Try to generate outline for supported languages
         if let Some(lang) = detect_language(&node.path) {
+            // Check if this language has full outliner support
+            // Skip languages with unimplemented!() to avoid panics
+            if !Self::has_outliner_support(&lang) {
+                tracing::debug!(
+                    "Skipping outline generation for {} - language {:?} has incomplete outliner implementation in swiftide v0.30.1",
+                    node.path.display(),
+                    lang
+                );
+                return Ok(node);
+            }
+
             match OutlineCodeTreeSitter::try_for_language(lang, Some(self.min_file_size)) {
                 Ok(outliner) => {
                     // Try outline extraction, but return node unchanged on error

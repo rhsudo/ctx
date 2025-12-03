@@ -33,8 +33,10 @@ fn test_debug_help_shows_flags() {
 /// Test that debug fails without chat configuration
 #[test]
 fn test_debug_fails_without_chat_config() {
-    // Run in temp dir to avoid picking up local config
+    // Create a temp dir with an empty config file to prevent loading home config
     let dir = tempdir().unwrap();
+    let config_path = dir.path().join("config.toml");
+    std::fs::write(&config_path, "# Empty config\n").unwrap();
 
     let mut cmd = cargo_bin_cmd!("indexer");
     cmd.current_dir(dir.path())
@@ -42,6 +44,8 @@ fn test_debug_fails_without_chat_config() {
         .env_remove("INDEXER_CHAT_API_BASE")
         .env_remove("INDEXER_CHAT_MODEL")
         .env_remove("INDEXER_CHAT_API_KEY")
+        .arg("--config")
+        .arg(&config_path)
         .arg("debug")
         .arg("test error message");
 

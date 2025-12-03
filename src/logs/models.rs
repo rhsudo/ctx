@@ -7,11 +7,12 @@ use crate::debug::{InvestigationStep, LikelyCause};
 use crate::mcp::CodeReference;
 
 /// Log severity levels
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum LogLevel {
     Trace,
     Debug,
+    #[default]
     Info,
     Warn,
     Error,
@@ -55,12 +56,6 @@ impl std::fmt::Display for LogLevel {
             Self::Error => write!(f, "ERROR"),
             Self::Fatal => write!(f, "FATAL"),
         }
-    }
-}
-
-impl Default for LogLevel {
-    fn default() -> Self {
-        Self::Info
     }
 }
 
