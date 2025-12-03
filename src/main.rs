@@ -137,9 +137,16 @@ async fn main() -> Result<()> {
             host,
             port,
             index,
+            root,
         } => {
+            // Canonicalize root path if provided, otherwise use current directory
+            let root_path = match root {
+                Some(p) => Some(p.canonicalize().unwrap_or(p)),
+                None => std::env::current_dir().ok(),
+            };
+
             // index is Option<String> - when None, server will search all indexes
-            let server = McpServer::new(config.clone(), index);
+            let server = McpServer::new(config.clone(), index, root_path);
 
             // Determine transport (default to stdio)
             if sse {

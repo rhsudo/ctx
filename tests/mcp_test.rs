@@ -38,7 +38,7 @@ pub fn fibonacci(n: u32) -> u32 {
 #[test]
 fn test_mcp_server_info() {
     let config = indexer::config::Config::default();
-    let _server = indexer::mcp::McpServer::new(config, Some("test_index".to_string()));
+    let _server = indexer::mcp::McpServer::new(config, Some("test_index".to_string()), None);
 
     // Server should be created successfully
     assert!(true, "Server created successfully");
@@ -269,7 +269,7 @@ fn test_mcp_sse_server_startup() {
 
     rt.block_on(async {
         let config = indexer::config::Config::default();
-        let server = indexer::mcp::McpServer::new(config, Some("sse_test".to_string()));
+        let server = indexer::mcp::McpServer::new(config, Some("sse_test".to_string()), None);
 
         // Try to start SSE server on a random port
         // This will fail if port is in use, but tests the startup logic

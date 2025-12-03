@@ -92,6 +92,10 @@ pub enum Commands {
         /// Index name to serve (defaults to current directory)
         #[arg(short, long)]
         index: Option<String>,
+
+        /// Root directory for resolving relative file paths (defaults to current directory)
+        #[arg(short, long)]
+        root: Option<PathBuf>,
     },
 
     /// Watch a directory and incrementally update the index on changes

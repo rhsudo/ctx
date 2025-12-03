@@ -12,6 +12,7 @@ use rmcp::{
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::config::Config;
@@ -28,18 +29,20 @@ use super::session::{SessionAction, SessionManager};
 pub struct McpServer {
     config: Config,
     index_name: Option<String>,
+    /// Root directory for resolving relative file paths
+    root_path: Option<PathBuf>,
 }
 
 impl McpServer {
-    pub fn new(config: Config, index_name: Option<String>) -> Self {
-        Self { config, index_name }
+    pub fn new(config: Config, index_name: Option<String>, root_path: Option<PathBuf>) -> Self {
+        Self { config, index_name, root_path }
     }
 
     /// Start the MCP server with stdio transport
     pub async fn serve_stdio(&self) -> Result<()> {
         tracing::info!("Starting MCP server with stdio transport");
 
-        let handler = McpHandler::new(self.config.clone(), self.index_name.clone()).await?;
+        let handler = McpHandler::new(self.config.clone(), self.index_name.clone(), self.root_path.clone()).await?;
         let transport = stdio();
 
         let server = serve_server(handler, transport).await?;
@@ -54,6 +57,7 @@ impl McpServer {
 
         let config = self.config.clone();
         let index_name = self.index_name.clone();
+        let root_path = self.root_path.clone();
 
         let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
         let sse_server = SseServer::serve(addr).await?;
@@ -62,7 +66,8 @@ impl McpServer {
             // Note: This creates a new handler for each connection
             let config = config.clone();
             let index_name = index_name.clone();
-            futures::executor::block_on(async { McpHandler::new(config, index_name).await.unwrap() })
+            let root_path = root_path.clone();
+            futures::executor::block_on(async { McpHandler::new(config, index_name, root_path).await.unwrap() })
         });
 
         // Wait for cancellation
@@ -84,10 +89,12 @@ struct McpHandler {
     /// Optional index name. When None, searches across all available indexes.
     index_name: Option<String>,
     config: Config,
+    /// Root directory for resolving relative file paths
+    root_path: Option<PathBuf>,
 }
 
 impl McpHandler {
-    async fn new(config: Config, index_name: Option<String>) -> Result<Self> {
+    async fn new(config: Config, index_name: Option<String>, root_path: Option<PathBuf>) -> Result<Self> {
         let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
         let log_parser = Arc::new(LogParser::default());
 
@@ -150,6 +157,7 @@ impl McpHandler {
             session_manager,
             index_name,
             config,
+            root_path,
         })
     }
 
@@ -175,6 +183,35 @@ impl McpHandler {
                 None,
             )
         })
+    }
+
+    /// Resolve a file path. If the path is relative and root_path is set, resolve against root_path.
+    /// If the path is absolute, return it as-is.
+    /// If the path is relative and no root_path is set, return an error.
+    fn resolve_file_path(&self, path: &str) -> Result<String, McpError> {
+        let path_obj = std::path::Path::new(path);
+
+        if path_obj.is_absolute() {
+            return Ok(path.to_string());
+        }
+
+        // Path is relative - try to resolve against root_path
+        if let Some(ref root) = self.root_path {
+            // Strip leading ./ if present
+            let clean = path.strip_prefix("./").unwrap_or(path);
+            let resolved = root.join(clean);
+            Ok(resolved.to_string_lossy().to_string())
+        } else {
+            Err(McpError::invalid_params(
+                format!(
+                    "Path must be absolute. Got relative path: '{}'. \
+                     Either use absolute paths like /Users/name/project/src/file.rs, \
+                     or start the server with --root <path> to resolve relative paths.",
+                    path
+                ),
+                None,
+            ))
+        }
     }
 
     fn create_tools(has_query_engine: bool, has_debug_engine: bool, has_log_analysis: bool) -> Vec<Tool> {
@@ -1324,21 +1361,15 @@ impl McpHandler {
             McpError::invalid_params("Missing required parameter: path", None)
         })?;
 
-        // Validate absolute path
-        let path_obj = std::path::Path::new(path);
-        if !path_obj.is_absolute() {
-            return Err(McpError::invalid_params(
-                format!("Path must be absolute. Got relative path: '{}'. Use absolute paths like /Users/name/project/src/file.rs", path),
-                None
-            ));
-        }
+        // Resolve path: if relative and root_path is set, resolve against root_path
+        let resolved_path = self.resolve_file_path(path)?;
 
         let start_line = args.get("start_line").and_then(|v| v.as_u64()).map(|v| v as u32);
         let end_line = args.get("end_line").and_then(|v| v.as_u64()).map(|v| v as u32);
 
         let file_content = self
             .search_engine
-            .get_file(path, start_line, end_line)
+            .get_file(&resolved_path, start_line, end_line)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -1346,7 +1377,7 @@ impl McpHandler {
         self.add_files_to_session(args, vec![path.to_string()]);
 
         Ok(json!({
-            "path": path,
+            "path": resolved_path,
             "content": file_content.content,
             "total_lines": file_content.total_lines,
             "start_line": file_content.start_line,
@@ -1373,6 +1404,25 @@ impl McpHandler {
         // Remove duplicates and sort
         all_files.sort();
         all_files.dedup();
+
+        // If root_path is set, convert relative paths to absolute paths
+        let all_files: Vec<String> = if let Some(ref root) = self.root_path {
+            all_files
+                .into_iter()
+                .map(|f| {
+                    let p = std::path::Path::new(&f);
+                    if p.is_absolute() {
+                        f
+                    } else {
+                        // Strip leading ./ if present
+                        let clean = f.strip_prefix("./").unwrap_or(&f);
+                        root.join(clean).to_string_lossy().to_string()
+                    }
+                })
+                .collect()
+        } else {
+            all_files
+        };
 
         Ok(json!({
             "files": all_files,
