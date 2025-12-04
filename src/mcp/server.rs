@@ -20,8 +20,8 @@ use crate::debug::DebugEngine;
 use crate::docgen::DocgenEngine;
 use crate::logs::{LogAnalysisEngine, LogParser};
 use crate::search::{
-    CollectionType, ProbeSearch, QueryAnalysis, QueryAnalyzer, QueryContext, ReasoningPipeline,
-    ResultSynthesizer, SearchEngine, SearchFilter, SearchResult, SearchSynthesis,
+    CollectionType, HybridSearch, ProbeSearch, QueryAnalysis, QueryAnalyzer, QueryContext,
+    ReasoningPipeline, ResultSynthesizer, SearchEngine, SearchFilter, SearchResult, SearchSynthesis,
     detect_query_intent_heuristic, group_results_by_file, is_probe_available,
 };
 use crate::symbols::{SymbolIndex, SymbolKind, SymbolQuery};
@@ -84,6 +84,7 @@ impl McpServer {
 #[derive(Clone)]
 struct McpHandler {
     search_engine: Arc<SearchEngine>,
+    hybrid_search: Option<Arc<HybridSearch>>,
     query_engine: Option<Arc<QueryEngine>>,
     reasoning_pipeline: Option<Arc<ReasoningPipeline>>,
     debug_engine: Option<Arc<DebugEngine>>,
@@ -151,8 +152,17 @@ impl McpHandler {
             (None, None, None, None)
         };
 
+        // Create HybridSearch if probe is available and root_path is set
+        let hybrid_search = if let (true, Some(path)) = (config.probe.enabled, root_path.as_ref()) {
+            let rrf_k = config.probe.rrf_k;
+            Some(Arc::new(HybridSearch::with_rrf_k(path, rrf_k)))
+        } else {
+            None
+        };
+
         Ok(Self {
             search_engine,
+            hybrid_search,
             query_engine,
             reasoning_pipeline,
             debug_engine,
@@ -242,7 +252,7 @@ impl McpHandler {
                 name: Cow::Borrowed("search_code"),
                 title: Some("Search Code".to_string()),
                 description: Some(Cow::Borrowed(
-                    "Search the indexed codebase using semantic similarity. Returns relevant code chunks with file paths and line numbers. Supports session tracking for multi-turn debugging workflows.",
+                    "Search the indexed codebase using semantic similarity. Returns relevant code chunks with file paths and line numbers. Supports session tracking for multi-turn debugging workflows. Supports hybrid search combining semantic and lexical (BM25) when probe is available.",
                 )),
                 input_schema: Arc::new(create_schema(json!({
                     "type": "object",
@@ -254,6 +264,10 @@ impl McpHandler {
                         "limit": {
                             "type": "number",
                             "description": "Maximum number of results to return (default: 10)"
+                        },
+                        "hybrid": {
+                            "type": "boolean",
+                            "description": "Enable hybrid search combining semantic (embedding) and lexical (BM25) search using probe. Results are merged using RRF. Requires probe binary to be available."
                         },
                         "session_id": {
                             "type": "string",
@@ -1464,6 +1478,10 @@ impl McpHandler {
         let include_file_groups = args.get("include_file_groups").and_then(|v| v.as_bool()).unwrap_or(false);
         let include_synthesis = args.get("include_synthesis").and_then(|v| v.as_bool()).unwrap_or(false);
 
+        // Hybrid search: explicit parameter or config default
+        let use_hybrid = args.get("hybrid").and_then(|v| v.as_bool())
+            .unwrap_or(self.config.probe.hybrid_default);
+
         // Parse explicit filter parameters
         let explicit_content_types: Option<Vec<String>> = args
             .get("content_types")
@@ -1536,15 +1554,55 @@ impl McpHandler {
         // Get indexes to search (specific one or all available)
         let indexes = self.get_search_indexes().await?;
 
+        // Determine search mode info for response
+        let search_mode = if use_hybrid && self.hybrid_search.is_some() {
+            "hybrid"
+        } else {
+            "semantic"
+        };
+
         let mut results = if indexes.len() == 1 {
-            // Single index - use direct search with filters
-            self.search_engine
-                .search_with_filters(&indexes[0], query, search_limit, &context, &filter)
-                .await
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?
+            // Single index search
+            if use_hybrid {
+                // Try hybrid search if available
+                if let Some(ref hybrid) = self.hybrid_search {
+                    if hybrid.is_lexical_available() {
+                        // Use hybrid search with RRF merge
+                        hybrid.hybrid_search(
+                            &self.search_engine,
+                            &indexes[0],
+                            query,
+                            search_limit,
+                            &context,
+                            &filter,
+                        )
+                        .await
+                        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+                    } else {
+                        // Probe not available, fall back to semantic
+                        tracing::debug!("Hybrid search requested but probe not available, using semantic");
+                        self.search_engine
+                            .search_with_filters(&indexes[0], query, search_limit, &context, &filter)
+                            .await
+                            .map_err(|e| McpError::internal_error(e.to_string(), None))?
+                    }
+                } else {
+                    // No hybrid engine, use semantic
+                    self.search_engine
+                        .search_with_filters(&indexes[0], query, search_limit, &context, &filter)
+                        .await
+                        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+                }
+            } else {
+                // Regular semantic search
+                self.search_engine
+                    .search_with_filters(&indexes[0], query, search_limit, &context, &filter)
+                    .await
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?
+            }
         } else {
             // Multiple indexes - use multi-search and convert results
-            // Note: multi-search doesn't support filters yet, so we filter post-hoc
+            // Note: multi-search doesn't support hybrid or filters yet, so we filter post-hoc
             let multi_results = self.search_engine
                 .search_multi_with_context(&indexes, query, search_limit, &context)
                 .await
@@ -1640,8 +1698,10 @@ impl McpHandler {
                 "score": r.score,
                 "content_type": r.content_type,
                 "symbol_scope": r.symbol_scope,
-                "scope_kind": r.scope_kind
-            })).collect::<Vec<_>>()
+                "scope_kind": r.scope_kind,
+                "match_reason": r.match_reason
+            })).collect::<Vec<_>>(),
+            "search_mode": search_mode
         });
 
         // Add optional fields

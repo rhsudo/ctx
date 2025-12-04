@@ -48,6 +48,9 @@ pub struct Config {
 
     #[serde(default)]
     pub pdf: PdfConfig,
+
+    #[serde(default)]
+    pub probe: ProbeConfig,
 }
 
 
@@ -865,6 +868,52 @@ fn default_pdf_image_format() -> String {
 
 fn default_pdf_image_dir() -> String {
     "~/.indexer/pdf_images".to_string()
+}
+
+/// Probe integration configuration for hybrid search and AST queries
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProbeConfig {
+    /// Enable probe integration (default: true if probe binary is available)
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Enable hybrid search by default (combines semantic + lexical)
+    #[serde(default)]
+    pub hybrid_default: bool,
+
+    /// RRF constant for hybrid search ranking (default: 60)
+    /// Higher values give more weight to lower-ranked results
+    #[serde(default = "default_rrf_k")]
+    pub rrf_k: u32,
+
+    /// Use pre-filtering to narrow file candidates before semantic search
+    /// Can improve performance on large codebases
+    #[serde(default)]
+    pub prefilter_files: bool,
+
+    /// Maximum files to consider during pre-filtering
+    #[serde(default = "default_prefilter_limit")]
+    pub prefilter_limit: usize,
+}
+
+impl Default for ProbeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hybrid_default: false,
+            rrf_k: default_rrf_k(),
+            prefilter_files: false,
+            prefilter_limit: default_prefilter_limit(),
+        }
+    }
+}
+
+fn default_rrf_k() -> u32 {
+    60
+}
+
+fn default_prefilter_limit() -> usize {
+    100
 }
 
 impl Config {

@@ -152,15 +152,33 @@ async fn main() -> Result<()> {
                 exclude_patterns,
             };
 
-            let results = engine
-                .search_with_filters(
-                    &index_name,
-                    &query,
-                    limit,
-                    &indexer::search::QueryContext::default(),
-                    &filter,
-                )
-                .await?;
+            let context = indexer::search::QueryContext::for_code_search();
+
+            let results = if hybrid && config.probe.enabled {
+                // Use hybrid search combining semantic + lexical via probe
+                let root_path = std::env::current_dir()?;
+                let hybrid_engine = indexer::search::HybridSearch::with_rrf_k(&root_path, config.probe.rrf_k);
+
+                if hybrid_engine.is_lexical_available() {
+                    hybrid_engine.hybrid_search(
+                        &engine,
+                        &index_name,
+                        &query,
+                        limit,
+                        &context,
+                        &filter,
+                    ).await?
+                } else {
+                    tracing::warn!("Hybrid search requested but probe binary not found. Using semantic-only search.");
+                    engine
+                        .search_with_filters(&index_name, &query, limit, &context, &filter)
+                        .await?
+                }
+            } else {
+                engine
+                    .search_with_filters(&index_name, &query, limit, &context, &filter)
+                    .await?
+            };
 
             // Generate file groups if requested
             let file_groups = if group_by_file {

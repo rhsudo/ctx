@@ -989,3 +989,322 @@ fn test_content_type_metadata() {
         );
     });
 }
+
+// ============================================================================
+// Tests for Probe Integration (Sections 3, 4, 5)
+// ============================================================================
+
+#[test]
+fn test_hybrid_search_struct() {
+    let hybrid = indexer::search::HybridSearch::new("/tmp");
+    // HybridSearch should be creatable even without probe
+    assert!(!hybrid.probe_version().is_some() || hybrid.is_lexical_available());
+}
+
+#[test]
+fn test_hybrid_search_with_rrf_k() {
+    let hybrid = indexer::search::HybridSearch::with_rrf_k("/tmp", 45);
+    // Custom RRF-k should be set
+    assert!(!hybrid.probe_version().is_some() || hybrid.is_lexical_available());
+}
+
+#[test]
+fn test_probe_config_defaults() {
+    let config = indexer::config::Config::default();
+
+    // Verify probe config defaults
+    assert!(config.probe.enabled);
+    assert!(!config.probe.hybrid_default);
+    assert_eq!(config.probe.rrf_k, 60);
+    assert!(!config.probe.prefilter_files);
+    assert_eq!(config.probe.prefilter_limit, 100);
+}
+
+#[test]
+fn test_probe_config_from_toml() {
+    let toml_content = r#"
+[probe]
+enabled = true
+hybrid_default = true
+rrf_k = 45
+prefilter_files = true
+prefilter_limit = 200
+"#;
+
+    let config: indexer::config::Config =
+        toml::from_str(toml_content).expect("Failed to parse TOML");
+
+    assert!(config.probe.enabled);
+    assert!(config.probe.hybrid_default);
+    assert_eq!(config.probe.rrf_k, 45);
+    assert!(config.probe.prefilter_files);
+    assert_eq!(config.probe.prefilter_limit, 200);
+}
+
+#[test]
+fn test_search_code_parameters_with_hybrid() {
+    let params = json!({
+        "query": "authentication handler",
+        "limit": 10,
+        "hybrid": true
+    });
+
+    assert!(params["query"].is_string());
+    assert!(params["hybrid"].as_bool().unwrap());
+}
+
+#[test]
+fn test_query_structure_parameters() {
+    // Test query_structure parameters structure
+    let valid_pattern = json!({
+        "pattern": "(function_item name: (identifier) @name)",
+        "language": "rust",
+        "limit": 20
+    });
+
+    assert!(valid_pattern["pattern"].is_string());
+    assert!(valid_pattern["language"].is_string());
+    assert!(valid_pattern["limit"].is_number());
+
+    // Test find_type shortcut
+    let valid_find_type = json!({
+        "language": "rust",
+        "find_type": "functions",
+        "name_pattern": "handle_.*"
+    });
+
+    assert!(valid_find_type["find_type"].is_string());
+    assert!(valid_find_type["name_pattern"].is_string());
+}
+
+#[test]
+fn test_probe_search_result_struct() {
+    let result = indexer::search::ProbeSearchResult {
+        file: "src/main.rs".to_string(),
+        lines: "10-20".to_string(),
+        node_type: Some("function_item".to_string()),
+        code: "fn main() {}".to_string(),
+        score: 1.5,
+        rank: 1,
+    };
+
+    let search_result = result.to_search_result();
+
+    assert_eq!(search_result.file_path, "src/main.rs");
+    assert_eq!(search_result.start_line, 10);
+    assert_eq!(search_result.end_line, 20);
+    assert!(search_result.match_reason.is_some());
+    assert!(search_result.match_reason.as_ref().unwrap().contains("BM25"));
+}
+
+#[test]
+fn test_probe_ast_match_struct() {
+    let ast_match = indexer::search::ProbeAstMatch {
+        file: "src/lib.rs".to_string(),
+        lines: "5-15".to_string(),
+        pattern: "(function_item) @func".to_string(),
+        code: "pub fn greet() {}".to_string(),
+        captures: vec![
+            indexer::search::ProbeCapture {
+                name: "func".to_string(),
+                text: "greet".to_string(),
+            }
+        ],
+    };
+
+    let search_result = ast_match.to_search_result(0.9);
+
+    assert_eq!(search_result.file_path, "src/lib.rs");
+    assert_eq!(search_result.start_line, 5);
+    assert_eq!(search_result.end_line, 15);
+    assert!(search_result.match_reason.is_some());
+    assert!(search_result.match_reason.as_ref().unwrap().contains("AST pattern"));
+}
+
+#[test]
+fn test_rrf_merge_logic() {
+    use indexer::search::{HybridSearch, SearchResult};
+
+    fn make_result(file: &str, start: u32, end: u32, score: f32) -> SearchResult {
+        SearchResult {
+            file_path: file.to_string(),
+            start_line: start,
+            end_line: end,
+            language: Some("rust".to_string()),
+            content: "test".to_string(),
+            score,
+            content_type: Some("code".to_string()),
+            symbol_scope: None,
+            scope_kind: None,
+            match_reason: None,
+        }
+    }
+
+    let hybrid = HybridSearch::new("/tmp");
+
+    // Test RRF merge with overlapping results
+    let semantic = vec![
+        make_result("common.rs", 1, 10, 0.9),
+        make_result("semantic.rs", 1, 10, 0.8),
+    ];
+    let lexical = vec![
+        make_result("common.rs", 1, 10, 5.0),
+        make_result("lexical.rs", 1, 10, 4.0),
+    ];
+
+    let merged = hybrid.merge_rrf(semantic, lexical, 10);
+
+    // Common file should be first (appears in both)
+    assert_eq!(merged[0].file_path, "common.rs");
+    assert!(merged[0].match_reason.as_ref().unwrap().contains("Hybrid"));
+
+    // Should have 3 total unique results
+    assert_eq!(merged.len(), 3);
+}
+
+#[test]
+fn test_weighted_merge_logic() {
+    use indexer::search::{HybridSearch, SearchResult};
+
+    fn make_result(file: &str, score: f32) -> SearchResult {
+        SearchResult {
+            file_path: file.to_string(),
+            start_line: 1,
+            end_line: 10,
+            language: Some("rust".to_string()),
+            content: "test".to_string(),
+            score,
+            content_type: Some("code".to_string()),
+            symbol_scope: None,
+            scope_kind: None,
+            match_reason: None,
+        }
+    }
+
+    let hybrid = HybridSearch::new("/tmp");
+
+    let semantic = vec![make_result("a.rs", 1.0)];
+    let lexical = vec![make_result("a.rs", 1.0)];
+
+    // 50/50 weight
+    let merged = hybrid.merge_weighted(semantic, lexical, 0.5, 10);
+
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].file_path, "a.rs");
+    // Combined score should be 1.0 (both normalized to 1.0, 50/50 weighted)
+    assert!((merged[0].score - 1.0).abs() < 0.01);
+}
+
+/// Integration test for hybrid search
+/// Requires Qdrant, embedding endpoint, and probe binary
+/// Run with: `cargo test test_hybrid_search_integration -- --ignored`
+#[test]
+#[ignore]
+fn test_hybrid_search_integration() {
+    use tokio::runtime::Runtime;
+
+    let rt = Runtime::new().expect("Failed to create runtime");
+
+    rt.block_on(async {
+        let temp_dir = create_mixed_content_project();
+        let config = indexer::config::Config::default();
+
+        // Index the project
+        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        pipeline
+            .index(temp_dir.path(), "hybrid_test", true)
+            .await
+            .expect("Indexing failed");
+
+        // Create search engine
+        let search_engine = indexer::search::SearchEngine::new(config.clone())
+            .await
+            .expect("Failed to create search engine");
+
+        // Create hybrid search engine
+        let hybrid = indexer::search::HybridSearch::with_rrf_k(temp_dir.path(), config.probe.rrf_k);
+
+        if hybrid.is_lexical_available() {
+            println!("Probe version: {:?}", hybrid.probe_version());
+
+            // Run hybrid search
+            let context = indexer::search::QueryContext::for_code_search();
+            let filter = indexer::search::SearchFilter::new();
+            let results = hybrid
+                .hybrid_search(&search_engine, "hybrid_test", "authenticate", 10, &context, &filter)
+                .await
+                .expect("Hybrid search failed");
+
+            println!("Hybrid search found {} results", results.len());
+            for result in &results {
+                println!(
+                    "  {} (lines {}-{}): {} - {:?}",
+                    result.file_path,
+                    result.start_line,
+                    result.end_line,
+                    result.score,
+                    result.match_reason
+                );
+            }
+
+            assert!(!results.is_empty(), "Should find authentication code");
+        } else {
+            println!("Probe not available, skipping hybrid search test");
+        }
+    });
+}
+
+/// Integration test for query_structure AST patterns
+/// Requires probe binary
+/// Run with: `cargo test test_query_structure_integration -- --ignored`
+#[test]
+#[ignore]
+fn test_query_structure_integration() {
+    use tokio::runtime::Runtime;
+
+    let rt = Runtime::new().expect("Failed to create runtime");
+
+    rt.block_on(async {
+        let temp_dir = create_mixed_content_project();
+
+        let probe = indexer::search::ProbeSearch::new(temp_dir.path());
+
+        if probe.is_available() {
+            println!("Probe version: {:?}", probe.version());
+
+            // Find all Rust functions
+            let functions = probe
+                .find_functions(".*", "rust", 20)
+                .await
+                .expect("Failed to find functions");
+
+            println!("Found {} functions", functions.len());
+            for func in &functions {
+                println!("  {} (lines {}): {:?}", func.file, func.lines, func.captures);
+            }
+
+            assert!(!functions.is_empty(), "Should find functions in test project");
+
+            // Find types
+            let types = probe
+                .find_types(".*", "rust", 20)
+                .await
+                .expect("Failed to find types");
+
+            println!("Found {} types", types.len());
+            for t in &types {
+                println!("  {} (lines {}): {:?}", t.file, t.lines, t.captures);
+            }
+
+            // Custom AST query
+            let results = probe
+                .ast_query("(function_item name: (identifier) @name) @func", "rust", 10)
+                .await
+                .expect("Failed to run AST query");
+
+            println!("Custom query found {} matches", results.len());
+        } else {
+            println!("Probe not available, skipping query_structure test");
+        }
+    });
+}

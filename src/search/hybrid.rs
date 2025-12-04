@@ -6,15 +6,15 @@
 use anyhow::Result;
 use std::collections::HashMap;
 use std::path::Path;
-
-use super::{ProbeSearch, SearchResult};
+use super::{ProbeSearch, SearchResult, SwiftideSearchEngine, SearchFilter, QueryContext};
 
 /// RRF constant - higher values give more weight to lower-ranked results
-const RRF_K: f64 = 60.0;
+const DEFAULT_RRF_K: f64 = 60.0;
 
 /// Hybrid search engine combining semantic and lexical search
 pub struct HybridSearch {
     probe: ProbeSearch,
+    rrf_k: f64,
 }
 
 impl HybridSearch {
@@ -22,12 +22,26 @@ impl HybridSearch {
     pub fn new(root_path: impl AsRef<Path>) -> Self {
         Self {
             probe: ProbeSearch::new(root_path),
+            rrf_k: DEFAULT_RRF_K,
+        }
+    }
+
+    /// Create with custom RRF constant
+    pub fn with_rrf_k(root_path: impl AsRef<Path>, rrf_k: u32) -> Self {
+        Self {
+            probe: ProbeSearch::new(root_path),
+            rrf_k: rrf_k as f64,
         }
     }
 
     /// Check if lexical search is available (probe binary present)
     pub fn is_lexical_available(&self) -> bool {
         self.probe.is_available()
+    }
+
+    /// Get probe version if available
+    pub fn probe_version(&self) -> Option<String> {
+        self.probe.version()
     }
 
     /// Perform lexical-only search using probe
@@ -39,6 +53,93 @@ impl HybridSearch {
     ) -> Result<Vec<SearchResult>> {
         let results = self.probe.lexical_search(query, limit, file_pattern).await?;
         Ok(results.into_iter().map(|r| r.to_search_result()).collect())
+    }
+
+    /// Perform hybrid search combining semantic and lexical results
+    ///
+    /// Runs both searches in parallel and merges results using RRF
+    pub async fn hybrid_search(
+        &self,
+        search_engine: &SwiftideSearchEngine,
+        index_name: &str,
+        query: &str,
+        limit: usize,
+        context: &QueryContext,
+        filter: &SearchFilter,
+    ) -> Result<Vec<SearchResult>> {
+        // If probe isn't available, fall back to semantic-only
+        if !self.is_lexical_available() {
+            tracing::debug!("Probe not available, falling back to semantic-only search");
+            return search_engine.search_with_filters(index_name, query, limit, context, filter).await;
+        }
+
+        // Run semantic and lexical search in parallel
+        let semantic_limit = limit * 2; // Get more candidates for better fusion
+        let lexical_limit = limit * 2;
+
+        let (semantic_result, lexical_result) = tokio::join!(
+            search_engine.search_with_filters(index_name, query, semantic_limit, context, filter),
+            self.probe.lexical_search(query, lexical_limit, None)
+        );
+
+        let semantic_results = semantic_result?;
+        let lexical_results: Vec<SearchResult> = lexical_result
+            .unwrap_or_else(|e| {
+                tracing::warn!("Lexical search failed, using semantic only: {}", e);
+                vec![]
+            })
+            .into_iter()
+            .map(|r| r.to_search_result())
+            .collect();
+
+        // Merge using RRF
+        let merged = self.merge_rrf(semantic_results, lexical_results, limit);
+        Ok(merged)
+    }
+
+    /// Pre-filter files using lexical search before semantic search
+    ///
+    /// Useful for large codebases where narrowing the file set first improves performance
+    #[allow(clippy::too_many_arguments)]
+    pub async fn prefilter_search(
+        &self,
+        search_engine: &SwiftideSearchEngine,
+        index_name: &str,
+        query: &str,
+        limit: usize,
+        prefilter_limit: usize,
+        context: &QueryContext,
+        filter: &SearchFilter,
+    ) -> Result<Vec<SearchResult>> {
+        // If probe isn't available, fall back to regular search
+        if !self.is_lexical_available() {
+            return search_engine.search_with_filters(index_name, query, limit, context, filter).await;
+        }
+
+        // Get candidate files from lexical search
+        let lexical_results = self.probe.lexical_search(query, prefilter_limit, None).await?;
+
+        if lexical_results.is_empty() {
+            // No lexical matches, fall back to regular search
+            return search_engine.search_with_filters(index_name, query, limit, context, filter).await;
+        }
+
+        // Extract unique file paths
+        let candidate_files: Vec<String> = lexical_results
+            .iter()
+            .map(|r| r.file.clone())
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        tracing::debug!("Pre-filter narrowed to {} candidate files", candidate_files.len());
+
+        // Create filter with file paths
+        let mut prefilter = filter.clone();
+        prefilter.file_patterns = Some(candidate_files);
+
+        // Run semantic search on filtered files
+        search_engine.search_with_filters(index_name, query, limit, context, &prefilter).await
     }
 
     /// Merge semantic and lexical results using Reciprocal Rank Fusion
@@ -55,7 +156,7 @@ impl HybridSearch {
         // Process semantic results
         for (rank, result) in semantic_results.into_iter().enumerate() {
             let key = result_key(&result);
-            let rrf_score = 1.0 / (RRF_K + (rank + 1) as f64);
+            let rrf_score = 1.0 / (self.rrf_k + (rank + 1) as f64);
 
             let entry = rrf_scores.entry(key).or_insert_with(|| RrfEntry {
                 result: result.clone(),
@@ -70,7 +171,7 @@ impl HybridSearch {
         // Process lexical results
         for (rank, result) in lexical_results.into_iter().enumerate() {
             let key = result_key(&result);
-            let rrf_score = 1.0 / (RRF_K + (rank + 1) as f64);
+            let rrf_score = 1.0 / (self.rrf_k + (rank + 1) as f64);
 
             let entry = rrf_scores.entry(key.clone()).or_insert_with(|| RrfEntry {
                 result: result.clone(),

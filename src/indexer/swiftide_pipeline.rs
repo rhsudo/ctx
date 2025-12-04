@@ -252,6 +252,7 @@ impl SwiftidePipeline {
     }
 
     /// Run the indexing pipeline with any embedder type
+    #[allow(clippy::too_many_arguments)]
     async fn run_pipeline_with_embedder<E: EmbeddingModel + Clone + 'static>(
         &self,
         root: &Path,
