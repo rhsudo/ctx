@@ -187,8 +187,28 @@ async fn main() -> Result<()> {
                 None
             };
 
-            // Generate synthesis if requested and chat is configured
-            let synthesis = if synthesize {
+            // Handle synthesis: streaming for terminal, JSON for --json flag
+            if synthesize && !json {
+                // Streaming mode: output directly to terminal and skip results
+                if let Some(ref chat_config) = config.chat {
+                    match indexer::search::ResultSynthesizer::new(chat_config) {
+                        Ok(synthesizer) => {
+                            if let Err(e) = synthesizer.synthesize_streaming(&query, None, &results).await {
+                                tracing::warn!("Synthesis failed: {}", e);
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!("Failed to create synthesizer: {}", e);
+                        }
+                    }
+                } else {
+                    eprintln!("Warning: --synthesize requires [chat] configuration.");
+                }
+                return Ok(());
+            }
+
+            // Generate synthesis for JSON output
+            let synthesis = if synthesize && json {
                 if let Some(ref chat_config) = config.chat {
                     match indexer::search::ResultSynthesizer::new(chat_config) {
                         Ok(synthesizer) => {
@@ -233,34 +253,6 @@ async fn main() -> Result<()> {
             } else if results.is_empty() {
                 println!("No results found for: {}", query);
             } else {
-                // Print synthesis first if available
-                if let Some(synth) = &synthesis {
-                    println!("📊 Synthesis");
-                    println!("────────────");
-                    println!("{}\n", synth.summary);
-
-                    if !synth.key_findings.is_empty() {
-                        println!("Key Findings:");
-                        for finding in &synth.key_findings {
-                            println!("  • {}", finding);
-                        }
-                        println!();
-                    }
-
-                    if let Some(ref relationships) = synth.relationships {
-                        println!("Relationships: {}\n", relationships);
-                    }
-
-                    if !synth.suggested_searches.is_empty() {
-                        println!("Suggested Searches:");
-                        for search in &synth.suggested_searches {
-                            println!("  → {}", search);
-                        }
-                        println!();
-                    }
-                    println!("────────────\n");
-                }
-
                 // Print file groups if requested
                 if let Some(groups) = &file_groups {
                     println!("📁 File Groups ({} files)\n", groups.len());

@@ -323,8 +323,8 @@ pub struct QdrantConfig {
 /// Query/search configuration
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct QueryConfig {
-    /// Enable hybrid search combining dense and sparse vectors (Phase 2)
-    /// Requires sparse_embeddings to be enabled during indexing
+    /// Enable hybrid search combining semantic (dense vectors) + lexical (probe)
+    /// Uses RRF to merge results from both search types
     #[serde(default)]
     pub hybrid_search: bool,
 

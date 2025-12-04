@@ -69,8 +69,8 @@ pub enum Commands {
         #[arg(long)]
         fastembed: bool,
 
-        /// Use hybrid search combining dense and sparse vectors (Phase 2)
-        /// Requires the index to have been created with sparse_embeddings enabled
+        /// Use hybrid search combining semantic (dense vectors) + lexical (probe)
+        /// Uses RRF (Reciprocal Rank Fusion) to merge results from both search types
         #[arg(long)]
         hybrid: bool,
 

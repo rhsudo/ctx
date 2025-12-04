@@ -12,7 +12,9 @@ use async_openai::{
     },
     Client,
 };
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::io::{self, Write};
 
 use crate::config::ChatConfig;
 
@@ -103,7 +105,62 @@ impl ResultSynthesizer {
             .and_then(|c| c.message.content.as_ref())
             .ok_or_else(|| anyhow::anyhow!("No response from LLM"))?;
 
-        self.parse_synthesis_response(content, results.len())
+        self.parse_synthesis_response(content, results.len(), content)
+    }
+
+    /// Synthesize search results and stream the response directly to stdout
+    pub async fn synthesize_streaming(
+        &self,
+        query: &str,
+        query_analysis: Option<&QueryAnalysis>,
+        results: &[SearchResult],
+    ) -> Result<()> {
+        if results.is_empty() {
+            println!("No results found for this query.");
+            return Ok(());
+        }
+
+        let system_prompt = STREAMING_SYNTHESIS_PROMPT;
+        let user_prompt = self.build_synthesis_prompt(query, query_analysis, results);
+
+        let messages: Vec<ChatCompletionRequestMessage> = vec![
+            ChatCompletionRequestSystemMessageArgs::default()
+                .content(system_prompt)
+                .build()?
+                .into(),
+            ChatCompletionRequestUserMessageArgs::default()
+                .content(user_prompt)
+                .build()?
+                .into(),
+        ];
+
+        let request = CreateChatCompletionRequestArgs::default()
+            .model(&self.model)
+            .messages(messages)
+            .temperature(0.3)
+            .stream(true)
+            .build()?;
+
+        let mut stream = self.client.chat().create_stream(request).await?;
+
+        while let Some(response) = stream.next().await {
+            match response {
+                Ok(resp) => {
+                    if let Some(choice) = resp.choices.first() {
+                        if let Some(ref content) = choice.delta.content {
+                            print!("{}", content);
+                            io::stdout().flush()?;
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Stream error: {}", e);
+                }
+            }
+        }
+        println!();
+
+        Ok(())
     }
 
     /// Build the prompt for synthesis
@@ -148,41 +205,45 @@ impl ResultSynthesizer {
             prompt.push_str(&format!("Content:\n```\n{}\n```\n\n", result.content));
         }
 
-        prompt.push_str("Provide your synthesis as JSON.");
         prompt
     }
 
     /// Parse the LLM response into SearchSynthesis
-    fn parse_synthesis_response(&self, content: &str, result_count: usize) -> Result<SearchSynthesis> {
+    fn parse_synthesis_response(&self, content: &str, result_count: usize, raw_response: &str) -> Result<SearchSynthesis> {
         let json_str = extract_json(content);
 
-        if let Ok(parsed) = serde_json::from_str::<SynthesisResponse>(&json_str) {
-            // Validate and clamp most_relevant indices
-            let most_relevant: Vec<usize> = parsed
-                .most_relevant
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|&idx| idx < result_count)
-                .collect();
+        match serde_json::from_str::<SynthesisResponse>(&json_str) {
+            Ok(parsed) => {
+                // Validate and clamp most_relevant indices
+                let most_relevant: Vec<usize> = parsed
+                    .most_relevant
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|&idx| idx < result_count)
+                    .collect();
 
-            return Ok(SearchSynthesis {
-                summary: parsed.summary,
-                key_findings: parsed.key_findings.unwrap_or_default(),
-                relationships: parsed.relationships,
-                most_relevant,
-                suggested_searches: parsed.suggested_searches.unwrap_or_default(),
-            });
+                Ok(SearchSynthesis {
+                    summary: parsed.summary,
+                    key_findings: parsed.key_findings.unwrap_or_default(),
+                    relationships: parsed.relationships,
+                    most_relevant,
+                    suggested_searches: parsed.suggested_searches.unwrap_or_default(),
+                })
+            }
+            Err(e) => {
+                // Log the parse error for debugging
+                tracing::debug!("Failed to parse synthesis JSON: {}. Extracted: {}", e, &json_str[..json_str.len().min(200)]);
+
+                // Fallback: use the raw LLM response as the summary
+                Ok(SearchSynthesis {
+                    summary: raw_response.to_string(),
+                    key_findings: vec![],
+                    relationships: None,
+                    most_relevant: if result_count > 0 { vec![0] } else { vec![] },
+                    suggested_searches: vec![],
+                })
+            }
         }
-
-        // Fallback: return a basic synthesis
-        tracing::warn!("Failed to parse synthesis response, using fallback");
-        Ok(SearchSynthesis {
-            summary: format!("Found {} results. Review the results below.", result_count),
-            key_findings: vec![],
-            relationships: None,
-            most_relevant: if result_count > 0 { vec![0] } else { vec![] },
-            suggested_searches: vec![],
-        })
     }
 }
 
@@ -253,6 +314,17 @@ Guidelines:
 - Note any patterns (e.g., "all results are in the auth module")
 - Suggest searches for related code the user might need
 - most_relevant should contain 1-3 indices of the best results"#;
+
+const STREAMING_SYNTHESIS_PROMPT: &str = r#"You are a code search result analyzer. Synthesize the search results into a clear, human-readable summary.
+
+Write a concise analysis that includes:
+1. A brief summary of what was found and how it relates to the query
+2. Key findings with specific file paths and line numbers
+3. How the code pieces relate to each other (call chains, dependencies, patterns)
+4. Suggestions for follow-up exploration if relevant
+
+Be direct, specific, and information-dense. Reference actual file paths and line numbers from the results.
+Format your response for terminal output - use plain text, no markdown headers or special formatting."#;
 
 #[cfg(test)]
 mod tests {
