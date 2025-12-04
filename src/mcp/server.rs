@@ -295,6 +295,10 @@ impl McpHandler {
                         "include_synthesis": {
                             "type": "boolean",
                             "description": "Include LLM-generated synthesis of results with summary, key findings, and suggested searches (default: false)"
+                        },
+                        "terse": {
+                            "type": "boolean",
+                            "description": "When include_synthesis is true, return terse synthesis with one-sentence answer, key bullet points (max 5), and source references only (default: false)"
                         }
                     },
                     "required": ["query"]
@@ -410,6 +414,10 @@ impl McpHandler {
                         "session_id": {
                             "type": "string",
                             "description": "Optional session ID for tracking context across multiple tool calls. Session history influences search and provides context to the LLM."
+                        },
+                        "terse": {
+                            "type": "boolean",
+                            "description": "Return terse answer with one-sentence response, key bullet points (max 5), and file references only (default: false)"
                         }
                     },
                     "required": ["question"]
@@ -539,6 +547,14 @@ impl McpHandler {
                         "include_code_index": {
                             "type": "boolean",
                             "description": "Include local code index in search results (default: false)"
+                        },
+                        "session_id": {
+                            "type": "string",
+                            "description": "Optional session ID for tracking context across web searches. Tracks queries, discovered URLs, and key findings."
+                        },
+                        "terse": {
+                            "type": "boolean",
+                            "description": "Return terse synthesis with one-sentence answer, key bullet points (max 5), and source references only (default: false)"
                         }
                     },
                     "required": ["query"]
@@ -565,6 +581,14 @@ impl McpHandler {
                         "include_code_index": {
                             "type": "boolean",
                             "description": "Include local code index in research (default: false)"
+                        },
+                        "session_id": {
+                            "type": "string",
+                            "description": "Optional session ID for tracking research context. Tracks queries, discovered URLs, and key findings across research iterations."
+                        },
+                        "terse": {
+                            "type": "boolean",
+                            "description": "Return terse research report with concise summary and bullet points (default: false)"
                         }
                     },
                     "required": ["topic"]
@@ -2018,6 +2042,11 @@ impl McpHandler {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
+        let terse = args
+            .get("terse")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
         // Create web search engine
         let web_engine = if include_code {
             crate::web::WebSearchEngine::with_search_engine(
@@ -2037,9 +2066,26 @@ impl McpHandler {
         };
 
         let answer = web_engine
-            .search(query, include_code, index_name)
+            .search_with_options(query, include_code, index_name, terse)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        // Track in session if session_id provided
+        if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
+            // Record the search query
+            self.session_manager.update(session_id, SessionAction::RecordSearch {
+                query: query.to_string(),
+                tool: "web_search".to_string(),
+                result_count: answer.web_sources.len(),
+                findings_summary: Some(answer.answer.chars().take(200).collect()),
+            });
+
+            // Track discovered URLs as relevant files
+            let urls: Vec<String> = answer.web_sources.iter().map(|s| s.url.clone()).collect();
+            if !urls.is_empty() {
+                self.session_manager.update(session_id, SessionAction::AddFiles(urls));
+            }
+        }
 
         Ok(json!({
             "answer": answer.answer,
@@ -2054,7 +2100,8 @@ impl McpHandler {
                 "end_line": c.end_line,
                 "content": c.content
             })).collect::<Vec<_>>(),
-            "queries_used": answer.queries_used
+            "queries_used": answer.queries_used,
+            "terse": terse
         }))
     }
 
@@ -2066,6 +2113,11 @@ impl McpHandler {
 
         let include_code = args
             .get("include_code_index")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let terse = args
+            .get("terse")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
@@ -2089,9 +2141,43 @@ impl McpHandler {
 
         let manager = research_engine.create_session_manager();
         let report = research_engine
-            .research(topic, include_code, index_name, &manager, false)
+            .research_with_options(topic, include_code, index_name, &manager, false, terse)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        // Track in session if session_id provided
+        if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
+            // Record the research query
+            self.session_manager.update(session_id, SessionAction::RecordSearch {
+                query: topic.to_string(),
+                tool: "web_research".to_string(),
+                result_count: report.sources.len(),
+                findings_summary: Some(report.summary.chars().take(300).collect()),
+            });
+
+            // Track discovered URLs
+            let urls: Vec<String> = report.sources.iter().map(|s| s.url.clone()).collect();
+            if !urls.is_empty() {
+                self.session_manager.update(session_id, SessionAction::AddFiles(urls));
+            }
+
+            // Track all queries used during research
+            for query in &report.queries {
+                self.session_manager.update(session_id, SessionAction::RecordSearch {
+                    query: query.clone(),
+                    tool: "web_research_subquery".to_string(),
+                    result_count: 0,
+                    findings_summary: None,
+                });
+            }
+
+            // Add key insight from research summary
+            if !report.summary.is_empty() {
+                self.session_manager.update(session_id, SessionAction::AddInsight(
+                    format!("Research on '{}': {}", topic, report.summary.chars().take(200).collect::<String>())
+                ));
+            }
+        }
 
         Ok(json!({
             "topic": report.topic,
@@ -2113,7 +2199,8 @@ impl McpHandler {
             })).collect::<Vec<_>>(),
             "queries": report.queries,
             "coverage_score": report.coverage_score,
-            "session_id": report.session_id
+            "session_id": report.session_id,
+            "terse": terse
         }))
     }
 

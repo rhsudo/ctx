@@ -107,6 +107,7 @@ async fn main() -> Result<()> {
             file_patterns,
             exclude_patterns,
             synthesize,
+            terse: _terse,
             group_by_file,
             json,
         } => {
@@ -643,6 +644,7 @@ async fn main() -> Result<()> {
             json,
             fastembed,
             session: _session,
+            terse: _terse,
         } => {
             // Check if chat is configured (required for reasoning)
             if !no_reasoning && !config.is_chat_configured() {
@@ -880,6 +882,8 @@ async fn main() -> Result<()> {
             query,
             index,
             output,
+            session: _session,
+            terse: _terse,
             json,
         } => {
             // Check if chat is configured
@@ -979,6 +983,8 @@ async fn main() -> Result<()> {
             persist: _,
             max_queries,
             max_iterations,
+            session: _session,
+            terse: _terse,
             json,
         } => {
             // Apply CLI overrides for research limits

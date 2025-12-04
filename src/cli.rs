@@ -99,6 +99,10 @@ pub enum Commands {
         #[arg(long)]
         synthesize: bool,
 
+        /// Use terse output mode for concise synthesis (requires --synthesize)
+        #[arg(long)]
+        terse: bool,
+
         /// Group results by file (shows file-level summary with chunk count and line ranges)
         #[arg(long)]
         group_by_file: bool,
@@ -242,6 +246,10 @@ pub enum Commands {
         /// Session ID for maintaining context across multiple questions
         #[arg(long)]
         session: Option<String>,
+
+        /// Use terse output mode for concise responses
+        #[arg(long)]
+        terse: bool,
     },
 
     /// Debug an issue by analyzing error messages or symptoms
@@ -358,6 +366,14 @@ pub enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
 
+        /// Session ID for maintaining context across multiple web searches
+        #[arg(long)]
+        session: Option<String>,
+
+        /// Use terse output mode for concise responses
+        #[arg(long)]
+        terse: bool,
+
         /// Output as JSON
         #[arg(long)]
         json: bool,
@@ -387,6 +403,14 @@ pub enum Commands {
         /// Maximum number of research iterations
         #[arg(long)]
         max_iterations: Option<usize>,
+
+        /// Session ID for maintaining context across multiple research sessions
+        #[arg(long)]
+        session: Option<String>,
+
+        /// Use terse output mode for concise responses
+        #[arg(long)]
+        terse: bool,
 
         /// Output as JSON
         #[arg(long)]

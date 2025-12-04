@@ -67,6 +67,18 @@ Based on the gathered information, create a well-structured report that:
 
 Format the report in Markdown."#;
 
+const TERSE_REPORT_GENERATION_PROMPT: &str = r#"You are a technical writer creating a concise research summary.
+
+Provide a brief, focused summary that:
+- Leads with the most important finding
+- Covers only key facts and actionable insights
+- Omits unnecessary details and caveats
+- Uses bullet points for clarity
+- Keeps the entire response under 300 words
+- Cites only the most relevant sources
+
+Be direct and skip lengthy introductions."#;
+
 /// Engine for comprehensive research investigations
 pub struct ResearchEngine {
     searxng: SearXNGClient,
@@ -118,6 +130,19 @@ impl ResearchEngine {
         Ok(engine)
     }
 
+    /// Conduct comprehensive research on a topic with additional options
+    pub async fn research_with_options(
+        &self,
+        topic: &str,
+        include_code_index: bool,
+        index_name: Option<&str>,
+        manager: &SessionManager,
+        stream: bool,
+        terse: bool,
+    ) -> Result<ResearchReport> {
+        self.research_internal(topic, include_code_index, index_name, manager, stream, terse).await
+    }
+
     /// Conduct comprehensive research on a topic
     pub async fn research(
         &self,
@@ -126,6 +151,19 @@ impl ResearchEngine {
         index_name: Option<&str>,
         manager: &SessionManager,
         stream: bool,
+    ) -> Result<ResearchReport> {
+        self.research_internal(topic, include_code_index, index_name, manager, stream, false).await
+    }
+
+    /// Internal research implementation with terse mode support
+    async fn research_internal(
+        &self,
+        topic: &str,
+        include_code_index: bool,
+        index_name: Option<&str>,
+        manager: &SessionManager,
+        stream: bool,
+        terse: bool,
     ) -> Result<ResearchReport> {
         let session_config = WebSessionConfig {
             max_results_per_query: self.config.web.max_results_per_query,
@@ -284,7 +322,7 @@ impl ResearchEngine {
         manager.start_task("report");
 
         let report = self
-            .generate_report(topic, &all_pages, &code_references, &session, stream)
+            .generate_report(topic, &all_pages, &code_references, &session, stream, terse)
             .await?;
 
         manager.complete_task("report");
@@ -448,6 +486,7 @@ impl ResearchEngine {
         code_refs: &[CodeReference],
         session: &WebSession,
         stream: bool,
+        terse: bool,
     ) -> Result<ResearchReport> {
         let chat_config = self.config.chat.as_ref().unwrap();
 
@@ -478,9 +517,16 @@ impl ResearchEngine {
             }
         }
 
+        // Use terse prompt when requested
+        let prompt = if terse {
+            TERSE_REPORT_GENERATION_PROMPT
+        } else {
+            REPORT_GENERATION_PROMPT
+        };
+
         let messages: Vec<ChatCompletionRequestMessage> = vec![
             ChatCompletionRequestSystemMessageArgs::default()
-                .content(REPORT_GENERATION_PROMPT)
+                .content(prompt)
                 .build()?
                 .into(),
             ChatCompletionRequestUserMessageArgs::default()

@@ -37,6 +37,24 @@ Guidelines:
 - For code-related questions, include relevant code examples from sources
 - Be concise but comprehensive"#;
 
+const TERSE_SYNTHESIS_SYSTEM_PROMPT: &str = r#"You are a helpful assistant that provides brief, focused answers.
+
+Output format:
+Answer: <one sentence direct answer to the question>
+
+Key Points:
+• <key point 1>
+• <key point 2>
+• <key point 3>
+(max 5 bullet points)
+
+Sources: [1], [2], [3] (list source numbers used)
+
+Guidelines:
+- Be extremely concise - no explanations or elaboration
+- Only include the most essential information
+- Each bullet point should be one line maximum"#;
+
 const CATEGORY_SELECTION_PROMPT: &str = r#"You are a search category classifier. Given a search query, select the most appropriate SearXNG categories.
 
 Available categories:
@@ -191,6 +209,17 @@ impl WebSearchEngine {
         self.search_with_progress(query, include_code_index, index_name, None).await
     }
 
+    /// Perform a web search with options including terse mode
+    pub async fn search_with_options(
+        &self,
+        query: &str,
+        include_code_index: bool,
+        index_name: Option<&str>,
+        terse: bool,
+    ) -> Result<WebSearchAnswer> {
+        self.search_internal(query, include_code_index, index_name, None, terse).await
+    }
+
     /// Perform a web search with progress callback (used by CLI)
     pub async fn search_with_progress(
         &self,
@@ -198,6 +227,30 @@ impl WebSearchEngine {
         include_code_index: bool,
         index_name: Option<&str>,
         progress: Option<&ProgressCallback>,
+    ) -> Result<WebSearchAnswer> {
+        self.search_internal(query, include_code_index, index_name, progress, false).await
+    }
+
+    /// Perform a web search with progress callback and terse mode (used by CLI)
+    pub async fn search_with_progress_terse(
+        &self,
+        query: &str,
+        include_code_index: bool,
+        index_name: Option<&str>,
+        progress: Option<&ProgressCallback>,
+        terse: bool,
+    ) -> Result<WebSearchAnswer> {
+        self.search_internal(query, include_code_index, index_name, progress, terse).await
+    }
+
+    /// Internal search implementation with all options
+    async fn search_internal(
+        &self,
+        query: &str,
+        include_code_index: bool,
+        index_name: Option<&str>,
+        progress: Option<&ProgressCallback>,
+        terse: bool,
     ) -> Result<WebSearchAnswer> {
         let report_progress = |msg: &str| {
             if let Some(cb) = &progress {
@@ -305,12 +358,13 @@ impl WebSearchEngine {
             // Fall back to snippets from search results
             report_progress("📝 Using search snippets (crawling failed)...");
             return self
-                .synthesize_from_snippets_with_progress(
+                .synthesize_from_snippets_internal(
                     query,
                     &filtered_results,
                     include_code_index,
                     index_name,
                     progress,
+                    terse,
                 )
                 .await;
         }
@@ -342,7 +396,7 @@ impl WebSearchEngine {
         manager.start_task("synthesize");
 
         let answer = self
-            .synthesize_answer(query, &successful_pages, &code_references)
+            .synthesize_answer(query, &successful_pages, &code_references, terse)
             .await?;
 
         manager.complete_task("synthesize");
@@ -558,6 +612,7 @@ impl WebSearchEngine {
         query: &str,
         pages: &[&CrawledPage],
         code_refs: &[CodeReference],
+        terse: bool,
     ) -> Result<String> {
         let client = self.client.as_ref().ok_or_else(|| {
             anyhow::anyhow!("Chat configuration required for answer synthesis")
@@ -593,9 +648,16 @@ impl WebSearchEngine {
             }
         }
 
+        // Use terse prompt when requested
+        let system_prompt = if terse {
+            TERSE_SYNTHESIS_SYSTEM_PROMPT
+        } else {
+            SYNTHESIS_SYSTEM_PROMPT
+        };
+
         let messages: Vec<ChatCompletionRequestMessage> = vec![
             ChatCompletionRequestSystemMessageArgs::default()
-                .content(SYNTHESIS_SYSTEM_PROMPT)
+                .content(system_prompt)
                 .build()?
                 .into(),
             ChatCompletionRequestUserMessageArgs::default()
@@ -720,14 +782,15 @@ impl WebSearchEngine {
         Ok(full_answer)
     }
 
-    /// Synthesize answer from search snippets with progress callback
-    async fn synthesize_from_snippets_with_progress(
+    /// Synthesize answer from search snippets - internal implementation with terse mode
+    async fn synthesize_from_snippets_internal(
         &self,
         query: &str,
         results: &[WebSearchResult],
         include_code_index: bool,
         index_name: Option<&str>,
         progress: Option<&ProgressCallback>,
+        terse: bool,
     ) -> Result<WebSearchAnswer> {
         let report_progress = |msg: &str| {
             if let Some(cb) = &progress {
@@ -777,9 +840,16 @@ impl WebSearchEngine {
 
         report_progress("🧠 Synthesizing answer from snippets...");
 
+        // Use terse prompt when requested
+        let system_prompt = if terse {
+            TERSE_SYNTHESIS_SYSTEM_PROMPT
+        } else {
+            SYNTHESIS_SYSTEM_PROMPT
+        };
+
         let messages: Vec<ChatCompletionRequestMessage> = vec![
             ChatCompletionRequestSystemMessageArgs::default()
-                .content(SYNTHESIS_SYSTEM_PROMPT)
+                .content(system_prompt)
                 .build()?
                 .into(),
             ChatCompletionRequestUserMessageArgs::default()
