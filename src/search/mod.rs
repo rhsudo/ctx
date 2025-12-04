@@ -3,6 +3,9 @@
 //! This module provides search functionality using Swiftide's query pipeline
 //! for consistent embedding handling between indexing and querying.
 
+mod hybrid;
+mod probe_binary;
+mod probe_search;
 mod query_analyzer;
 mod reasoning;
 mod strategy;
@@ -10,6 +13,13 @@ mod swiftide_search;
 mod synthesizer;
 
 use serde::{Deserialize, Serialize};
+
+// Re-export hybrid search
+pub use hybrid::HybridSearch;
+
+// Re-export probe search types
+pub use probe_binary::{get_probe_path, get_probe_version, is_probe_available};
+pub use probe_search::{ProbeAstMatch, ProbeCapture, ProbeSearch, ProbeSearchResult};
 
 // Re-export strategy types
 pub use strategy::{

@@ -3,6 +3,7 @@
 .PHONY: qdrant-start qdrant-stop qdrant-logs qdrant-status
 .PHONY: searxng-start searxng-stop searxng-logs
 .PHONY: crawl4ai-start crawl4ai-stop crawl4ai-logs
+.PHONY: probe-check probe-fetch probe-info build-with-probe
 .PHONY: index search serve help
 
 # Default target
@@ -20,6 +21,19 @@ build:
 release:
 	cargo build --release --features pdf-images
 
+## Build with embedded probe binary (requires probe in PATH or PROBE_BINARY_PATH)
+build-with-probe:
+	@if [ -n "$(PROBE_BINARY_PATH)" ]; then \
+		echo "Using probe binary from PROBE_BINARY_PATH: $(PROBE_BINARY_PATH)"; \
+		PROBE_BINARY_PATH="$(PROBE_BINARY_PATH)" cargo build --release --features pdf-images; \
+	elif command -v probe > /dev/null 2>&1; then \
+		echo "Using probe binary from PATH: $$(which probe)"; \
+		cargo build --release --features pdf-images; \
+	else \
+		echo "Error: probe binary not found. Install with 'make probe-fetch' or set PROBE_BINARY_PATH"; \
+		exit 1; \
+	fi
+
 ## Install to ~/.cargo/bin
 install: release
 	cargo install --path .
@@ -27,6 +41,58 @@ install: release
 ## Clean build artifacts
 clean:
 	cargo clean
+
+# =============================================================================
+# PROBE INTEGRATION TARGETS
+# =============================================================================
+
+## Check if probe binary is available and show version
+probe-check:
+	@if command -v probe > /dev/null 2>&1; then \
+		echo "✓ probe is installed: $$(which probe)"; \
+		probe --version; \
+	elif [ -n "$(PROBE_BINARY_PATH)" ] && [ -f "$(PROBE_BINARY_PATH)" ]; then \
+		echo "✓ probe binary at PROBE_BINARY_PATH: $(PROBE_BINARY_PATH)"; \
+		$(PROBE_BINARY_PATH) --version; \
+	else \
+		echo "✗ probe not found"; \
+		echo ""; \
+		echo "To install probe:"; \
+		echo "  make probe-fetch"; \
+		echo "  # Or manually: curl -fsSL https://raw.githubusercontent.com/buger/probe/main/install.sh | bash"; \
+		exit 1; \
+	fi
+
+## Install probe using the official install script
+probe-fetch:
+	@if command -v probe > /dev/null 2>&1; then \
+		echo "✓ probe is already installed: $$(which probe)"; \
+		probe --version; \
+	else \
+		echo "Installing probe via official install script..."; \
+		curl -fsSL https://raw.githubusercontent.com/buger/probe/main/install.sh | bash; \
+	fi
+
+## Show probe integration info and binary size
+probe-info:
+	@echo "=== Probe Integration Status ==="
+	@if command -v probe > /dev/null 2>&1; then \
+		PROBE_PATH=$$(which probe); \
+		echo "Binary path: $$PROBE_PATH"; \
+		probe --version; \
+		REAL_PATH=$$(readlink -f "$$PROBE_PATH" 2>/dev/null || echo "$$PROBE_PATH"); \
+		PROBE_SIZE=$$(du -h "$$REAL_PATH" | cut -f1); \
+		echo "Binary size: $$PROBE_SIZE"; \
+		echo ""; \
+		echo "Embedding will add ~$$PROBE_SIZE to the indexer binary."; \
+		echo ""; \
+		echo "To build with embedded probe:"; \
+		echo "  make build-with-probe"; \
+	else \
+		echo "probe not installed - hybrid search will fall back to semantic-only"; \
+		echo ""; \
+		echo "To install: make probe-fetch"; \
+	fi
 
 # =============================================================================
 # DEVELOPMENT TARGETS

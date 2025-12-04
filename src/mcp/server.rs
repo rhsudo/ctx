@@ -20,9 +20,9 @@ use crate::debug::DebugEngine;
 use crate::docgen::DocgenEngine;
 use crate::logs::{LogAnalysisEngine, LogParser};
 use crate::search::{
-    CollectionType, QueryAnalysis, QueryAnalyzer, QueryContext, ReasoningPipeline,
+    CollectionType, ProbeSearch, QueryAnalysis, QueryAnalyzer, QueryContext, ReasoningPipeline,
     ResultSynthesizer, SearchEngine, SearchFilter, SearchResult, SearchSynthesis,
-    detect_query_intent_heuristic, group_results_by_file,
+    detect_query_intent_heuristic, group_results_by_file, is_probe_available,
 };
 use crate::symbols::{SymbolIndex, SymbolKind, SymbolQuery};
 
@@ -1303,6 +1303,51 @@ impl McpHandler {
             icons: None,
             meta: None,
         });
+
+        // Add query_structure tool for AST pattern matching (requires probe)
+        if is_probe_available() {
+            tools.push(Tool {
+                name: Cow::Borrowed("query_structure"),
+                title: Some("Query Code Structure".to_string()),
+                description: Some(Cow::Borrowed(
+                    "Search for code patterns using AST (Abstract Syntax Tree) queries. \
+                     Use tree-sitter query patterns to find specific code structures like function definitions, \
+                     call expressions, imports, class definitions, etc. More precise than text search for structural patterns.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "pattern": {
+                            "type": "string",
+                            "description": "Tree-sitter query pattern (e.g., '(function_item name: (identifier) @name)' for Rust functions)"
+                        },
+                        "language": {
+                            "type": "string",
+                            "enum": ["rust", "python", "typescript", "javascript", "go", "java", "c", "cpp"],
+                            "description": "Programming language for the query"
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "Maximum number of results (default: 20)"
+                        },
+                        "find_type": {
+                            "type": "string",
+                            "enum": ["functions", "types", "calls"],
+                            "description": "Convenience shortcut: use preset patterns instead of custom pattern"
+                        },
+                        "name_pattern": {
+                            "type": "string",
+                            "description": "When using find_type, filter by name pattern (regex supported)"
+                        }
+                    },
+                    "required": ["language"]
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            });
+        }
 
         tools
     }
@@ -3201,6 +3246,93 @@ impl McpHandler {
             "total_sessions": sessions.len()
         }))
     }
+
+    async fn handle_query_structure(&self, args: &Value) -> Result<Value, McpError> {
+        let language = args
+            .get("language")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: language", None))?;
+
+        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+        let find_type = args.get("find_type").and_then(|v| v.as_str());
+        let name_pattern = args.get("name_pattern").and_then(|v| v.as_str());
+        let custom_pattern = args.get("pattern").and_then(|v| v.as_str());
+
+        // Determine root path
+        let root_path = self.root_path.clone().ok_or_else(|| {
+            McpError::invalid_params(
+                "query_structure requires --root path to be set when starting the server",
+                None,
+            )
+        })?;
+
+        let probe = ProbeSearch::new(&root_path);
+
+        if !probe.is_available() {
+            return Err(McpError::internal_error(
+                "Probe binary not available. Install with 'cargo install probe-code' or 'brew install probe-code'",
+                None,
+            ));
+        }
+
+        // Use convenience shortcuts or custom pattern
+        let results = if let Some(ft) = find_type {
+            let pattern = name_pattern.unwrap_or(".*");
+            match ft {
+                "functions" => {
+                    probe
+                        .find_functions(pattern, language, limit)
+                        .await
+                        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+                }
+                "types" => {
+                    probe
+                        .find_types(pattern, language, limit)
+                        .await
+                        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+                }
+                "calls" => {
+                    probe
+                        .find_calls(pattern, language, limit)
+                        .await
+                        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+                }
+                _ => {
+                    return Err(McpError::invalid_params(
+                        format!("Unknown find_type: {}. Use 'functions', 'types', or 'calls'", ft),
+                        None,
+                    ));
+                }
+            }
+        } else if let Some(pattern) = custom_pattern {
+            probe
+                .ast_query(pattern, language, limit)
+                .await
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        } else {
+            return Err(McpError::invalid_params(
+                "Either 'pattern' or 'find_type' must be provided",
+                None,
+            ));
+        };
+
+        Ok(json!({
+            "matches": results.iter().enumerate().map(|(i, r)| json!({
+                "file": r.file,
+                "lines": r.lines,
+                "pattern": r.pattern,
+                "code": r.code,
+                "captures": r.captures.iter().map(|c| json!({
+                    "name": c.name,
+                    "text": c.text
+                })).collect::<Vec<_>>(),
+                "rank": i + 1
+            })).collect::<Vec<_>>(),
+            "count": results.len(),
+            "language": language,
+            "probe_version": probe.version()
+        }))
+    }
 }
 
 impl ServerHandler for McpHandler {
@@ -3287,6 +3419,8 @@ impl ServerHandler for McpHandler {
             "add_session_insight" => self.handle_add_session_insight(&args_value).await,
             "set_session_problem" => self.handle_set_session_problem(&args_value).await,
             "list_sessions" => self.handle_list_sessions(&args_value).await,
+            // AST pattern matching tool (probe integration)
+            "query_structure" => self.handle_query_structure(&args_value).await,
             _ => Err(McpError::invalid_params(
                 format!("Unknown tool: {}", request.name),
                 None,
