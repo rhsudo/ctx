@@ -317,6 +317,9 @@ impl SwiftidePipeline {
         // Start with file loader
         let pipeline = indexing::Pipeline::from_loader(FileLoader::new(root));
 
+        // Normalize file paths to use index_name prefix instead of absolute paths
+        let pipeline = pipeline.then(PathNormalizationTransformer::new(root, index_name));
+
         // Extract file-level outline BEFORE chunking (needs full file)
         let pipeline = if advanced.generate_outline {
             let min_size = advanced.outline_min_file_size;
@@ -545,6 +548,23 @@ impl AdaptiveCodeChunker {
         self.pdf_config = Some(config);
         self
     }
+
+    /// Check if a language has full AST chunking support in swiftide-integrations v0.30.1
+    /// Some languages have unimplemented!() panics in code_tree.rs:124 (C, C++, Elixir, HTML)
+    fn has_ast_chunking_support(lang: &swiftide::integrations::treesitter::SupportedLanguages) -> bool {
+        use swiftide::integrations::treesitter::SupportedLanguages;
+        matches!(
+            lang,
+            SupportedLanguages::Rust
+                | SupportedLanguages::Python
+                | SupportedLanguages::Javascript
+                | SupportedLanguages::Typescript
+                | SupportedLanguages::Java
+                | SupportedLanguages::Ruby
+                | SupportedLanguages::Go
+                | SupportedLanguages::Solidity
+        )
+    }
 }
 
 #[async_trait::async_trait]
@@ -569,6 +589,22 @@ impl ChunkerTransformer for AdaptiveCodeChunker {
 
         // Detect language from file path for code files
         if let Some(lang) = detect_language(path) {
+            // Check if language has full AST chunking support
+            // Some languages have unimplemented!() in swiftide v0.30.1
+            let has_ast_support = Self::has_ast_chunking_support(&lang);
+
+            if !has_ast_support {
+                tracing::debug!(
+                    "Skipping AST chunking for {} - language {:?} has incomplete AST support in swiftide v0.30.1, using text chunking",
+                    path.display(),
+                    lang
+                );
+                // Fall back to text chunking immediately
+                return ChunkText::from_max_characters(self.chunk_size)
+                    .transform_node(node)
+                    .await;
+            }
+
             // Check if file content looks valid for AST parsing
             // Skip AST chunking for very small files or files that might cause issues
             let content = &node.chunk;
@@ -682,6 +718,23 @@ impl MetadataExtractor {
     fn new() -> Self {
         Self
     }
+
+    /// Check if a language has refs/defs extraction support in swiftide-integrations v0.30.1
+    /// Code tree refs/defs has unimplemented!() at code_tree.rs:124 for C, C++, Elixir, HTML
+    fn has_refs_defs_support(lang: &swiftide::integrations::treesitter::SupportedLanguages) -> bool {
+        use swiftide::integrations::treesitter::SupportedLanguages;
+        matches!(
+            lang,
+            SupportedLanguages::Rust
+                | SupportedLanguages::Python
+                | SupportedLanguages::Javascript
+                | SupportedLanguages::Typescript
+                | SupportedLanguages::Java
+                | SupportedLanguages::Ruby
+                | SupportedLanguages::Go
+                | SupportedLanguages::Solidity
+        )
+    }
 }
 
 impl WithIndexingDefaults for MetadataExtractor {}
@@ -691,6 +744,16 @@ impl Transformer for MetadataExtractor {
     async fn transform_node(&self, node: Node) -> Result<Node> {
         // Try to extract refs/defs for supported languages
         if let Some(lang) = detect_language(&node.path) {
+            // Check if this language supports refs/defs extraction
+            if !Self::has_refs_defs_support(&lang) {
+                tracing::debug!(
+                    "Skipping refs/defs extraction for {} - language {:?} has incomplete support in swiftide v0.30.1",
+                    node.path.display(),
+                    lang
+                );
+                return Ok(node);
+            }
+
             match MetadataRefsDefsCode::try_from_language(lang) {
                 Ok(extractor) => {
                     // Try extraction, but return node unchanged on error
@@ -939,6 +1002,63 @@ impl Transformer for ContentTypeTransformer {
     async fn transform_node(&self, mut node: Node) -> Result<Node> {
         let content_type = self.classifier.classify(&node.path);
         node.metadata.insert("content_type", content_type.as_str().to_string());
+        Ok(node)
+    }
+
+    fn concurrency(&self) -> Option<usize> {
+        Some(16) // Pure CPU work, can be highly parallel
+    }
+}
+
+/// Path normalization transformer that converts absolute filesystem paths
+/// to index-relative paths with the index name as prefix.
+///
+/// Example: /Users/rh/workspace/indexer/src/main.rs
+///       -> indexer/src/main.rs (where "indexer" is the index_name)
+#[derive(Clone)]
+struct PathNormalizationTransformer {
+    root: std::path::PathBuf,
+    index_name: String,
+}
+
+impl PathNormalizationTransformer {
+    fn new(root: &Path, index_name: &str) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            index_name: index_name.to_string(),
+        }
+    }
+}
+
+impl WithIndexingDefaults for PathNormalizationTransformer {}
+
+#[async_trait::async_trait]
+impl Transformer for PathNormalizationTransformer {
+    async fn transform_node(&self, mut node: Node) -> Result<Node> {
+        // Convert absolute path to relative path from root
+        let relative_path = if node.path.starts_with(&self.root) {
+            node.path.strip_prefix(&self.root)
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|_| node.path.clone())
+        } else {
+            node.path.clone()
+        };
+
+        // Create new path with index_name prefix
+        let normalized_path = Path::new(&self.index_name).join(&relative_path);
+
+        tracing::trace!(
+            "Normalized path: {} -> {}",
+            node.path.display(),
+            normalized_path.display()
+        );
+
+        // Update both node.path and the "path" metadata field
+        node.path = normalized_path.clone();
+
+        // Also update the path in metadata (always set it to ensure consistency)
+        node.metadata.insert("path", normalized_path.to_string_lossy().to_string());
+
         Ok(node)
     }
 
