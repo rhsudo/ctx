@@ -3,7 +3,7 @@
 .PHONY: qdrant-start qdrant-stop qdrant-logs qdrant-status
 .PHONY: searxng-start searxng-stop searxng-logs
 .PHONY: crawl4ai-start crawl4ai-stop crawl4ai-logs
-.PHONY: probe-check probe-fetch probe-info build-with-probe
+.PHONY: probe-check probe-fetch probe-info
 .PHONY: index search serve help
 
 # Default target
@@ -17,22 +17,9 @@ all: build
 build:
 	cargo build
 
-## Build release binary
+## Build release binary (requires probe in PATH or PROBE_BINARY_PATH)
 release:
-	cargo build --release --features pdf-images
-
-## Build with embedded probe binary (requires probe in PATH or PROBE_BINARY_PATH)
-build-with-probe:
-	@if [ -n "$(PROBE_BINARY_PATH)" ]; then \
-		echo "Using probe binary from PROBE_BINARY_PATH: $(PROBE_BINARY_PATH)"; \
-		PROBE_BINARY_PATH="$(PROBE_BINARY_PATH)" cargo build --release --features pdf-images; \
-	elif command -v probe > /dev/null 2>&1; then \
-		echo "Using probe binary from PATH: $$(which probe)"; \
-		cargo build --release --features pdf-images; \
-	else \
-		echo "Error: probe binary not found. Install with 'make probe-fetch' or set PROBE_BINARY_PATH"; \
-		exit 1; \
-	fi
+	cargo build --release
 
 ## Install to ~/.cargo/bin
 install: release

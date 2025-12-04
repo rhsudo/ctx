@@ -79,21 +79,12 @@ impl PdfExtractor {
         };
 
         // Render images if capture_images is enabled
-        #[cfg(feature = "pdf-images")]
         if self.config.capture_images {
             if let Some(ref hash) = file_hash {
                 if let Err(e) = self.render_pages_to_images(bytes, source_path, hash, total_pages) {
                     tracing::warn!("Failed to render PDF images for {}: {}", source_path.display(), e);
                 }
             }
-        }
-
-        #[cfg(not(feature = "pdf-images"))]
-        if self.config.capture_images {
-            tracing::warn!(
-                "PDF image capture requested but the 'pdf-images' feature is not enabled. \
-                 Rebuild with --features pdf-images to enable this feature."
-            );
         }
 
         let mut chunks = Vec::new();
@@ -132,7 +123,6 @@ impl PdfExtractor {
     }
 
     /// Render PDF pages to images using hayro (pure Rust PDF rasterizer)
-    #[cfg(feature = "pdf-images")]
     fn render_pages_to_images(
         &self,
         bytes: &[u8],
@@ -173,7 +163,7 @@ impl PdfExtractor {
             let page = pages.get(page_index as usize)
                 .ok_or_else(|| anyhow::anyhow!("Page {} not found", page_index + 1))?;
 
-            let pixmap = render(&page, &interpreter_settings, &render_settings);
+            let pixmap = render(page, &interpreter_settings, &render_settings);
 
             // Convert hayro pixmap to image::DynamicImage
             let width = pixmap.width() as u32;
@@ -230,10 +220,7 @@ impl PdfExtractor {
 
     /// Check if PDF image rendering is available
     pub fn image_rendering_available() -> bool {
-        #[cfg(feature = "pdf-images")]
-        { true }
-        #[cfg(not(feature = "pdf-images"))]
-        { false }
+        true
     }
 }
 
@@ -346,10 +333,7 @@ mod tests {
     #[test]
     fn test_image_rendering_available() {
         let available = PdfExtractor::image_rendering_available();
-        #[cfg(feature = "pdf-images")]
         assert!(available);
-        #[cfg(not(feature = "pdf-images"))]
-        assert!(!available);
     }
 
     #[test]

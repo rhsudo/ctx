@@ -72,14 +72,22 @@ impl SymbolExtractor {
     fn extract_rust_symbols(&self, content: &str, file_path: &Path, offset: u32) -> Vec<Symbol> {
         let mut symbols = vec![];
         let file_path_str = file_path.to_string_lossy().to_string();
+        let lines: Vec<&str> = content.lines().collect();
 
-        for (line_num, line) in content.lines().enumerate() {
+        for (line_num, line) in lines.iter().enumerate() {
             let line = line.trim();
             let absolute_line = offset + line_num as u32 + 1;
 
             // Functions: pub fn name(...) or fn name(...)
+            // Also handle split signatures where "fn" is at end of previous chunk
             if let Some(symbol) = self.parse_rust_fn(line, &file_path_str, absolute_line) {
                 symbols.push(symbol);
+            } else if line_num == 0 && !line.is_empty() {
+                // Check if this is a continuation of a function signature from previous chunk
+                // e.g., chunk starts with "render_pages_to_images(" after "fn" was in previous chunk
+                if let Some(symbol) = self.parse_rust_fn_continuation(line, &file_path_str, absolute_line) {
+                    symbols.push(symbol);
+                }
             }
 
             // Structs: pub struct Name or struct Name
@@ -116,6 +124,46 @@ impl SymbolExtractor {
         }
 
         symbols
+    }
+
+    /// Parse a function continuation where the chunk starts with just the function name
+    /// This handles cases where AST chunking splits "fn" from "function_name("
+    fn parse_rust_fn_continuation(&self, line: &str, file_path: &str, line_num: u32) -> Option<Symbol> {
+        // Line should look like: "function_name(" or " function_name("
+        let line = line.trim();
+
+        // Must start with an identifier (letter or underscore) and contain opening paren
+        if !line.chars().next().map(|c| c.is_ascii_alphabetic() || c == '_').unwrap_or(false) {
+            return None;
+        }
+
+        let name_end = line.find('(')?;
+        let name = line[..name_end].trim();
+
+        // Validate it looks like a valid Rust function name
+        if name.is_empty() || name.len() < self.min_name_length {
+            return None;
+        }
+
+        // Must be a valid identifier (alphanumeric + underscore, possibly with generics)
+        let name_without_generics = name.split('<').next().unwrap_or(name);
+        if !name_without_generics.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return None;
+        }
+
+        Some(Symbol {
+            name: name.to_string(),
+            qualified_name: name.to_string(),
+            kind: SymbolKind::Function,
+            file_path: file_path.to_string(),
+            start_line: line_num,
+            end_line: line_num,
+            signature: Some(format!("fn {}", line)),
+            containing_type: None,
+            visibility: Visibility::Private, // Assume private since we can't see the "pub" from previous chunk
+            chunk_ids: vec![],
+            relations: SymbolRelations::default(),
+        })
     }
 
     fn parse_rust_fn(&self, line: &str, file_path: &str, line_num: u32) -> Option<Symbol> {
@@ -1172,12 +1220,12 @@ impl Transformer for SymbolExtractor {
         let file_path = node.path.clone();
         let content = &node.chunk;
 
-        // Get start line from metadata if available
+        // Get start line from metadata if available (stored as i64)
         let start_line_offset = node
             .metadata
             .get("start_line")
-            .and_then(|v| v.as_str())
-            .and_then(|s| s.parse::<u32>().ok())
+            .and_then(|v| v.as_i64())
+            .map(|n| n as u32)
             .unwrap_or(0);
 
         let mut symbols = self.extract_symbols(content, &file_path, start_line_offset);
@@ -1546,5 +1594,25 @@ pub fn helper() {}
 
         // Should still extract functions
         assert!(symbols.iter().any(|s| s.name == "helper"));
+    }
+
+    #[test]
+    fn test_extract_rust_fn_multiline_signature() {
+        let extractor = SymbolExtractor::new();
+        let content = r#"
+    fn render_pages_to_images(
+        &self,
+        bytes: &[u8],
+    ) -> Result<()> {
+    }
+"#;
+
+        let symbols = extractor.extract_rust_symbols(content, &PathBuf::from("src/pdf.rs"), 0);
+
+        assert!(
+            symbols.iter().any(|s| s.name == "render_pages_to_images"),
+            "Expected render_pages_to_images, found: {:?}",
+            symbols.iter().map(|s| &s.name).collect::<Vec<_>>()
+        );
     }
 }

@@ -66,9 +66,9 @@ pdf-extract = "0.7"
 sha2 = "0.10"
 shellexpand = "3"
 
-# PDF image rendering (pure Rust - works out of the box!)
-hayro = { version = "0.4", optional = true }
-image = { version = "0.25", optional = true }
+# PDF image rendering
+hayro = "0.4"
+image = "0.25"
 
 # Interactive prompts
 dialoguer = "0.11"
@@ -78,9 +78,8 @@ quick-xml = "0.37"
 # Git operations
 git2 = "0.19"
 
+# probe_embedded is set dynamically by build.rs when probe binary is found
 [features]
-default = []
-pdf-images = ["hayro", "image"]
 probe_embedded = []
 
 [dev-dependencies]
