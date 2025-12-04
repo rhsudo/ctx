@@ -45,6 +45,9 @@ pub struct Config {
 
     #[serde(default)]
     pub sessions: SessionsConfig,
+
+    #[serde(default)]
+    pub pdf: PdfConfig,
 }
 
 
@@ -174,6 +177,7 @@ fn default_file_patterns() -> Vec<String> {
         "*.yaml".to_string(),
         "*.yml".to_string(),
         "*.toml".to_string(),
+        "*.pdf".to_string(),
     ]
 }
 
@@ -812,6 +816,55 @@ fn default_session_ttl_minutes() -> u64 {
 
 fn default_session_max_history() -> usize {
     100
+}
+
+/// PDF indexing configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdfConfig {
+    /// Enable PDF file indexing
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Capture PDF page images during indexing
+    #[serde(default)]
+    pub capture_images: bool,
+
+    /// DPI for rendered page images (default: 150)
+    #[serde(default = "default_pdf_image_dpi")]
+    pub image_dpi: u32,
+
+    /// Format for page images (png or jpeg)
+    #[serde(default = "default_pdf_image_format")]
+    pub image_format: String,
+
+    /// Directory to store rendered page images
+    /// Default: ~/.indexer/pdf_images
+    #[serde(default = "default_pdf_image_dir")]
+    pub image_dir: String,
+}
+
+impl Default for PdfConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            capture_images: false,
+            image_dpi: default_pdf_image_dpi(),
+            image_format: default_pdf_image_format(),
+            image_dir: default_pdf_image_dir(),
+        }
+    }
+}
+
+fn default_pdf_image_dpi() -> u32 {
+    150
+}
+
+fn default_pdf_image_format() -> String {
+    "png".to_string()
+}
+
+fn default_pdf_image_dir() -> String {
+    "~/.indexer/pdf_images".to_string()
 }
 
 impl Config {

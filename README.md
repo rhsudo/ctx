@@ -13,6 +13,7 @@ A fast, efficient codebase indexing tool with MCP server for LLM integration.
 - **Session Memory**: Maintain context across multiple queries for complex debugging workflows
 - **Web Search**: Search the web using SearXNG and synthesize answers with LLM
 - **Research Mode**: Conduct comprehensive agentic research on any topic with multi-iteration investigation
+- **PDF Indexing**: Extract and index text from PDF documents with optional page image capture
 - **MCP Server**: Expose search capabilities to LLMs via the Model Context Protocol
 - **Multiple Transports**: Support for stdio and SSE transports
 - **Local & Cloud Embeddings**: Works with OpenAI, FastEmbed (local), or any OpenAI-compatible endpoint
@@ -130,6 +131,7 @@ Options:
   -f, --force             Force re-index even if already indexed
   -p, --pipeline <TYPE>   Pipeline to use: swiftide (streaming) or primitive (line-based)
                           Default: swiftide
+      --capture-images    Capture PDF page images during indexing (requires pdf-images feature)
   -c, --config <FILE>     Path to configuration file
   -v, --verbose           Enable verbose output
 ```
@@ -137,6 +139,31 @@ Options:
 **Pipeline Options:**
 - `swiftide` (default): Uses Swiftide for streaming, memory-efficient indexing
 - `primitive`: Uses the line-based chunking implementation
+
+**PDF Support:**
+
+PDF files (`.pdf`) are automatically indexed when present in the directory. Text is extracted page-by-page with page numbers stored as metadata.
+
+To also capture page images for visual reference:
+
+```bash
+# Build with PDF image support
+cargo build --release --features pdf-images
+
+# Index with image capture
+indexer index /path/to/docs --capture-images
+```
+
+Images are saved to `~/.indexer/pdf_images/{index}/{file_hash}/{page}.png` by default.
+Configure the image directory and DPI in `indexer.toml`:
+
+```toml
+[pdf]
+enabled = true
+capture_images = false  # Set true to enable by default
+image_dpi = 150         # Resolution for rendered images
+image_dir = "~/.indexer/pdf_images"
+```
 
 ### Search Command
 
@@ -1185,6 +1212,13 @@ sparse_embeddings = false # Enable hybrid search
 metadata_qa = false       # LLM-generated Q&A pairs (requires LLM at index time)
 metadata_keywords = false # LLM-generated keywords (requires LLM at index time)
 
+# PDF indexing configuration
+[pdf]
+enabled = true                            # Enable PDF text extraction
+capture_images = false                    # Capture page images (requires pdf-images feature)
+image_dpi = 150                           # DPI for rendered page images
+image_dir = "~/.indexer/pdf_images"       # Directory to store captured images
+
 # Web search configuration (requires SearXNG and Crawl4AI)
 [web]
 searxng_url = "http://localhost:8080"     # SearXNG instance URL
@@ -1226,6 +1260,55 @@ ttl_minutes = 60                          # Session expiration time (minutes of 
 max_history = 100                         # Maximum search history entries per session
 # persistence_dir = "~/.indexer/sessions" # Directory for CLI session persistence (optional)
 ```
+
+### Web Search Troubleshooting
+
+If web searches return no results or show "crawl failed" errors:
+
+**1. Check Crawl4AI container is running:**
+```bash
+docker compose ps crawl4ai
+# Should show "Up" status
+
+# Check health endpoint
+curl http://localhost:11235/health
+# Should return 200 OK
+```
+
+**2. View Crawl4AI container logs:**
+```bash
+docker compose logs crawl4ai --tail=50
+```
+
+Common issues:
+- **"No chromium binary found"**: Container may need to restart to complete browser installation
+- **Timeout errors**: Increase `crawl_timeout_secs` in config or check network connectivity
+- **Rate limiting**: Some sites block headless browsers; the indexer will fall back to search snippets
+
+**3. Check SearXNG is working:**
+```bash
+# Test search endpoint
+curl "http://localhost:8080/search?q=test&format=json"
+```
+
+**4. Enable verbose logging:**
+```bash
+RUST_LOG=debug indexer web-search "test query"
+```
+
+**5. Common error messages:**
+
+| Error | Cause | Solution |
+|-------|-------|----------|
+| "network error: connection refused" | Crawl4AI container not running | Start with `docker compose up -d crawl4ai` |
+| "HTTP 502/503/504" | Container overloaded or restarting | Wait and retry, or increase timeout |
+| "timeout" | Page took too long to load | Increase `crawl_timeout_secs` or check target site |
+| "parse error" | Invalid JSON response | Check Crawl4AI version compatibility |
+| "crawl failed (after N retries)" | Persistent failures | Check container logs, verify URL is accessible |
+
+**6. Retry behavior:**
+
+The web client automatically retries transient failures (network errors, timeouts, 502/503/504) with exponential backoff. Default: 3 retries with 500ms base delay.
 
 ### Embedding Providers
 

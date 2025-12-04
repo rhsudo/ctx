@@ -23,6 +23,7 @@ use crate::symbols::SymbolExtractor;
 
 use super::content_type::ContentTypeClassifier;
 use super::language_detection::detect_language;
+use super::pdf::{PdfExtractor, PdfExtractionConfig};
 use super::symbol_storage::{SymbolCollector, SymbolStorageTransformer};
 use super::{FileDiscovery, IndexingSummary};
 
@@ -99,11 +100,11 @@ impl SwiftidePipeline {
         // Create pipeline based on embedding provider
         let result = match self.config.embedding.provider {
             EmbeddingProvider::OpenAI => {
-                self.run_openai_pipeline(root, qdrant, chunks_counter, errors_clone, symbol_collector.clone())
+                self.run_openai_pipeline(root, qdrant, chunks_counter, errors_clone, symbol_collector.clone(), index_name)
                     .await
             }
             EmbeddingProvider::FastEmbed => {
-                self.run_fastembed_pipeline(root, qdrant, chunks_counter, errors_clone, symbol_collector.clone())
+                self.run_fastembed_pipeline(root, qdrant, chunks_counter, errors_clone, symbol_collector.clone(), index_name)
                     .await
             }
         };
@@ -195,6 +196,7 @@ impl SwiftidePipeline {
         chunks_counter: Arc<AtomicU64>,
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
         symbol_collector: Option<SymbolCollector>,
+        index_name: &str,
     ) -> Result<()> {
         // Build OpenAIConfig with custom base URL if configured
         let mut openai_config = OpenAIConfig::new();
@@ -220,7 +222,7 @@ impl SwiftidePipeline {
             .default_embed_model(&self.config.embedding.model)
             .build()?;
 
-        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, openai, None, symbol_collector)
+        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, openai, None, symbol_collector, index_name)
             .await
     }
 
@@ -231,6 +233,7 @@ impl SwiftidePipeline {
         chunks_counter: Arc<AtomicU64>,
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
         symbol_collector: Option<SymbolCollector>,
+        index_name: &str,
     ) -> Result<()> {
         tracing::info!("🔢 Using FastEmbed for local embeddings");
 
@@ -244,7 +247,7 @@ impl SwiftidePipeline {
             None
         };
 
-        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, fastembed, sparse_fastembed, symbol_collector)
+        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, fastembed, sparse_fastembed, symbol_collector, index_name)
             .await
     }
 
@@ -257,6 +260,7 @@ impl SwiftidePipeline {
         embedder: E,
         sparse_embedder: Option<FastEmbed>,
         symbol_collector: Option<SymbolCollector>,
+        index_name: &str,
     ) -> Result<()> {
         let advanced = &self.config.indexing.advanced;
         let chunk_size = self.config.indexing.chunk_size;
@@ -322,10 +326,26 @@ impl SwiftidePipeline {
 
         progress.set_message("Chunking code...");
 
+        // Build PDF extraction config if PDF indexing is enabled
+        let pdf_config = if self.config.pdf.enabled {
+            Some(PdfExtractionConfig {
+                capture_images: self.config.pdf.capture_images,
+                image_dpi: self.config.pdf.image_dpi,
+                image_dir: Some(self.config.pdf.image_dir.clone()),
+                index_name: index_name.to_string(),
+            })
+        } else {
+            None
+        };
+
         // Apply chunking strategy based on configuration
         // We use a custom chunker that selects ChunkCode or ChunkText per file
         let pipeline = if advanced.code_chunking {
-            pipeline.then_chunk(AdaptiveCodeChunker::new(chunk_size))
+            let mut chunker = AdaptiveCodeChunker::new(chunk_size);
+            if let Some(config) = pdf_config {
+                chunker = chunker.with_pdf_config(config);
+            }
+            pipeline.then_chunk(chunker)
         } else {
             pipeline.then_chunk(ChunkText::from_max_characters(chunk_size))
         };
@@ -442,11 +462,11 @@ impl SwiftidePipeline {
         // Single file indexing doesn't collect symbols (full index handles that)
         let result = match self.config.embedding.provider {
             EmbeddingProvider::OpenAI => {
-                self.run_openai_pipeline(parent, qdrant, chunks_counter, errors.clone(), None)
+                self.run_openai_pipeline(parent, qdrant, chunks_counter, errors.clone(), None, index_name)
                     .await
             }
             EmbeddingProvider::FastEmbed => {
-                self.run_fastembed_pipeline(parent, qdrant, chunks_counter, errors.clone(), None)
+                self.run_fastembed_pipeline(parent, qdrant, chunks_counter, errors.clone(), None, index_name)
                     .await
             }
         };
@@ -503,14 +523,26 @@ impl SwiftidePipeline {
 
 /// Adaptive code chunker that uses tree-sitter for supported languages
 /// and falls back to text chunking for unsupported ones.
+/// Also handles PDF files by extracting text page-by-page.
 #[derive(Clone)]
 struct AdaptiveCodeChunker {
     chunk_size: usize,
+    pdf_enabled: bool,
+    pdf_config: Option<PdfExtractionConfig>,
 }
 
 impl AdaptiveCodeChunker {
     fn new(chunk_size: usize) -> Self {
-        Self { chunk_size }
+        Self {
+            chunk_size,
+            pdf_enabled: true,
+            pdf_config: None,
+        }
+    }
+
+    fn with_pdf_config(mut self, config: PdfExtractionConfig) -> Self {
+        self.pdf_config = Some(config);
+        self
     }
 }
 
@@ -519,6 +551,12 @@ impl ChunkerTransformer for AdaptiveCodeChunker {
     async fn transform_node(&self, node: Node) -> IndexingStream {
         let path = &node.path;
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+
+        // Handle PDF files specially - extract text by page
+        if self.pdf_enabled && PdfExtractor::is_pdf(path) {
+            tracing::debug!("Using PDF extraction for {}", path.display());
+            return self.chunk_pdf(node).await;
+        }
 
         // Use ChunkMarkdown for markdown files - respects header boundaries
         if ext == "md" || ext == "mdx" {
@@ -574,6 +612,64 @@ impl ChunkerTransformer for AdaptiveCodeChunker {
 
     fn concurrency(&self) -> Option<usize> {
         None
+    }
+}
+
+impl AdaptiveCodeChunker {
+    /// Extract PDF content and create one node per page
+    async fn chunk_pdf(&self, node: Node) -> IndexingStream {
+        let path = node.path.clone();
+        let config = self.pdf_config.clone().unwrap_or_default();
+        let extractor = PdfExtractor::new(config);
+
+        // Read the PDF file from disk (FileLoader may have failed to read it properly)
+        let pdf_bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                tracing::warn!("Failed to read PDF file {}: {}", path.display(), e);
+                return IndexingStream::empty();
+            }
+        };
+
+        // Extract pages
+        let pages = match extractor.extract_text_from_bytes(&pdf_bytes, &path) {
+            Ok(pages) => pages,
+            Err(e) => {
+                tracing::warn!("Failed to extract text from PDF {}: {}", path.display(), e);
+                return IndexingStream::empty();
+            }
+        };
+
+        if pages.is_empty() {
+            tracing::debug!("No text content found in PDF: {}", path.display());
+            return IndexingStream::empty();
+        }
+
+        tracing::debug!("Extracted {} pages from PDF: {}", pages.len(), path.display());
+
+        // Convert pages to nodes wrapped in Result
+        let nodes: Vec<Result<Node, anyhow::Error>> = pages
+            .into_iter()
+            .map(|page| {
+                let mut new_node = Node::new(page.content);
+                new_node.path = path.clone();
+
+                // Store PDF-specific metadata
+                new_node.metadata.insert("page_number", page.page_number as i64);
+                new_node.metadata.insert("total_pages", page.total_pages as i64);
+                new_node.metadata.insert("content_type", "docs".to_string());
+                new_node.metadata.insert("file_type", "pdf".to_string());
+
+                // Store image path if available
+                if let Some(ref img_path) = page.image_path {
+                    new_node.metadata.insert("image_path", img_path.clone());
+                }
+
+                Ok(new_node)
+            })
+            .collect();
+
+        IndexingStream::iter(nodes)
     }
 }
 

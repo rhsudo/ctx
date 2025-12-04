@@ -282,4 +282,65 @@ mod tests {
         };
         assert!(synthesis.key_findings.is_empty());
     }
+
+    #[test]
+    fn test_extract_json_from_generic_code_block() {
+        let content = r#"Here is the result:
+```
+{"summary": "Test", "key_findings": ["Finding 1"]}
+```"#;
+        let extracted = extract_json(content);
+        assert!(extracted.contains("summary"));
+        assert!(extracted.contains("key_findings"));
+    }
+
+    #[test]
+    fn test_extract_json_raw_object() {
+        let content = r#"Some text before {"summary": "Test"} and after"#;
+        let extracted = extract_json(content);
+        assert_eq!(extracted, r#"{"summary": "Test"}"#);
+    }
+
+    #[test]
+    fn test_synthesis_response_parsing() {
+        let json = r#"{
+            "summary": "Found authentication code",
+            "key_findings": ["JWT validation in auth.rs", "Password hashing in crypto.rs"],
+            "relationships": "Auth module calls crypto utilities",
+            "most_relevant": [0, 2],
+            "suggested_searches": ["session management"]
+        }"#;
+
+        let parsed: SynthesisResponse = serde_json::from_str(json).expect("Should parse");
+        assert_eq!(parsed.summary, "Found authentication code");
+        assert_eq!(parsed.key_findings.unwrap().len(), 2);
+        assert_eq!(parsed.most_relevant.unwrap(), vec![0, 2]);
+    }
+
+    #[test]
+    fn test_synthesis_response_minimal() {
+        let json = r#"{"summary": "Minimal response"}"#;
+        let parsed: SynthesisResponse = serde_json::from_str(json).expect("Should parse");
+        assert_eq!(parsed.summary, "Minimal response");
+        assert!(parsed.key_findings.is_none());
+        assert!(parsed.relationships.is_none());
+    }
+
+    #[test]
+    fn test_search_synthesis_serialization() {
+        let synthesis = SearchSynthesis {
+            summary: "Test summary".to_string(),
+            key_findings: vec!["Finding 1".to_string(), "Finding 2".to_string()],
+            relationships: Some("A calls B".to_string()),
+            most_relevant: vec![0, 1],
+            suggested_searches: vec!["follow up".to_string()],
+        };
+
+        let json = serde_json::to_string(&synthesis).expect("Should serialize");
+        let deserialized: SearchSynthesis = serde_json::from_str(&json).expect("Should deserialize");
+
+        assert_eq!(deserialized.summary, synthesis.summary);
+        assert_eq!(deserialized.key_findings.len(), 2);
+        assert_eq!(deserialized.most_relevant, vec![0, 1]);
+    }
 }

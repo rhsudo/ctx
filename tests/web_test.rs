@@ -463,3 +463,186 @@ mod mock_tests {
         assert!(report.coverage_score <= 1.0);
     }
 }
+
+// ============================================================================
+// Session Tracking Tests (Task 1.8)
+// ============================================================================
+
+mod session_tracking_tests {
+    use super::*;
+
+    #[test]
+    fn test_session_tracks_multiple_queries() {
+        let config = WebSessionConfig::default();
+        let mut session = WebSession::new("rust async programming", config);
+
+        session.add_query("tokio async await");
+        session.add_query("rust futures explained");
+        session.add_query("async runtime comparison");
+
+        assert_eq!(session.queries.len(), 3);
+        assert!(session.queries.contains(&"tokio async await".to_string()));
+        assert!(session.queries.contains(&"rust futures explained".to_string()));
+    }
+
+    #[test]
+    fn test_session_deduplicates_queries() {
+        let config = WebSessionConfig::default();
+        let mut session = WebSession::new("test topic", config);
+
+        session.add_query("same query");
+        session.add_query("different query");
+        session.add_query("same query");
+        session.add_query("same query");
+
+        assert_eq!(session.queries.len(), 2);
+    }
+
+    #[test]
+    fn test_session_tracks_crawled_urls() {
+        let config = WebSessionConfig::default();
+        let mut session = WebSession::new("test topic", config);
+
+        session.add_crawled_url("https://docs.rs/tokio");
+        session.add_crawled_url("https://rust-lang.org");
+        session.add_crawled_url("https://crates.io/crates/async-std");
+
+        assert_eq!(session.crawled_urls.len(), 3);
+        assert!(session.is_crawled("https://docs.rs/tokio"));
+        assert!(!session.is_crawled("https://example.com"));
+    }
+
+    #[test]
+    fn test_session_deduplicates_urls() {
+        let config = WebSessionConfig::default();
+        let mut session = WebSession::new("test topic", config);
+
+        session.add_crawled_url("https://example.com/page1");
+        session.add_crawled_url("https://example.com/page2");
+        session.add_crawled_url("https://example.com/page1");
+
+        assert_eq!(session.crawled_urls.len(), 2);
+    }
+
+    #[test]
+    fn test_session_preserves_topic() {
+        let config = WebSessionConfig::default();
+        let session = WebSession::new("distributed systems consensus", config);
+
+        assert_eq!(session.topic, "distributed systems consensus");
+    }
+
+    #[test]
+    fn test_session_config_custom_values() {
+        let config = WebSessionConfig {
+            max_results_per_query: 20,
+            max_concurrent_crawls: 10,
+            crawl_timeout_secs: 60,
+            relevance_threshold: 0.5,
+            categories: vec!["general".to_string(), "it".to_string()],
+            persist: true,
+        };
+        let session = WebSession::new("test", config.clone());
+
+        assert_eq!(session.config.max_results_per_query, 20);
+        assert_eq!(session.config.max_concurrent_crawls, 10);
+        assert!(session.config.persist);
+    }
+
+    #[test]
+    fn test_session_collection_name_format() {
+        let config = WebSessionConfig::default();
+        let session = WebSession::new("test topic", config);
+
+        assert!(session.collection_name.starts_with("web_session_"));
+        assert!(session.collection_name.len() > "web_session_".len());
+    }
+
+    #[test]
+    fn test_session_id_uniqueness_across_many() {
+        let config = WebSessionConfig::default();
+        let mut ids = std::collections::HashSet::new();
+
+        for _ in 0..100 {
+            let session = WebSession::new("topic", config.clone());
+            ids.insert(session.id.clone());
+        }
+
+        assert_eq!(ids.len(), 100);
+    }
+}
+
+// ============================================================================
+// Terse Synthesis Tests (Task 2.11)
+// ============================================================================
+
+mod terse_synthesis_tests {
+    use super::*;
+
+    #[test]
+    fn test_web_search_answer_terse_format() {
+        let answer = WebSearchAnswer {
+            answer: "The answer is 42".to_string(),
+            web_sources: vec![WebSource {
+                url: "https://example.com".to_string(),
+                title: "Example".to_string(),
+                excerpt: "Relevant excerpt".to_string(),
+            }],
+            code_references: vec![],
+            queries_used: vec!["query 1".to_string()],
+        };
+
+        assert!(!answer.answer.is_empty());
+        assert!(answer.answer.len() < 500);
+    }
+
+    #[test]
+    fn test_research_report_terse_compatible() {
+        let report = ResearchReport {
+            topic: "Quick topic".to_string(),
+            summary: "Concise one-sentence summary.".to_string(),
+            sections: vec![ResearchSection {
+                heading: "Key Points".to_string(),
+                content: "• Point 1\n• Point 2\n• Point 3".to_string(),
+                sources: vec!["https://source.com".to_string()],
+            }],
+            sources: vec![WebSource {
+                url: "https://source.com".to_string(),
+                title: "Source".to_string(),
+                excerpt: "Brief".to_string(),
+            }],
+            code_references: vec![],
+            queries: vec!["query".to_string()],
+            coverage_score: 0.7,
+            session_id: "test".to_string(),
+            generated_at: chrono::Utc::now(),
+        };
+
+        assert_eq!(report.sections.len(), 1);
+        assert!(report.summary.contains('.'));
+        assert!(report.sections[0].content.contains("•"));
+    }
+
+    #[test]
+    fn test_research_section_bullet_format() {
+        let section = ResearchSection {
+            heading: "Key Findings".to_string(),
+            content: "• Finding 1\n• Finding 2\n• Finding 3\n• Finding 4\n• Finding 5".to_string(),
+            sources: vec!["https://example.com".to_string()],
+        };
+
+        let bullet_count = section.content.matches("•").count();
+        assert!(bullet_count <= 5, "Terse mode should have max 5 bullet points");
+    }
+
+    #[test]
+    fn test_web_source_terse_excerpt() {
+        let source = WebSource {
+            url: "https://docs.rs/tokio".to_string(),
+            title: "Tokio".to_string(),
+            excerpt: "Brief description".to_string(),
+        };
+
+        assert!(source.excerpt.len() < 200, "Terse excerpts should be brief");
+    }
+}

@@ -299,6 +299,10 @@ impl McpHandler {
                         "terse": {
                             "type": "boolean",
                             "description": "When include_synthesis is true, return terse synthesis with one-sentence answer, key bullet points (max 5), and source references only (default: false)"
+                        },
+                        "include_images": {
+                            "type": "boolean",
+                            "description": "Include image_path in results for PDF pages that have rendered images (default: false)"
                         }
                     },
                     "required": ["query"]

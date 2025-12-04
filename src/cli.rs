@@ -46,6 +46,10 @@ pub enum Commands {
         /// Pipeline implementation to use (swiftide: streaming, primitive: line-based)
         #[arg(short, long, value_enum, default_value = "swiftide")]
         pipeline: PipelineType,
+
+        /// Capture PDF page images during indexing (for visual reference)
+        #[arg(long)]
+        capture_images: bool,
     },
 
     /// Search the indexed codebase

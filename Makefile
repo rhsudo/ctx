@@ -18,7 +18,7 @@ build:
 
 ## Build release binary
 release:
-	cargo build --release
+	cargo build --release --features pdf-images
 
 ## Install to ~/.cargo/bin
 install: release

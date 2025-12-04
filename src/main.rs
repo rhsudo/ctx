@@ -46,9 +46,15 @@ async fn main() -> Result<()> {
             name,
             force,
             pipeline,
+            capture_images,
         } => {
             // Check if embeddings are configured
             ensure_embeddings_configured(&mut config).await?;
+
+            // Apply capture_images flag to PDF config
+            if capture_images {
+                config.pdf.capture_images = true;
+            }
 
             let index_name = name.unwrap_or_else(|| {
                 path.file_name()
