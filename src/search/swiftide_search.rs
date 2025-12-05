@@ -484,6 +484,11 @@ impl SwiftideSearchEngine {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
+        let image_path = payload
+            .get("image_path")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
         SearchResult {
             file_path,
             start_line,
@@ -495,6 +500,7 @@ impl SwiftideSearchEngine {
             symbol_scope,
             scope_kind,
             match_reason: None,
+            image_path,
         }
     }
 }

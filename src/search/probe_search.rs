@@ -302,6 +302,7 @@ impl ProbeSearchResult {
             symbol_scope: None,
             scope_kind: self.node_type.clone(),
             match_reason: Some(format!("BM25 lexical match (rank {})", self.rank)),
+            image_path: None,
         }
     }
 }
@@ -321,6 +322,7 @@ impl ProbeAstMatch {
             symbol_scope: self.captures.first().map(|c| c.text.clone()),
             scope_kind: Some("ast_match".to_string()),
             match_reason: Some(format!("AST pattern: {}", self.pattern)),
+            image_path: None,
         }
     }
 }

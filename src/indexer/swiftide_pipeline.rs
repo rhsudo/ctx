@@ -659,11 +659,19 @@ impl AdaptiveCodeChunker {
         let config = self.pdf_config.clone().unwrap_or_default();
         let extractor = PdfExtractor::new(config);
 
+        // Use original_path if available (before path normalization), otherwise fall back to node.path
+        let read_path = node.metadata
+            .get("original_path")
+            .and_then(|v| v.as_str())
+            .map(Path::new)
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| path.clone());
+
         // Read the PDF file from disk (FileLoader may have failed to read it properly)
-        let pdf_bytes = match tokio::fs::read(&path).await {
+        let pdf_bytes = match tokio::fs::read(&read_path).await {
             Ok(bytes) => bytes,
             Err(e) => {
-                tracing::warn!("Failed to read PDF file {}: {}", path.display(), e);
+                tracing::warn!("Failed to read PDF file {}: {}", read_path.display(), e);
                 return IndexingStream::empty();
             }
         };
@@ -1035,6 +1043,9 @@ impl WithIndexingDefaults for PathNormalizationTransformer {}
 #[async_trait::async_trait]
 impl Transformer for PathNormalizationTransformer {
     async fn transform_node(&self, mut node: Node) -> Result<Node> {
+        // Store the original path before normalizing - needed for reading files later (e.g., PDFs)
+        node.metadata.insert("original_path", node.path.to_string_lossy().to_string());
+
         // Convert absolute path to relative path from root
         let relative_path = if node.path.starts_with(&self.root) {
             node.path.strip_prefix(&self.root)

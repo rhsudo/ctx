@@ -81,6 +81,7 @@ fn test_search_result_serialization() {
         symbol_scope: None,
         scope_kind: None,
         match_reason: None,
+        image_path: None,
     };
 
     let json = serde_json::to_value(&result).expect("Failed to serialize");
@@ -107,6 +108,7 @@ fn test_search_result_format() {
             symbol_scope: None,
             scope_kind: None,
             match_reason: None,
+            image_path: None,
         },
         indexer::search::SearchResult {
             file_path: "src/lib.rs".to_string(),
@@ -119,6 +121,7 @@ fn test_search_result_format() {
             symbol_scope: None,
             scope_kind: None,
             match_reason: None,
+            image_path: None,
         },
     ];
 
@@ -324,6 +327,7 @@ fn test_query_response_serialization() {
                 symbol_scope: None,
                 scope_kind: None,
                 match_reason: None,
+                image_path: None,
             }
             .into(),
         ],
@@ -657,6 +661,7 @@ fn test_file_group_struct() {
             symbol_scope: Some("AuthHandler".to_string()),
             scope_kind: Some("impl".to_string()),
             match_reason: None,
+            image_path: None,
         },
         SearchResult {
             file_path: "src/auth.rs".to_string(),
@@ -669,6 +674,7 @@ fn test_file_group_struct() {
             symbol_scope: None,
             scope_kind: None,
             match_reason: None,
+            image_path: None,
         },
     ];
 
@@ -1137,6 +1143,7 @@ fn test_rrf_merge_logic() {
             symbol_scope: None,
             scope_kind: None,
             match_reason: None,
+            image_path: None,
         }
     }
 
@@ -1178,6 +1185,7 @@ fn test_weighted_merge_logic() {
             symbol_scope: None,
             scope_kind: None,
             match_reason: None,
+            image_path: None,
         }
     }
 

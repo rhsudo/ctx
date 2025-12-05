@@ -1477,6 +1477,7 @@ impl McpHandler {
         let focus_session_files = args.get("focus_session_files").and_then(|v| v.as_bool()).unwrap_or(false);
         let include_file_groups = args.get("include_file_groups").and_then(|v| v.as_bool()).unwrap_or(false);
         let include_synthesis = args.get("include_synthesis").and_then(|v| v.as_bool()).unwrap_or(false);
+        let include_images = args.get("include_images").and_then(|v| v.as_bool()).unwrap_or(false);
 
         // Hybrid search: explicit parameter or config default
         let use_hybrid = args.get("hybrid").and_then(|v| v.as_bool())
@@ -1689,18 +1690,27 @@ impl McpHandler {
 
         // Build response with enriched result fields
         let mut response = json!({
-            "results": results.iter().map(|r| json!({
-                "file_path": r.file_path,
-                "start_line": r.start_line,
-                "end_line": r.end_line,
-                "language": r.language,
-                "content": r.content,
-                "score": r.score,
-                "content_type": r.content_type,
-                "symbol_scope": r.symbol_scope,
-                "scope_kind": r.scope_kind,
-                "match_reason": r.match_reason
-            })).collect::<Vec<_>>(),
+            "results": results.iter().map(|r| {
+                let mut result = json!({
+                    "file_path": r.file_path,
+                    "start_line": r.start_line,
+                    "end_line": r.end_line,
+                    "language": r.language,
+                    "content": r.content,
+                    "score": r.score,
+                    "content_type": r.content_type,
+                    "symbol_scope": r.symbol_scope,
+                    "scope_kind": r.scope_kind,
+                    "match_reason": r.match_reason
+                });
+                // Include image_path for PDF pages when requested
+                if include_images {
+                    if let Some(ref img_path) = r.image_path {
+                        result["image_path"] = json!(img_path);
+                    }
+                }
+                result
+            }).collect::<Vec<_>>(),
             "search_mode": search_mode
         });
 

@@ -122,7 +122,7 @@ impl PdfExtractor {
         Ok(chunks)
     }
 
-    /// Render PDF pages to images using hayro (pure Rust PDF rasterizer)
+    /// Render PDF pages to images using mupdf (battle-tested C library with Rust bindings)
     fn render_pages_to_images(
         &self,
         bytes: &[u8],
@@ -130,60 +130,83 @@ impl PdfExtractor {
         file_hash: &str,
         total_pages: u32,
     ) -> Result<()> {
-        use hayro::{Pdf, InterpreterSettings, RenderSettings, render};
-        use image::{ImageBuffer, Rgba};
-        use std::sync::Arc;
+        use mupdf::{Colorspace, Document, Matrix};
 
-        // hayro requires Arc-wrapped data
-        let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes.to_vec());
-        let document = Pdf::new(data)
-            .map_err(|e| anyhow::anyhow!("Failed to load PDF with hayro: {:?}", e))?;
+        // Safety check: skip very large PDFs to avoid OOM
+        const MAX_PDF_SIZE_MB: usize = 100;
+        const MAX_PAGES_TO_RENDER: u32 = 200;
+
+        let pdf_size_mb = bytes.len() / (1024 * 1024);
+        if pdf_size_mb > MAX_PDF_SIZE_MB {
+            tracing::warn!(
+                "Skipping image rendering for {} - PDF too large ({} MB > {} MB limit)",
+                source_path.display(),
+                pdf_size_mb,
+                MAX_PDF_SIZE_MB
+            );
+            return Ok(());
+        }
+
+        let pages_to_render = total_pages.min(MAX_PAGES_TO_RENDER);
+        if total_pages > MAX_PAGES_TO_RENDER {
+            tracing::warn!(
+                "PDF {} has {} pages, only rendering first {} to avoid memory issues",
+                source_path.display(),
+                total_pages,
+                MAX_PAGES_TO_RENDER
+            );
+        }
+
+        tracing::info!(
+            "Rendering {} pages from {} ({} MB) to images at {} DPI",
+            pages_to_render,
+            source_path.display(),
+            pdf_size_mb,
+            self.config.image_dpi
+        );
+
+        // Load PDF document from bytes
+        let document = Document::from_bytes(bytes, "")?;
 
         // Calculate scale factor from DPI (72 DPI is the PDF standard)
         let scale = self.config.image_dpi as f32 / 72.0;
+        let transform = Matrix::new_scale(scale, scale);
 
-        let interpreter_settings = InterpreterSettings::default();
-        let render_settings = RenderSettings {
-            x_scale: scale,
-            y_scale: scale,
-            ..Default::default()
-        };
+        // Get RGB colorspace for rendering
+        let colorspace = Colorspace::device_rgb();
 
-        let pages = document.pages();
-        for page_index in 0..total_pages {
-            let image_path = self.get_image_path(source_path, file_hash, page_index + 1);
+        for page_index in 0..pages_to_render as i32 {
+            let image_path = self.get_image_path(source_path, file_hash, (page_index + 1) as u32);
             let path = std::path::Path::new(&image_path);
+
+            // Skip if image already exists
+            if path.exists() {
+                tracing::debug!("Skipping page {} - image already exists", page_index + 1);
+                continue;
+            }
 
             // Create directory if it doesn't exist
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
 
-            // Get the page and render it
-            let page = pages.get(page_index as usize)
-                .ok_or_else(|| anyhow::anyhow!("Page {} not found", page_index + 1))?;
+            // Get the page and render it to a pixmap
+            let page = document.load_page(page_index)?;
 
-            let pixmap = render(page, &interpreter_settings, &render_settings);
+            tracing::debug!("Rendering page {} of {}", page_index + 1, pages_to_render);
 
-            // Convert hayro pixmap to image::DynamicImage
-            let width = pixmap.width() as u32;
-            let height = pixmap.height() as u32;
-            let data = pixmap.take_u8();
+            // Render page to pixmap with alpha channel
+            let pixmap = page.to_pixmap(&transform, &colorspace, true, true)?;
 
-            // hayro returns premultiplied RGBA8 data
-            let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
-                ImageBuffer::from_raw(width, height, data)
-                    .ok_or_else(|| anyhow::anyhow!("Failed to create image buffer"))?;
-
-            img.save(&image_path)
-                .map_err(|e| anyhow::anyhow!("Failed to save image {}: {}", image_path, e))?;
+            // Save as PNG
+            pixmap.save_as(&image_path, mupdf::ImageFormat::PNG)?;
 
             tracing::debug!("Rendered page {} to {}", page_index + 1, image_path);
         }
 
         tracing::info!(
             "Rendered {} pages from {} to images",
-            total_pages,
+            pages_to_render,
             source_path.display()
         );
 

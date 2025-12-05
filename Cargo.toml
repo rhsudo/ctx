@@ -66,8 +66,8 @@ pdf-extract = "0.7"
 sha2 = "0.10"
 shellexpand = "3"
 
-# PDF image rendering
-hayro = "0.4"
+# PDF image rendering (mupdf is AGPL-3.0 licensed, builds from source - no external deps)
+mupdf = { version = "0.5", default-features = false, features = ["img"] }
 image = "0.25"
 
 # Interactive prompts

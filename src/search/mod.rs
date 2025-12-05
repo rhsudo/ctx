@@ -61,6 +61,9 @@ pub struct SearchResult {
     /// Explanation of why this result matched (optional, populated by synthesis)
     #[serde(default)]
     pub match_reason: Option<String>,
+    /// Path to rendered page image (for PDF pages with capture_images enabled)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_path: Option<String>,
 }
 
 /// Group of search results from the same file
@@ -354,6 +357,11 @@ pub fn format_results(results: &[SearchResult]) -> String {
             output.push_str(&format!("   Language: {}\n", lang));
         }
 
+        // Show image path for PDF pages
+        if let Some(ref img_path) = result.image_path {
+            output.push_str(&format!("   📷 Image: {}\n", img_path));
+        }
+
         output.push_str("   ───────────────────────────────────────\n");
 
         // Indent content
@@ -449,6 +457,7 @@ mod tests {
             symbol_scope: None,
             scope_kind: None,
             match_reason: None,
+            image_path: None,
         };
 
         // Empty filter matches everything
@@ -492,6 +501,7 @@ mod tests {
                 symbol_scope: Some("main".to_string()),
                 scope_kind: Some("function".to_string()),
                 match_reason: None,
+                image_path: None,
             },
             SearchResult {
                 file_path: "src/main.rs".to_string(),
@@ -504,6 +514,7 @@ mod tests {
                 symbol_scope: Some("helper".to_string()),
                 scope_kind: Some("function".to_string()),
                 match_reason: None,
+                image_path: None,
             },
         ];
 
@@ -530,6 +541,7 @@ mod tests {
                 symbol_scope: None,
                 scope_kind: None,
                 match_reason: None,
+                image_path: None,
             },
             SearchResult {
                 file_path: "src/auth.rs".to_string(),
@@ -542,6 +554,7 @@ mod tests {
                 symbol_scope: Some("login".to_string()),
                 scope_kind: Some("function".to_string()),
                 match_reason: None,
+                image_path: None,
             },
             SearchResult {
                 file_path: "src/lib.rs".to_string(),
@@ -554,6 +567,7 @@ mod tests {
                 symbol_scope: None,
                 scope_kind: None,
                 match_reason: None,
+                image_path: None,
             },
         ];
 
