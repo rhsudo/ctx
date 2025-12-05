@@ -344,12 +344,19 @@ pub fn format_results(results: &[SearchResult]) -> String {
     let mut output = String::new();
 
     for (i, result) in results.iter().enumerate() {
+        // For PDFs, show "page X" instead of "lines X-X"
+        let is_pdf = result.file_path.to_lowercase().ends_with(".pdf");
+        let location_str = if is_pdf {
+            format!("page {}", result.start_line)
+        } else {
+            format!("lines {}-{}", result.start_line, result.end_line)
+        };
+
         output.push_str(&format!(
-            "{}. {} (lines {}-{}) [score: {:.3}]\n",
+            "{}. {} ({}) [score: {:.3}]\n",
             i + 1,
             result.file_path,
-            result.start_line,
-            result.end_line,
+            location_str,
             result.score
         ));
 

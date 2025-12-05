@@ -705,6 +705,11 @@ impl AdaptiveCodeChunker {
                 new_node.metadata.insert("content_type", "docs".to_string());
                 new_node.metadata.insert("file_type", "pdf".to_string());
 
+                // For PDFs, use page number as line range (since PDFs are page-based, not line-based)
+                // This prevents showing "lines 0-0" in search results
+                new_node.metadata.insert("start_line", page.page_number as i64);
+                new_node.metadata.insert("end_line", page.page_number as i64);
+
                 // Store image path if available
                 if let Some(ref img_path) = page.image_path {
                     new_node.metadata.insert("image_path", img_path.clone());
