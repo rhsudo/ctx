@@ -940,6 +940,14 @@ impl WithIndexingDefaults for LineNumberExtractor {}
 #[async_trait::async_trait]
 impl Transformer for LineNumberExtractor {
     async fn transform_node(&self, mut node: Node) -> Result<Node> {
+        // Skip if line numbers are already set (e.g., by PDF chunker which uses page numbers)
+        if let Some(start) = node.metadata.get("start_line").and_then(|v| v.as_i64()) {
+            if start > 0 {
+                // Line numbers already set, don't overwrite
+                return Ok(node);
+            }
+        }
+
         // Read the original file to calculate line numbers from byte offset
         let file_path = node.path.clone();
 
@@ -952,9 +960,13 @@ impl Transformer for LineNumberExtractor {
                     file_path.display(),
                     e
                 );
-                // Set defaults in metadata
-                node.metadata.insert("start_line", 0i64);
-                node.metadata.insert("end_line", 0i64);
+                // Set defaults in metadata only if not already set
+                if node.metadata.get("start_line").is_none() {
+                    node.metadata.insert("start_line", 0i64);
+                }
+                if node.metadata.get("end_line").is_none() {
+                    node.metadata.insert("end_line", 0i64);
+                }
                 return Ok(node);
             }
         };

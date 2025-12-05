@@ -63,14 +63,24 @@ impl PdfExtractor {
         self.extract_text_from_bytes(&bytes, pdf_path)
     }
 
-    /// Extract text from PDF bytes
+    /// Extract text from PDF bytes using mupdf for proper page-by-page extraction
     pub fn extract_text_from_bytes(&self, bytes: &[u8], source_path: &Path) -> Result<Vec<PdfPageChunk>> {
-        let text = pdf_extract::extract_text_from_mem(bytes)
-            .map_err(|e| anyhow::anyhow!("Failed to extract PDF text: {}", e))?;
+        use mupdf::Document;
 
-        // pdf-extract returns the full document text with form feed characters between pages
-        let pages: Vec<&str> = text.split('\x0c').collect();
-        let total_pages = pages.len() as u32;
+        // Load PDF document using mupdf
+        let document = Document::from_bytes(bytes, "")
+            .map_err(|e| anyhow::anyhow!("Failed to open PDF: {}", e))?;
+
+        let page_count = document.page_count()
+            .map_err(|e| anyhow::anyhow!("Failed to get page count: {}", e))?;
+
+        let total_pages = page_count as u32;
+
+        tracing::debug!(
+            "PDF {} has {} pages",
+            source_path.display(),
+            total_pages
+        );
 
         let file_hash = if self.config.capture_images {
             Some(self.compute_file_hash(bytes))
@@ -78,26 +88,51 @@ impl PdfExtractor {
             None
         };
 
-        // Render images if capture_images is enabled
-        if self.config.capture_images {
+        // Render images if capture_images is enabled, get count of pages actually rendered
+        let pages_with_images = if self.config.capture_images {
             if let Some(ref hash) = file_hash {
-                if let Err(e) = self.render_pages_to_images(bytes, source_path, hash, total_pages) {
-                    tracing::warn!("Failed to render PDF images for {}: {}", source_path.display(), e);
+                match self.render_pages_to_images(bytes, source_path, hash, total_pages) {
+                    Ok(rendered) => rendered,
+                    Err(e) => {
+                        tracing::warn!("Failed to render PDF images for {}: {}", source_path.display(), e);
+                        0
+                    }
                 }
+            } else {
+                0
             }
-        }
+        } else {
+            0
+        };
 
         let mut chunks = Vec::new();
-        for (idx, page_text) in pages.iter().enumerate() {
-            let page_number = (idx + 1) as u32;
-            let content = page_text.trim().to_string();
+
+        // Extract text from each page using mupdf
+        for page_idx in 0..page_count {
+            let page_number = (page_idx + 1) as u32;
+
+            let page = match document.load_page(page_idx) {
+                Ok(p) => p,
+                Err(e) => {
+                    tracing::warn!(
+                        "Failed to load page {} from {}: {}",
+                        page_number,
+                        source_path.display(),
+                        e
+                    );
+                    continue;
+                }
+            };
+
+            let content = page.to_text().unwrap_or_default().trim().to_string();
 
             // Skip empty pages
             if content.is_empty() {
                 continue;
             }
 
-            let image_path = if self.config.capture_images {
+            // Only set image_path if the image was actually rendered (within the limit)
+            let image_path = if self.config.capture_images && page_number <= pages_with_images {
                 file_hash.as_ref().map(|hash| {
                     self.get_image_path(source_path, hash, page_number)
                 })
@@ -114,7 +149,7 @@ impl PdfExtractor {
         }
 
         tracing::debug!(
-            "Extracted {} pages from PDF: {}",
+            "Extracted {} non-empty pages from PDF: {}",
             chunks.len(),
             source_path.display()
         );
@@ -123,13 +158,14 @@ impl PdfExtractor {
     }
 
     /// Render PDF pages to images using mupdf (battle-tested C library with Rust bindings)
+    /// Returns the number of pages that were rendered (for setting image_path on chunks)
     fn render_pages_to_images(
         &self,
         bytes: &[u8],
         source_path: &Path,
         file_hash: &str,
         total_pages: u32,
-    ) -> Result<()> {
+    ) -> Result<u32> {
         use mupdf::{Colorspace, Document, Matrix};
 
         // Safety check: skip very large PDFs to avoid OOM
@@ -144,7 +180,7 @@ impl PdfExtractor {
                 pdf_size_mb,
                 MAX_PDF_SIZE_MB
             );
-            return Ok(());
+            return Ok(0);
         }
 
         let pages_to_render = total_pages.min(MAX_PAGES_TO_RENDER);
@@ -210,7 +246,7 @@ impl PdfExtractor {
             source_path.display()
         );
 
-        Ok(())
+        Ok(pages_to_render)
     }
 
     /// Compute SHA256 hash of file content for unique identification

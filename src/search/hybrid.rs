@@ -355,6 +355,7 @@ mod tests {
             symbol_scope: None,
             scope_kind: None,
             match_reason: None,
+            image_path: None,
         }
     }
 
