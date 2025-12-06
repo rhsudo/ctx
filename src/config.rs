@@ -120,9 +120,9 @@ impl Default for AdvancedIndexingConfig {
             extract_refs_defs: true,
             generate_outline: true,
             outline_min_file_size: default_outline_min_size(),
-            sparse_embeddings: false,
-            metadata_qa: false,
-            metadata_keywords: false,
+            sparse_embeddings: true,
+            metadata_qa: true,
+            metadata_keywords: true,
         }
     }
 }
@@ -148,11 +148,11 @@ impl Default for IndexingConfig {
 }
 
 fn default_chunk_size() -> usize {
-    1000
+    4096
 }
 
 fn default_chunk_overlap() -> usize {
-    200
+    512
 }
 
 fn default_file_patterns() -> Vec<String> {
@@ -263,7 +263,7 @@ fn default_embedding_model() -> String {
 }
 
 fn default_vector_size() -> u64 {
-    1536
+    4096
 }
 
 fn default_fastembed_model() -> String {
@@ -306,7 +306,7 @@ fn default_chat_model() -> String {
 }
 
 fn default_max_iterations() -> usize {
-    3
+    5
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -321,7 +321,7 @@ pub struct QdrantConfig {
 }
 
 /// Query/search configuration
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueryConfig {
     /// Enable hybrid search combining semantic (dense vectors) + lexical (probe)
     /// Uses RRF to merge results from both search types
@@ -333,8 +333,17 @@ pub struct QueryConfig {
     pub advanced: AdvancedQueryConfig,
 }
 
+impl Default for QueryConfig {
+    fn default() -> Self {
+        Self {
+            hybrid_search: true,
+            advanced: AdvancedQueryConfig::default(),
+        }
+    }
+}
+
 /// Advanced query transformation features (Phase 3)
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdvancedQueryConfig {
     /// Enable sub-question generation for complex queries (requires LLM)
     /// Breaks down complex questions into simpler sub-queries
@@ -350,6 +359,16 @@ pub struct AdvancedQueryConfig {
     /// Summarizes retrieved context before answering
     #[serde(default)]
     pub summarize_context: bool,
+}
+
+impl Default for AdvancedQueryConfig {
+    fn default() -> Self {
+        Self {
+            subquestions: true,
+            hyde: true,
+            summarize_context: true,
+        }
+    }
 }
 
 /// RAG reasoning pipeline configuration (Phase 4)
@@ -380,7 +399,7 @@ pub struct ReasoningConfig {
 impl Default for ReasoningConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             prompt_model: None,
             max_context_chunks: default_max_context_chunks(),
             max_context_tokens: default_max_context_tokens(),
@@ -634,7 +653,7 @@ fn default_search_max_queries() -> usize {
 }
 
 fn default_smart_categories() -> bool {
-    true
+    false
 }
 
 fn default_streaming() -> bool {
@@ -642,11 +661,11 @@ fn default_streaming() -> bool {
 }
 
 fn default_research_max_queries() -> usize {
-    20
+    8
 }
 
 fn default_research_max_iterations() -> usize {
-    3
+    5
 }
 
 fn default_coverage_threshold() -> f64 {
@@ -700,7 +719,7 @@ impl Default for DocsConfig {
 }
 
 fn default_docs_chunk_size() -> usize {
-    3000
+    4096
 }
 
 fn default_docs_chunk_overlap() -> usize {
@@ -731,6 +750,8 @@ fn default_docs_include_paths() -> Vec<String> {
         "/reference/".to_string(),
         "/tutorial/".to_string(),
         "/manual/".to_string(),
+        "/openspec/".to_string(),
+        "/specs/".to_string(),
     ]
 }
 
@@ -850,7 +871,7 @@ impl Default for PdfConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            capture_images: false,
+            capture_images: true,
             image_dpi: default_pdf_image_dpi(),
             image_format: default_pdf_image_format(),
             image_dir: default_pdf_image_dir(),
@@ -900,9 +921,9 @@ impl Default for ProbeConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            hybrid_default: false,
+            hybrid_default: true,
             rrf_k: default_rrf_k(),
-            prefilter_files: false,
+            prefilter_files: true,
             prefilter_limit: default_prefilter_limit(),
         }
     }
