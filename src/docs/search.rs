@@ -16,6 +16,7 @@ use swiftide::integrations::openai::OpenAI;
 use swiftide::traits::EmbeddingModel;
 
 use crate::config::{Config, EmbeddingProvider};
+use crate::search::rerank::{RerankService, RerankRequest};
 
 /// Search result from documentation with header hierarchy context
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,6 +65,7 @@ pub struct DocsSearchEngine {
     qdrant: Qdrant,
     openai: Option<OpenAI>,
     fastembed: Option<FastEmbed>,
+    rerank_service: Option<RerankService>,
 }
 
 impl DocsSearchEngine {
@@ -82,11 +84,26 @@ impl DocsSearchEngine {
             }
         };
 
+        // Initialize reranking service if enabled
+        let rerank_service = if config.embedding.rerank.enabled {
+            let embedding_api_base = config.embedding.api_base.as_deref();
+            match RerankService::from_config(config.embedding.rerank.clone(), embedding_api_base) {
+                Ok(service) => Some(service),
+                Err(e) => {
+                    tracing::warn!("Failed to initialize reranking service for docs search: {}. Reranking will be disabled.", e);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         Ok(Self {
             config,
             qdrant,
             openai,
             fastembed,
+            rerank_service,
         })
     }
 
@@ -138,10 +155,17 @@ impl DocsSearchEngine {
 
         let query_embedding = self.embed_query(query).await?;
 
+        // Get more candidates if reranking is enabled
+        let search_limit = if self.should_rerank() {
+            (limit * 5).min(100) // Get 5x more candidates for reranking, cap at 100
+        } else {
+            limit
+        };
+
         let search_result = self
             .qdrant
             .search_points(
-                SearchPointsBuilder::new(&full_name, query_embedding, limit as u64)
+                SearchPointsBuilder::new(&full_name, query_embedding, search_limit as u64)
                     .with_payload(true),
             )
             .await?;
@@ -152,7 +176,12 @@ impl DocsSearchEngine {
             .map(|point| self.convert_to_docs_result(&point, collection_name))
             .collect();
 
-        Ok(results)
+        // Apply reranking if enabled
+        if self.should_rerank() {
+            self.apply_reranking(query, results, limit).await
+        } else {
+            Ok(results)
+        }
     }
 
     /// Search across all documentation collections
@@ -169,13 +198,20 @@ impl DocsSearchEngine {
 
         let query_embedding = self.embed_query(query).await?;
 
+        // Get more candidates if reranking is enabled
+        let search_limit = if self.should_rerank() {
+            (limit_per_collection * 5).min(100)
+        } else {
+            limit_per_collection
+        };
+
         let search_futures: Vec<_> = collections
             .iter()
             .map(|coll| {
                 let collection_name = coll.name.clone();
                 let display_name = coll.display_name.clone();
                 let embedding = query_embedding.clone();
-                let limit = limit_per_collection;
+                let limit = search_limit;
 
                 async move {
                     let result = self
@@ -213,7 +249,12 @@ impl DocsSearchEngine {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
-        Ok(all_results)
+        // Apply reranking if enabled
+        if self.should_rerank() {
+            self.apply_reranking(query, all_results, limit_per_collection * collections.len()).await
+        } else {
+            Ok(all_results)
+        }
     }
 
     /// List all documentation collections
@@ -254,6 +295,62 @@ impl DocsSearchEngine {
                 Ok(info.result.map(|r| r.points_count.unwrap_or(0)).unwrap_or(0))
             }
             Err(_) => Ok(0),
+        }
+    }
+
+    /// Check if reranking should be applied
+    fn should_rerank(&self) -> bool {
+        self.config.query.rerank.docs_search
+            && self.rerank_service.is_some()
+            && self.rerank_service.as_ref().map(|s| s.is_enabled()).unwrap_or(false)
+    }
+
+    /// Apply reranking to documentation search results
+    async fn apply_reranking(
+        &self,
+        query: &str,
+        results: Vec<DocsSearchResult>,
+        limit: usize,
+    ) -> Result<Vec<DocsSearchResult>> {
+        let rerank_service = match &self.rerank_service {
+            Some(service) => service,
+            None => return Ok(results),
+        };
+
+        if results.is_empty() {
+            return Ok(results);
+        }
+
+        // Extract document texts from results
+        let documents: Vec<String> = results
+            .iter()
+            .map(|r| r.content.clone())
+            .collect();
+
+        // Call rerank service
+        let rerank_request = RerankRequest {
+            query: query.to_string(),
+            documents,
+            top_k: limit.min(results.len()),
+        };
+
+        match rerank_service.rerank(rerank_request).await {
+            Ok(rerank_results) => {
+                // Reorder results by rerank scores
+                let mut reranked_results: Vec<DocsSearchResult> = Vec::new();
+                for rerank_result in rerank_results {
+                    if let Some(mut original_result) = results.get(rerank_result.index).cloned() {
+                        // Update score with rerank score
+                        original_result.score = rerank_result.score as f32;
+                        reranked_results.push(original_result);
+                    }
+                }
+                Ok(reranked_results)
+            }
+            Err(e) => {
+                tracing::warn!("Documentation reranking failed, returning original results: {}", e);
+                Ok(results.into_iter().take(limit).collect())
+            }
         }
     }
 

@@ -17,6 +17,7 @@ use crate::config::{Config, EmbeddingProvider};
 
 use super::strategy::{CollectionTarget, QueryContext, QuerySource, QueryStrategy, determine_strategy};
 use super::{CollectionInfo, CollectionType, FileContent, MultiSearchResult, SearchFilter, SearchResult};
+use super::rerank::RerankService;
 
 /// Search engine using Swiftide's query pipeline
 pub struct SwiftideSearchEngine {
@@ -28,6 +29,8 @@ pub struct SwiftideSearchEngine {
     fastembed: Option<FastEmbed>,
     /// Whether to use FastEmbed override (from CLI flag)
     use_fastembed_override: bool,
+    /// Reranking service for improving search result quality
+    rerank_service: Option<RerankService>,
 }
 
 impl SwiftideSearchEngine {
@@ -46,12 +49,27 @@ impl SwiftideSearchEngine {
             }
         };
 
+        // Initialize reranking service if enabled
+        let rerank_service = if config.embedding.rerank.enabled {
+            let embedding_api_base = config.embedding.api_base.as_deref();
+            match RerankService::from_config(config.embedding.rerank.clone(), embedding_api_base) {
+                Ok(service) => Some(service),
+                Err(e) => {
+                    tracing::warn!("Failed to initialize reranking service: {}. Reranking will be disabled.", e);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         Ok(Self {
             config,
             qdrant,
             openai,
             fastembed,
             use_fastembed_override: false,
+            rerank_service,
         })
     }
 
@@ -69,12 +87,27 @@ impl SwiftideSearchEngine {
             );
         }
 
+        // Initialize reranking service if enabled
+        let rerank_service = if config.embedding.rerank.enabled {
+            let embedding_api_base = config.embedding.api_base.as_deref();
+            match RerankService::from_config(config.embedding.rerank.clone(), embedding_api_base) {
+                Ok(service) => Some(service),
+                Err(e) => {
+                    tracing::warn!("Failed to initialize reranking service: {}. Reranking will be disabled.", e);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         Ok(Self {
             config,
             qdrant,
             openai: None,
             fastembed: Some(fastembed),
             use_fastembed_override: true,
+            rerank_service,
         })
     }
 
@@ -145,6 +178,26 @@ impl SwiftideSearchEngine {
         context: &QueryContext,
         filter: &SearchFilter,
     ) -> Result<Vec<SearchResult>> {
+        // Perform search without reranking first
+        let results = self.search_with_filters_internal(index_name, query, limit, context, filter).await?;
+
+        // Apply reranking for codebase search if enabled
+        if self.config.query.rerank.codebase_search {
+            self.apply_reranking(query, results).await
+        } else {
+            Ok(results)
+        }
+    }
+
+    /// Internal search without reranking - used by both direct search and reranking workflows
+    async fn search_with_filters_internal(
+        &self,
+        index_name: &str,
+        query: &str,
+        limit: usize,
+        context: &QueryContext,
+        filter: &SearchFilter,
+    ) -> Result<Vec<SearchResult>> {
         let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
 
         // Determine query strategy based on context
@@ -194,6 +247,25 @@ impl SwiftideSearchEngine {
         }
 
         Ok(results)
+    }
+
+    /// Apply reranking to search results if reranking service is available
+    async fn apply_reranking(&self, query: &str, results: Vec<SearchResult>) -> Result<Vec<SearchResult>> {
+        match &self.rerank_service {
+            Some(service) if service.is_enabled() => {
+                use super::hybrid::HybridSearch;
+                let results_clone = results.clone();
+                match HybridSearch::rerank_results(service, query, results_clone, None).await {
+                    Ok(reranked) => Ok(reranked),
+                    Err(e) => {
+                        tracing::warn!("Reranking failed, returning original results: {}", e);
+                        // Return original results on reranking failure
+                        Ok(results)
+                    }
+                }
+            }
+            _ => Ok(results),
+        }
     }
 
     /// Build a Qdrant Filter from SearchFilter parameters

@@ -13,7 +13,7 @@ fn test_config_get_embedding_model() {
 #[test]
 fn test_config_get_embedding_vector_size() {
     let config = Config::default();
-    assert_eq!(config.get("embedding.vector_size"), Some("1536".to_string()));
+    assert_eq!(config.get("embedding.vector_size"), Some("4096".to_string()));
 }
 
 #[test]

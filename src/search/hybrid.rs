@@ -6,7 +6,7 @@
 use anyhow::Result;
 use std::collections::HashMap;
 use std::path::Path;
-use super::{ProbeSearch, SearchResult, SwiftideSearchEngine, SearchFilter, QueryContext};
+use super::{ProbeSearch, SearchResult, SwiftideSearchEngine, SearchFilter, QueryContext, RerankService, RerankRequest};
 
 /// RRF constant - higher values give more weight to lower-ranked results
 const DEFAULT_RRF_K: f64 = 60.0;
@@ -313,6 +313,59 @@ impl HybridSearch {
                 result
             })
             .collect()
+    }
+
+    /// Rerank search results using a reranking service
+    ///
+    /// This applies cross-encoder reranking to improve result relevance.
+    /// Extracts text from results, calls the rerank service, and reorders results by rerank scores.
+    pub async fn rerank_results(
+        rerank_service: &RerankService,
+        query: &str,
+        results: Vec<SearchResult>,
+        top_k: Option<usize>,
+    ) -> Result<Vec<SearchResult>> {
+        if results.is_empty() || !rerank_service.is_enabled() {
+            return Ok(results);
+        }
+
+        // Extract document texts from results
+        let documents: Vec<String> = results
+            .iter()
+            .map(|r| r.content.clone())
+            .collect();
+
+        // Determine top_k (use all results if not specified)
+        let top_k = top_k.unwrap_or(results.len());
+
+        // Call rerank service
+        let rerank_request = RerankRequest {
+            query: query.to_string(),
+            documents,
+            top_k,
+        };
+
+        let rerank_results = rerank_service.rerank(rerank_request).await?;
+
+        // Reorder original results by rerank scores
+        let mut reranked_results: Vec<SearchResult> = Vec::new();
+        for rerank_result in rerank_results {
+            if let Some(mut original_result) = results.get(rerank_result.index).cloned() {
+                // Update score with rerank score
+                original_result.score = rerank_result.score as f32;
+
+                // Add or update match_reason to indicate reranking was applied
+                let rerank_note = format!("Reranked score: {:.3}", rerank_result.score);
+                original_result.match_reason = match original_result.match_reason {
+                    Some(reason) => Some(format!("{} | {}", reason, rerank_note)),
+                    None => Some(rerank_note),
+                };
+
+                reranked_results.push(original_result);
+            }
+        }
+
+        Ok(reranked_results)
     }
 }
 

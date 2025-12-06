@@ -15,8 +15,8 @@ tokio = { version = "1", features = ["full"] }
 # OpenAI (using Swiftide's version for consistency)
 async-openai = "0.29"
 
-# HTTP client (for custom timeouts)
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# HTTP client (for custom timeouts and reranking)
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 
 # Vector store
 qdrant-client = "1"

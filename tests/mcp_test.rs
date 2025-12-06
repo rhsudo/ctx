@@ -353,7 +353,7 @@ fn test_chat_config_defaults() {
     assert_eq!(config.model, "gpt-4o-mini");
     assert!(config.api_base.is_none());
     assert!(config.api_key.is_none());
-    assert_eq!(config.max_iterations, 3);
+    assert_eq!(config.max_iterations, 5);
 }
 
 #[test]
@@ -1020,9 +1020,9 @@ fn test_probe_config_defaults() {
 
     // Verify probe config defaults
     assert!(config.probe.enabled);
-    assert!(!config.probe.hybrid_default);
+    assert!(config.probe.hybrid_default);
     assert_eq!(config.probe.rrf_k, 60);
-    assert!(!config.probe.prefilter_files);
+    assert!(config.probe.prefilter_files);
     assert_eq!(config.probe.prefilter_limit, 100);
 }
 

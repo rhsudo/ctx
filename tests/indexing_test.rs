@@ -159,10 +159,10 @@ fn test_file_discovery_with_custom_patterns() {
 fn test_config_default_values() {
     let config = indexer::config::Config::default();
 
-    assert_eq!(config.indexing.chunk_size, 1000);
-    assert_eq!(config.indexing.chunk_overlap, 200);
+    assert_eq!(config.indexing.chunk_size, 4096);
+    assert_eq!(config.indexing.chunk_overlap, 512);
     assert_eq!(config.embedding.model, "text-embedding-3-small");
-    assert_eq!(config.embedding.vector_size, 1536);
+    assert_eq!(config.embedding.vector_size, 4096);
     assert_eq!(config.qdrant.url, "http://localhost:6334");
     assert_eq!(config.mcp.transport, "stdio");
 }
@@ -228,7 +228,7 @@ model = "text-embedding-ada-002"
     assert_eq!(config.indexing.chunk_size, 2000);
     assert_eq!(config.embedding.model, "text-embedding-ada-002");
     // Other values should be defaults
-    assert_eq!(config.indexing.chunk_overlap, 200);
+    assert_eq!(config.indexing.chunk_overlap, 512);
 }
 
 #[test]

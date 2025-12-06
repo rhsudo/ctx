@@ -8,6 +8,7 @@ mod probe_binary;
 mod probe_search;
 mod query_analyzer;
 mod reasoning;
+pub mod rerank;
 mod strategy;
 mod swiftide_search;
 mod synthesizer;
@@ -39,6 +40,9 @@ pub use swiftide_search::SwiftideSearchEngine;
 
 // Re-export reasoning pipeline (Phase 3/4)
 pub use reasoning::{ReasoningAnswer, ReasoningPipeline, TransformedQuery};
+
+// Re-export reranking service
+pub use rerank::{RerankRequest, RerankResult, RerankService};
 
 /// A search result with metadata and score
 #[derive(Debug, Clone, Serialize, Deserialize)]

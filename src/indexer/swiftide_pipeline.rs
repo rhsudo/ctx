@@ -211,12 +211,24 @@ impl SwiftidePipeline {
         }
 
         tracing::info!(
-            "Using embedding model: {} (vector size: {})",
+            "Using embedding model: {} (vector size: {}, batch size: {})",
             self.config.embedding.model,
-            self.config.embedding.vector_size
+            self.config.embedding.vector_size,
+            self.config.embedding.batch_size
         );
 
+        // Log batch size configuration for embed-rerank compatibility
+        if self.config.embedding.batch_size != 100 && self.config.embedding.api_base.as_ref()
+            .map(|b| b.contains("embed-rerank")).unwrap_or(false) {
+            tracing::warn!(
+                "Batch size is set to {} but embed-rerank enforces max 100. \
+                Consider setting batch_size = 100 in config to avoid validation errors.",
+                self.config.embedding.batch_size
+            );
+        }
+
         // Build Swiftide OpenAI integration with configured client
+        // Batch size is enforced via Embed::with_batch_size() in the pipeline
         let openai = OpenAI::builder()
             .client(async_openai::Client::with_config(openai_config))
             .default_embed_model(&self.config.embedding.model)
@@ -235,9 +247,13 @@ impl SwiftidePipeline {
         symbol_collector: Option<SymbolCollector>,
         index_name: &str,
     ) -> Result<()> {
-        tracing::info!("🔢 Using FastEmbed for local embeddings");
+        tracing::info!(
+            "🔢 Using FastEmbed for local embeddings (batch size: {})",
+            self.config.embedding.batch_size
+        );
 
         // Build FastEmbed client for dense embeddings
+        // Batch size is enforced via Embed::with_batch_size() in the pipeline
         let fastembed = FastEmbed::builder().build()?;
 
         // Build sparse FastEmbed client if enabled (Phase 2)
@@ -421,11 +437,15 @@ impl SwiftidePipeline {
         });
 
         // Add dense embeddings - this is where most of the time is spent
-        let pipeline = pipeline.then_in_batch(Embed::new(embedder));
+        let pipeline = pipeline.then_in_batch(
+            Embed::new(embedder).with_batch_size(self.config.embedding.batch_size)
+        );
 
         // Add sparse embeddings if enabled (Phase 2)
         let pipeline = if let Some(sparse) = sparse_embedder {
-            pipeline.then_in_batch(SparseEmbed::new(sparse))
+            pipeline.then_in_batch(
+                SparseEmbed::new(sparse).with_batch_size(self.config.embedding.batch_size)
+            )
         } else {
             pipeline
         };

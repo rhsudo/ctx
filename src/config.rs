@@ -243,6 +243,16 @@ pub struct EmbeddingConfig {
     /// Default: "BAAI/bge-small-en-v1.5" (384 dimensions)
     #[serde(default = "default_fastembed_model")]
     pub fastembed_model: String,
+
+    /// Maximum batch size for embedding requests
+    /// Default: 100 (safe for embed-rerank compatibility)
+    /// Set higher for servers that support larger batches (e.g., 256 for OpenAI)
+    #[serde(default = "default_batch_size")]
+    pub batch_size: usize,
+
+    /// Reranking configuration
+    #[serde(default)]
+    pub rerank: RerankConfig,
 }
 
 impl Default for EmbeddingConfig {
@@ -254,6 +264,8 @@ impl Default for EmbeddingConfig {
             api_key: None,
             vector_size: default_vector_size(),
             fastembed_model: default_fastembed_model(),
+            batch_size: default_batch_size(),
+            rerank: RerankConfig::default(),
         }
     }
 }
@@ -268,6 +280,91 @@ fn default_vector_size() -> u64 {
 
 fn default_fastembed_model() -> String {
     "BAAI/bge-small-en-v1.5".to_string()
+}
+
+fn default_batch_size() -> usize {
+    100 // Conservative default for embed-rerank compatibility
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub enum RerankProvider {
+    /// OpenAI-compatible rerank endpoint (/v1/rerank or /v1/openai/rerank)
+    #[serde(rename = "openai-compatible")]
+    OpenAICompatible,
+    /// Native embed-rerank endpoint (/api/v1/rerank)
+    #[serde(rename = "native")]
+    Native,
+    /// Auto-detect: try OpenAI-compatible first, fallback to native
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    /// Reranking disabled
+    #[serde(rename = "disabled")]
+    Disabled,
+}
+
+/// Reranking configuration for improving search result quality
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RerankConfig {
+    /// Enable reranking feature
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// Reranking provider type
+    #[serde(default)]
+    pub provider: RerankProvider,
+
+    /// API base URL for rerank service
+    /// If not set, uses embedding API base
+    #[serde(default)]
+    pub api_base: Option<String>,
+
+    /// Model name for reranking (server-configured if "default")
+    #[serde(default = "default_rerank_model")]
+    pub model: String,
+
+    /// Maximum number of results to return after reranking
+    #[serde(default = "default_rerank_top_k")]
+    pub top_k: usize,
+
+    /// Minimum score threshold (0.0-1.0)
+    /// Results below this score are filtered out
+    #[serde(default = "default_rerank_score_threshold")]
+    pub score_threshold: f64,
+
+    /// Request timeout in seconds
+    #[serde(default = "default_rerank_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+impl Default for RerankConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: RerankProvider::default(),
+            api_base: None,
+            model: default_rerank_model(),
+            top_k: default_rerank_top_k(),
+            score_threshold: default_rerank_score_threshold(),
+            timeout_secs: default_rerank_timeout_secs(),
+        }
+    }
+}
+
+fn default_rerank_model() -> String {
+    "default".to_string()
+}
+
+fn default_rerank_top_k() -> usize {
+    20
+}
+
+fn default_rerank_score_threshold() -> f64 {
+    0.0
+}
+
+fn default_rerank_timeout_secs() -> u64 {
+    30
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -331,6 +428,10 @@ pub struct QueryConfig {
     /// Advanced query transformations configuration (Phase 3)
     #[serde(default)]
     pub advanced: AdvancedQueryConfig,
+
+    /// Per-workflow reranking toggles
+    #[serde(default)]
+    pub rerank: RerankWorkflowConfig,
 }
 
 impl Default for QueryConfig {
@@ -338,6 +439,33 @@ impl Default for QueryConfig {
         Self {
             hybrid_search: true,
             advanced: AdvancedQueryConfig::default(),
+            rerank: RerankWorkflowConfig::default(),
+        }
+    }
+}
+
+/// Per-workflow reranking control
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RerankWorkflowConfig {
+    /// Enable reranking for codebase search
+    #[serde(default = "default_true")]
+    pub codebase_search: bool,
+
+    /// Enable reranking for documentation search
+    #[serde(default = "default_true")]
+    pub docs_search: bool,
+
+    /// Enable reranking for web research
+    #[serde(default = "default_true")]
+    pub web_research: bool,
+}
+
+impl Default for RerankWorkflowConfig {
+    fn default() -> Self {
+        Self {
+            codebase_search: true,
+            docs_search: true,
+            web_research: true,
         }
     }
 }
