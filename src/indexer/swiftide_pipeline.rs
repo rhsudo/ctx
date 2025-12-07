@@ -342,9 +342,6 @@ impl SwiftidePipeline {
         // Start with file loader
         let pipeline = indexing::Pipeline::from_loader(FileLoader::new(root));
 
-        // Normalize file paths to use index_name prefix instead of absolute paths
-        let pipeline = pipeline.then(PathNormalizationTransformer::new(root, index_name));
-
         // Extract file-level outline BEFORE chunking (needs full file)
         let pipeline = if advanced.generate_outline {
             let min_size = advanced.outline_min_file_size;
@@ -688,19 +685,11 @@ impl AdaptiveCodeChunker {
         let config = self.pdf_config.clone().unwrap_or_default();
         let extractor = PdfExtractor::new(config);
 
-        // Use original_path if available (before path normalization), otherwise fall back to node.path
-        let read_path = node.metadata
-            .get("original_path")
-            .and_then(|v| v.as_str())
-            .map(Path::new)
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| path.clone());
-
         // Read the PDF file from disk (FileLoader may have failed to read it properly)
-        let pdf_bytes = match tokio::fs::read(&read_path).await {
+        let pdf_bytes = match tokio::fs::read(&path).await {
             Ok(bytes) => bytes,
             Err(e) => {
-                tracing::warn!("Failed to read PDF file {}: {}", read_path.display(), e);
+                tracing::warn!("Failed to read PDF file {}: {}", path.display(), e);
                 return IndexingStream::empty();
             }
         };
@@ -1056,66 +1045,6 @@ impl Transformer for ContentTypeTransformer {
     async fn transform_node(&self, mut node: Node) -> Result<Node> {
         let content_type = self.classifier.classify(&node.path);
         node.metadata.insert("content_type", content_type.as_str().to_string());
-        Ok(node)
-    }
-
-    fn concurrency(&self) -> Option<usize> {
-        Some(16) // Pure CPU work, can be highly parallel
-    }
-}
-
-/// Path normalization transformer that converts absolute filesystem paths
-/// to index-relative paths with the index name as prefix.
-///
-/// Example: /Users/rh/workspace/indexer/src/main.rs
-///       -> indexer/src/main.rs (where "indexer" is the index_name)
-#[derive(Clone)]
-struct PathNormalizationTransformer {
-    root: std::path::PathBuf,
-    index_name: String,
-}
-
-impl PathNormalizationTransformer {
-    fn new(root: &Path, index_name: &str) -> Self {
-        Self {
-            root: root.to_path_buf(),
-            index_name: index_name.to_string(),
-        }
-    }
-}
-
-impl WithIndexingDefaults for PathNormalizationTransformer {}
-
-#[async_trait::async_trait]
-impl Transformer for PathNormalizationTransformer {
-    async fn transform_node(&self, mut node: Node) -> Result<Node> {
-        // Store the original path before normalizing - needed for reading files later (e.g., PDFs)
-        node.metadata.insert("original_path", node.path.to_string_lossy().to_string());
-
-        // Convert absolute path to relative path from root
-        let relative_path = if node.path.starts_with(&self.root) {
-            node.path.strip_prefix(&self.root)
-                .map(|p| p.to_path_buf())
-                .unwrap_or_else(|_| node.path.clone())
-        } else {
-            node.path.clone()
-        };
-
-        // Create new path with index_name prefix
-        let normalized_path = Path::new(&self.index_name).join(&relative_path);
-
-        tracing::trace!(
-            "Normalized path: {} -> {}",
-            node.path.display(),
-            normalized_path.display()
-        );
-
-        // Update both node.path and the "path" metadata field
-        node.path = normalized_path.clone();
-
-        // Also update the path in metadata (always set it to ensure consistency)
-        node.metadata.insert("path", normalized_path.to_string_lossy().to_string());
-
         Ok(node)
     }
 
