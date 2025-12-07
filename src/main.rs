@@ -40,6 +40,9 @@ async fn main() -> Result<()> {
     // Load configuration
     let mut config = Config::load(cli.config.as_deref())?;
 
+    // Validate rerank configuration if enabled (log warning if endpoint may be unreachable)
+    validate_rerank_config(&config);
+
     match cli.command {
         Commands::Index {
             path,
@@ -107,6 +110,7 @@ async fn main() -> Result<()> {
             index,
             fastembed,
             hybrid,
+            no_rerank,
             content_types,
             exclude_content_types,
             languages,
@@ -125,6 +129,11 @@ async fn main() -> Result<()> {
             // Enable hybrid search in config if flag is set
             if hybrid {
                 config.query.hybrid_search = true;
+            }
+
+            // Disable reranking if --no-rerank flag is set
+            if no_rerank {
+                config.embedding.rerank.enabled = false;
             }
 
             let index_name = index.unwrap_or_else(|| {
@@ -657,11 +666,17 @@ async fn main() -> Result<()> {
             hyde,
             expand,
             no_reasoning,
+            no_rerank,
             json,
             fastembed,
             session: _session,
             terse: _terse,
         } => {
+            // Disable reranking if --no-rerank flag is set
+            if no_rerank {
+                config.embedding.rerank.enabled = false;
+            }
+
             // Check if chat is configured (required for reasoning)
             if !no_reasoning && !config.is_chat_configured() {
                 anyhow::bail!(
@@ -1221,9 +1236,15 @@ async fn main() -> Result<()> {
                     query,
                     limit,
                     collection,
+                    no_rerank,
                     json,
                 } => {
                     ensure_embeddings_configured(&mut config).await?;
+
+                    // Disable reranking if --no-rerank flag is set
+                    if no_rerank {
+                        config.embedding.rerank.enabled = false;
+                    }
 
                     let search_engine = DocsSearchEngine::new(config.clone()).await?;
 
@@ -2416,6 +2437,57 @@ fn print_reasoning_context(answer: &indexer::search::ReasoningAnswer) {
 }
 
 /// Ensure embeddings are configured, prompting the user if necessary
+/// Validate rerank configuration on startup and log warnings if potentially misconfigured
+fn validate_rerank_config(config: &Config) {
+    // Only check if reranking is explicitly enabled
+    if !config.embedding.rerank.enabled {
+        return;
+    }
+
+    // Get the API base URL (prefer rerank-specific, fallback to embedding)
+    let api_base = config.embedding.rerank.api_base.as_ref()
+        .or(config.embedding.api_base.as_ref());
+
+    match api_base {
+        Some(url) => {
+            // Validate URL format
+            if !url.starts_with("http://") && !url.starts_with("https://") {
+                tracing::warn!(
+                    "Reranking enabled but API base URL '{}' is invalid. \
+                     Reranking may not work correctly. Use --no-rerank to disable.",
+                    url
+                );
+                return;
+            }
+
+            // Log the configured endpoint
+            tracing::debug!(
+                "Rerank configured: enabled={}, provider={:?}, api_base={}, model={}, top_k={}",
+                config.embedding.rerank.enabled,
+                config.embedding.rerank.provider,
+                url,
+                config.embedding.rerank.model,
+                config.embedding.rerank.top_k
+            );
+
+            // Check if provider is explicitly disabled
+            if config.embedding.rerank.provider == indexer::config::RerankProvider::Disabled {
+                tracing::warn!(
+                    "Reranking is enabled but provider is set to 'disabled'. \
+                     Set provider to 'auto', 'openai-compatible', or 'native' to enable."
+                );
+            }
+        }
+        None => {
+            tracing::warn!(
+                "Reranking enabled but no API base URL configured. \
+                 Set [embedding.rerank].api_base or [embedding].api_base. \
+                 Use --no-rerank to disable reranking."
+            );
+        }
+    }
+}
+
 async fn ensure_embeddings_configured(config: &mut Config) -> Result<()> {
     if config.is_embeddings_configured() {
         return Ok(());

@@ -1340,6 +1340,33 @@ model = "nomic-embed-text"
 vector_size = 768
 ```
 
+**embed-rerank example (high-performance local embeddings with reranking):**
+```toml
+[embedding]
+provider = "openai"
+model = "mlx-community/Qwen3-Embedding-8B-4bit-DWQ"
+api_base = "http://192.168.1.218:39000/v1"
+api_key = "BLANK"
+vector_size = 4096
+batch_size = 100  # embed-rerank limit (default: 100)
+
+# Enable reranking for improved search quality
+[embedding.rerank]
+enabled = true
+provider = "auto"  # "openai-compatible", "native", or "auto"
+api_base = "http://192.168.1.218:39000"  # Can share with embeddings
+model = "default"
+top_k = 20              # Results to return after reranking
+score_threshold = 0.0   # Minimum score to include
+timeout_secs = 30
+
+# Per-workflow reranking control
+[query.rerank]
+codebase_search = true
+docs_search = true
+web_research = true
+```
+
 ### Configuration Loading
 
 Configuration is loaded from (in order of priority):

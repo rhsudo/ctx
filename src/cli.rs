@@ -74,6 +74,10 @@ pub enum Commands {
         #[arg(long)]
         hybrid: bool,
 
+        /// Disable reranking for this search (overrides config setting)
+        #[arg(long)]
+        no_rerank: bool,
+
         /// Filter by content types (code, test, docs, config, generated, data)
         /// Can be specified multiple times: --content-type code --content-type test
         #[arg(long = "content-type", value_name = "TYPE")]
@@ -238,6 +242,10 @@ pub enum Commands {
         /// Skip LLM reasoning and return raw search results
         #[arg(long)]
         no_reasoning: bool,
+
+        /// Disable reranking for this query (overrides config setting)
+        #[arg(long)]
+        no_rerank: bool,
 
         /// Output as JSON
         #[arg(long)]
@@ -814,6 +822,10 @@ pub enum DocsAction {
         /// Documentation collection to search (searches all if not specified)
         #[arg(short, long)]
         collection: Option<String>,
+
+        /// Disable reranking for this search (overrides config setting)
+        #[arg(long)]
+        no_rerank: bool,
 
         /// Output as JSON
         #[arg(long)]

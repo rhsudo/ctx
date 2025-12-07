@@ -445,6 +445,17 @@ impl Default for QueryConfig {
     }
 }
 
+/// Rerank workflow types for per-workflow control
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RerankWorkflow {
+    /// Codebase search workflow
+    CodebaseSearch,
+    /// Documentation search workflow
+    DocsSearch,
+    /// Web research workflow
+    WebResearch,
+}
+
 /// Per-workflow reranking control
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RerankWorkflowConfig {
@@ -1131,6 +1142,53 @@ impl Config {
         }
     }
 
+    /// Check if reranking is enabled and properly configured
+    ///
+    /// Returns true if:
+    /// - Reranking is enabled in config
+    /// - API base URL is configured (either in rerank config or embedding config)
+    /// - Provider is not explicitly disabled
+    ///
+    /// This is a structural validation only - does not perform network checks.
+    pub fn is_rerank_server_configured(&self) -> bool {
+        // Check if reranking is enabled
+        if !self.embedding.rerank.enabled {
+            return false;
+        }
+
+        // Check if provider is explicitly disabled
+        if self.embedding.rerank.provider == RerankProvider::Disabled {
+            return false;
+        }
+
+        // Check if we have an API base URL (either in rerank config or embedding config)
+        let has_api_base = self.embedding.rerank.api_base.is_some()
+            || self.embedding.api_base.is_some();
+
+        // Validate URL format if present
+        if let Some(ref url_str) = self.embedding.rerank.api_base {
+            // Simple URL validation - check for scheme and host
+            if !url_str.starts_with("http://") && !url_str.starts_with("https://") {
+                return false;
+            }
+        }
+
+        has_api_base
+    }
+
+    /// Check if reranking is enabled for a specific workflow
+    pub fn is_rerank_enabled_for_workflow(&self, workflow: RerankWorkflow) -> bool {
+        if !self.is_rerank_server_configured() {
+            return false;
+        }
+
+        match workflow {
+            RerankWorkflow::CodebaseSearch => self.query.rerank.codebase_search,
+            RerankWorkflow::DocsSearch => self.query.rerank.docs_search,
+            RerankWorkflow::WebResearch => self.query.rerank.web_research,
+        }
+    }
+
     /// Prompt user for embeddings configuration interactively
     pub fn prompt_embeddings_config(&mut self) -> Result<()> {
         let theme = ColorfulTheme::default();
@@ -1282,6 +1340,24 @@ impl Config {
             "mcp.transport" => Some(self.mcp.transport.clone()),
             "mcp.sse_port" => Some(self.mcp.sse_port.to_string()),
             "logs.collection_prefix" => Some(self.logs.collection_prefix.clone()),
+            // Rerank config getters
+            "embedding.batch_size" => Some(self.embedding.batch_size.to_string()),
+            "embedding.rerank.enabled" => Some(self.embedding.rerank.enabled.to_string()),
+            "embedding.rerank.provider" => Some(match self.embedding.rerank.provider {
+                RerankProvider::OpenAICompatible => "openai-compatible".to_string(),
+                RerankProvider::Native => "native".to_string(),
+                RerankProvider::Auto => "auto".to_string(),
+                RerankProvider::Disabled => "disabled".to_string(),
+            }),
+            "embedding.rerank.api_base" => self.embedding.rerank.api_base.clone(),
+            "embedding.rerank.model" => Some(self.embedding.rerank.model.clone()),
+            "embedding.rerank.top_k" => Some(self.embedding.rerank.top_k.to_string()),
+            "embedding.rerank.score_threshold" => Some(self.embedding.rerank.score_threshold.to_string()),
+            "embedding.rerank.timeout_secs" => Some(self.embedding.rerank.timeout_secs.to_string()),
+            // Workflow rerank config getters
+            "query.rerank.codebase_search" => Some(self.query.rerank.codebase_search.to_string()),
+            "query.rerank.docs_search" => Some(self.query.rerank.docs_search.to_string()),
+            "query.rerank.web_research" => Some(self.query.rerank.web_research.to_string()),
             _ => None,
         }
     }
@@ -1341,6 +1417,59 @@ impl Config {
                     .context("Invalid sse_port: must be a valid port number")?
             }
             "logs.collection_prefix" => self.logs.collection_prefix = value.to_string(),
+            // Rerank config setters
+            "embedding.batch_size" => {
+                self.embedding.batch_size = value
+                    .parse()
+                    .context("Invalid batch_size: must be a positive integer")?
+            }
+            "embedding.rerank.enabled" => {
+                self.embedding.rerank.enabled = value
+                    .parse()
+                    .context("Invalid enabled: must be 'true' or 'false'")?
+            }
+            "embedding.rerank.provider" => {
+                self.embedding.rerank.provider = match value.to_lowercase().as_str() {
+                    "openai-compatible" => RerankProvider::OpenAICompatible,
+                    "native" => RerankProvider::Native,
+                    "auto" => RerankProvider::Auto,
+                    "disabled" => RerankProvider::Disabled,
+                    _ => anyhow::bail!("Invalid provider: must be 'openai-compatible', 'native', 'auto', or 'disabled'"),
+                }
+            }
+            "embedding.rerank.api_base" => self.embedding.rerank.api_base = Some(value.to_string()),
+            "embedding.rerank.model" => self.embedding.rerank.model = value.to_string(),
+            "embedding.rerank.top_k" => {
+                self.embedding.rerank.top_k = value
+                    .parse()
+                    .context("Invalid top_k: must be a positive integer")?
+            }
+            "embedding.rerank.score_threshold" => {
+                self.embedding.rerank.score_threshold = value
+                    .parse()
+                    .context("Invalid score_threshold: must be a float between 0.0 and 1.0")?
+            }
+            "embedding.rerank.timeout_secs" => {
+                self.embedding.rerank.timeout_secs = value
+                    .parse()
+                    .context("Invalid timeout_secs: must be a positive integer")?
+            }
+            // Workflow rerank config setters
+            "query.rerank.codebase_search" => {
+                self.query.rerank.codebase_search = value
+                    .parse()
+                    .context("Invalid codebase_search: must be 'true' or 'false'")?
+            }
+            "query.rerank.docs_search" => {
+                self.query.rerank.docs_search = value
+                    .parse()
+                    .context("Invalid docs_search: must be 'true' or 'false'")?
+            }
+            "query.rerank.web_research" => {
+                self.query.rerank.web_research = value
+                    .parse()
+                    .context("Invalid web_research: must be 'true' or 'false'")?
+            }
             _ => anyhow::bail!("Unknown config key: {}", key),
         }
         Ok(())
