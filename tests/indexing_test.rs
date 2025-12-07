@@ -267,7 +267,8 @@ fn test_full_indexing_pipeline() {
     rt.block_on(async {
         let temp_dir = create_test_project();
 
-        let config = indexer::config::Config::default();
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        config.indexing.advanced.sparse_embeddings = false;
         let pipeline = indexer::indexer::IndexingPipeline::new(config);
 
         let summary = pipeline
@@ -295,7 +296,8 @@ fn test_search_after_indexing() {
 
     rt.block_on(async {
         let temp_dir = create_test_project();
-        let config = indexer::config::Config::default();
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        config.indexing.advanced.sparse_embeddings = false;
 
         // First index
         let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
@@ -337,7 +339,8 @@ fn test_incremental_indexing() {
 
     rt.block_on(async {
         let temp_dir = create_test_project();
-        let config = indexer::config::Config::default();
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        config.indexing.advanced.sparse_embeddings = false;
         let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
 
         // Initial full index

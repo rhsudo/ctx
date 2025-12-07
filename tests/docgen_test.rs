@@ -502,16 +502,22 @@ impl Config {
         .unwrap();
 
         // Index the codebase
-        let config = indexer::config::Config::default();
+        // Use loaded config to get real API keys for e2e test
+        let config = indexer::config::Config::load(None).unwrap_or_default();
         let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), "docgen_test", true)
             .await
             .expect("Failed to index");
 
-        // Configure chat
-        let mut config_with_chat = config.clone();
-        config_with_chat.chat = Some(indexer::config::ChatConfig::default());
+        // Configure chat - keep loaded chat config if available
+        let config_with_chat = if config.chat.is_some() {
+            config.clone()
+        } else {
+            let mut cfg = config.clone();
+            cfg.chat = Some(indexer::config::ChatConfig::default());
+            cfg
+        };
 
         // Create docgen engine
         let search_engine = std::sync::Arc::new(
@@ -697,9 +703,11 @@ fn test_mcp_generate_docs_integration() {
         )
         .unwrap();
 
-        // Index
-        let mut config = indexer::config::Config::default();
-        config.chat = Some(indexer::config::ChatConfig::default());
+        // Index - use loaded config to get real API keys for e2e test
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        if config.chat.is_none() {
+            config.chat = Some(indexer::config::ChatConfig::default());
+        }
 
         let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
         pipeline

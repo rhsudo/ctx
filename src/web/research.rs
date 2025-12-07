@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::search::SearchEngine;
+use crate::search::rerank::{RerankRequest, RerankService};
 
 use super::client::{Crawl4AIClient, SearXNGClient};
 use super::models::{
@@ -86,6 +87,7 @@ pub struct ResearchEngine {
     search_engine: Option<Arc<SearchEngine>>,
     client: Client<OpenAIConfig>,
     config: Config,
+    rerank_service: Option<RerankService>,
 }
 
 impl ResearchEngine {
@@ -114,12 +116,32 @@ impl ResearchEngine {
 
         let client = Client::with_config(openai_config).with_http_client(http_client);
 
+        // Initialize rerank service if enabled
+        let rerank_service = if config.embedding.rerank.enabled && config.query.rerank.web_research {
+            match RerankService::from_config(
+                config.embedding.rerank.clone(),
+                config.embedding.api_base.as_deref(),
+            ) {
+                Ok(service) => {
+                    tracing::info!("Reranking service initialized for web research");
+                    Some(service)
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to initialize reranking service: {}", e);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         Ok(Self {
             searxng,
             crawl4ai,
             search_engine: None,
             client,
             config,
+            rerank_service,
         })
     }
 
@@ -260,6 +282,38 @@ impl ResearchEngine {
             }
 
             manager.complete_task(&format!("{}_crawl", iter_id));
+
+            // Rerank pages to keep only the most relevant
+            if self.rerank_service.is_some() {
+                manager.add_task(TaskItem::new(
+                    &format!("{}_rerank", iter_id),
+                    &format!("Iteration {}: Reranking pages", iteration),
+                ));
+                manager.start_task(&format!("{}_rerank", iter_id));
+
+                // Determine how many pages to keep (configurable via rerank top_k)
+                // Keep more pages than top_k to allow for iterative refinement
+                // But cap total pages to avoid memory issues
+                let rerank_limit = (self.config.embedding.rerank.top_k * 5).min(100);
+
+                match self
+                    .rerank_crawled_pages(topic, all_pages.clone(), rerank_limit)
+                    .await
+                {
+                    Ok(reranked) => {
+                        all_pages = reranked;
+                        tracing::info!(
+                            "After reranking, keeping {} most relevant pages",
+                            all_pages.len()
+                        );
+                    }
+                    Err(e) => {
+                        tracing::warn!("Reranking failed, keeping all pages: {}", e);
+                    }
+                }
+
+                manager.complete_task(&format!("{}_rerank", iter_id));
+            }
 
             // Evaluate coverage and generate follow-up queries
             if iteration < max_iterations {
@@ -632,6 +686,80 @@ impl ResearchEngine {
     /// Create a session manager
     pub fn create_session_manager(&self) -> SessionManager {
         SessionManager::new()
+    }
+
+    /// Rerank crawled pages based on relevance to the research topic
+    ///
+    /// This filters and ranks pages to surface the most relevant content for the research topic.
+    /// Pages are scored based on their semantic relevance, and only the top-ranked pages are kept.
+    async fn rerank_crawled_pages(
+        &self,
+        topic: &str,
+        pages: Vec<CrawledPage>,
+        top_k: usize,
+    ) -> Result<Vec<CrawledPage>> {
+        // If no rerank service or not enough pages, return as-is
+        if self.rerank_service.is_none() || pages.len() <= top_k {
+            return Ok(pages);
+        }
+
+        let rerank_service = self.rerank_service.as_ref().unwrap();
+        if !rerank_service.is_enabled() {
+            return Ok(pages);
+        }
+
+        // Extract text content for reranking
+        // Use title + description + truncated markdown for each page
+        let documents: Vec<String> = pages
+            .iter()
+            .map(|page| {
+                let title = page.title.as_deref().unwrap_or("");
+                let desc = page.description.as_deref().unwrap_or("");
+                let content = truncate_content(&page.markdown, 1000);
+                format!("{}\n{}\n{}", title, desc, content)
+            })
+            .collect();
+
+        tracing::debug!(
+            "Reranking {} pages for topic: {}",
+            documents.len(),
+            topic
+        );
+
+        // Rerank the documents
+        let rerank_request = RerankRequest {
+            query: topic.to_string(),
+            documents,
+            top_k,
+        };
+
+        let rerank_results = rerank_service.rerank(rerank_request).await?;
+
+        // Reorder pages based on rerank scores
+        let mut reordered_pages: Vec<CrawledPage> = rerank_results
+            .iter()
+            .filter_map(|result| pages.get(result.index).cloned())
+            .collect();
+
+        tracing::info!(
+            "Reranked {} pages to {} most relevant for topic",
+            pages.len(),
+            reordered_pages.len()
+        );
+
+        // If reranking returned fewer results than requested, append remaining pages
+        if reordered_pages.len() < top_k {
+            let reranked_indices: HashSet<usize> =
+                rerank_results.iter().map(|r| r.index).collect();
+
+            for (idx, page) in pages.iter().enumerate() {
+                if !reranked_indices.contains(&idx) && reordered_pages.len() < top_k {
+                    reordered_pages.push(page.clone());
+                }
+            }
+        }
+
+        Ok(reordered_pages)
     }
 }
 

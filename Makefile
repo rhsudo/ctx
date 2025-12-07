@@ -29,6 +29,8 @@ install: release
 clean:
 	cargo clean
 
+ci: lint test-all
+
 # =============================================================================
 # PROBE INTEGRATION TARGETS
 # =============================================================================
@@ -205,12 +207,6 @@ crawl4ai-stop:
 crawl4ai-logs:
 	docker compose logs -f crawl4ai
 
-## Start Ollama (optional, for local embeddings)
-ollama-start:
-	docker compose up -d ollama
-	@echo "Ollama started. Pull an embedding model with:"
-	@echo "  docker exec -it indexer-ollama ollama pull nomic-embed-text"
-
 # =============================================================================
 # INDEXER WORKFLOW TARGETS
 # =============================================================================
@@ -289,28 +285,6 @@ config:
 		echo 'sse_port = 8080' >> indexer.toml; \
 		echo "✓ Created indexer.toml"; \
 	fi
-
-## Create config for Ollama local embeddings
-config-ollama:
-	@echo '# Indexer Configuration - Ollama Local Embeddings' > indexer.toml
-	@echo '' >> indexer.toml
-	@echo '[indexing]' >> indexer.toml
-	@echo 'chunk_size = 1000' >> indexer.toml
-	@echo 'chunk_overlap = 200' >> indexer.toml
-	@echo '' >> indexer.toml
-	@echo '[embedding]' >> indexer.toml
-	@echo 'api_base = "http://localhost:11434/v1"' >> indexer.toml
-	@echo 'api_key = "ollama"' >> indexer.toml
-	@echo 'model = "nomic-embed-text"' >> indexer.toml
-	@echo 'vector_size = 768' >> indexer.toml
-	@echo '' >> indexer.toml
-	@echo '[qdrant]' >> indexer.toml
-	@echo 'url = "http://localhost:6334"' >> indexer.toml
-	@echo '' >> indexer.toml
-	@echo "✓ Created indexer.toml for Ollama"
-	@echo ""
-	@echo "Make sure to pull the embedding model:"
-	@echo "  ollama pull nomic-embed-text"
 
 # =============================================================================
 # HELP (auto-generated from ## comments)

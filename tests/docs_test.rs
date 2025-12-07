@@ -311,7 +311,10 @@ fn test_local_docs_indexing() {
 
     rt.block_on(async {
         let temp_dir = create_test_docs();
-        let config = indexer::config::Config::default();
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+
+        // Disable sparse embeddings for docs tests to avoid vector name conflicts
+        config.indexing.advanced.sparse_embeddings = false;
 
         // Create crawler for local files
         let crawler = indexer::docs::DocsCrawler::new_local_only(config.docs.clone())
@@ -559,7 +562,10 @@ fn test_mcp_docs_tools_integration() {
 
     rt.block_on(async {
         let temp_dir = create_test_docs();
-        let config = indexer::config::Config::default();
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+
+        // Disable sparse embeddings for docs tests to avoid vector name conflicts
+        config.indexing.advanced.sparse_embeddings = false;
 
         // Step 1: Index local docs (simulating index_docs tool)
         let crawler = indexer::docs::DocsCrawler::new_local_only(config.docs.clone())
