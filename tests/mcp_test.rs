@@ -176,7 +176,8 @@ fn test_mcp_search_tool_execution() {
 
     rt.block_on(async {
         let temp_dir = create_test_files();
-        let config = indexer::config::Config::default();
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        config.indexing.advanced.sparse_embeddings = false;
 
         // Index the test files first
         let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
@@ -197,9 +198,19 @@ fn test_mcp_search_tool_execution() {
 
         assert!(!results.is_empty(), "Should find fibonacci-related results");
 
+        // Debug: print all results
+        println!("Found {} results:", results.len());
+        for (i, result) in results.iter().enumerate() {
+            println!("Result {}: file_path='{}', start_line={}, end_line={}, score={}",
+                i, result.file_path, result.start_line, result.end_line, result.score);
+        }
+
         // Verify result structure
         for result in &results {
-            assert!(!result.file_path.is_empty());
+            assert!(!result.file_path.is_empty(),
+                "Found result with empty file_path. start_line={}, end_line={}, score={}, content_preview={}",
+                result.start_line, result.end_line, result.score,
+                result.content.chars().take(100).collect::<String>());
             assert!(result.start_line > 0);
             assert!(result.end_line >= result.start_line);
             assert!(result.score >= 0.0 && result.score <= 1.0);
@@ -451,8 +462,11 @@ fn test_ask_codebase_integration() {
         let temp_dir = create_test_files();
 
         // Create config with chat enabled
-        let mut config = indexer::config::Config::default();
-        config.chat = Some(indexer::config::ChatConfig::default());
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        config.indexing.advanced.sparse_embeddings = false;
+        if config.chat.is_none() {
+            config.chat = Some(indexer::config::ChatConfig::default());
+        }
 
         // Index the test files first
         let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
@@ -779,7 +793,8 @@ fn test_enhanced_search_flow() {
 
     rt.block_on(async {
         let temp_dir = create_mixed_content_project();
-        let config = indexer::config::Config::default();
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        config.indexing.advanced.sparse_embeddings = false;
 
         // Index the mixed content project
         let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
@@ -872,8 +887,11 @@ fn test_search_with_synthesis() {
         let temp_dir = create_mixed_content_project();
 
         // Create config with chat enabled for synthesis
-        let mut config = indexer::config::Config::default();
-        config.chat = Some(indexer::config::ChatConfig::default());
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        config.indexing.advanced.sparse_embeddings = false;
+        if config.chat.is_none() {
+            config.chat = Some(indexer::config::ChatConfig::default());
+        }
 
         // Index the project
         let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
@@ -945,7 +963,8 @@ fn test_content_type_metadata() {
 
     rt.block_on(async {
         let temp_dir = create_mixed_content_project();
-        let config = indexer::config::Config::default();
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        config.indexing.advanced.sparse_embeddings = false;
 
         // Index with Swiftide pipeline (includes content type classification)
         let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
@@ -1215,7 +1234,8 @@ fn test_hybrid_search_integration() {
 
     rt.block_on(async {
         let temp_dir = create_mixed_content_project();
-        let config = indexer::config::Config::default();
+        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        config.indexing.advanced.sparse_embeddings = false;
 
         // Index the project
         let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
@@ -1232,33 +1252,31 @@ fn test_hybrid_search_integration() {
         // Create hybrid search engine
         let hybrid = indexer::search::HybridSearch::with_rrf_k(temp_dir.path(), config.probe.rrf_k);
 
-        if hybrid.is_lexical_available() {
-            println!("Probe version: {:?}", hybrid.probe_version());
+        assert!(hybrid.is_lexical_available(), "Probe binary is not available - this test requires probe to be installed");
 
-            // Run hybrid search
-            let context = indexer::search::QueryContext::for_code_search();
-            let filter = indexer::search::SearchFilter::new();
-            let results = hybrid
-                .hybrid_search(&search_engine, "hybrid_test", "authenticate", 10, &context, &filter)
-                .await
-                .expect("Hybrid search failed");
+        println!("Probe version: {:?}", hybrid.probe_version());
 
-            println!("Hybrid search found {} results", results.len());
-            for result in &results {
-                println!(
-                    "  {} (lines {}-{}): {} - {:?}",
-                    result.file_path,
-                    result.start_line,
-                    result.end_line,
-                    result.score,
-                    result.match_reason
-                );
-            }
+        // Run hybrid search
+        let context = indexer::search::QueryContext::for_code_search();
+        let filter = indexer::search::SearchFilter::new();
+        let results = hybrid
+            .hybrid_search(&search_engine, "hybrid_test", "authenticate", 10, &context, &filter)
+            .await
+            .expect("Hybrid search failed");
 
-            assert!(!results.is_empty(), "Should find authentication code");
-        } else {
-            println!("Probe not available, skipping hybrid search test");
+        println!("Hybrid search found {} results", results.len());
+        for result in &results {
+            println!(
+                "  {} (lines {}-{}): {} - {:?}",
+                result.file_path,
+                result.start_line,
+                result.end_line,
+                result.score,
+                result.match_reason
+            );
         }
+
+        assert!(!results.is_empty(), "Should find authentication code");
     });
 }
 
@@ -1275,44 +1293,58 @@ fn test_query_structure_integration() {
     rt.block_on(async {
         let temp_dir = create_mixed_content_project();
 
+        println!("Test directory: {:?}", temp_dir.path());
+
+        // List files in temp directory for debugging
+        for entry in std::fs::read_dir(temp_dir.path()).unwrap() {
+            let entry = entry.unwrap();
+            println!("  Root: {:?}", entry.path());
+        }
+
         let probe = indexer::search::ProbeSearch::new(temp_dir.path());
 
-        if probe.is_available() {
-            println!("Probe version: {:?}", probe.version());
+        assert!(probe.is_available(), "Probe binary is not available - this test requires probe to be installed");
 
-            // Find all Rust functions
-            let functions = probe
-                .find_functions(".*", "rust", 20)
-                .await
-                .expect("Failed to find functions");
+        println!("Probe version: {:?}", probe.version());
 
-            println!("Found {} functions", functions.len());
-            for func in &functions {
-                println!("  {} (lines {}): {:?}", func.file, func.lines, func.captures);
-            }
+        // First try a simple AST query without regex to see if probe works at all
+        let simple_results = probe
+            .ast_query("(function_item) @func", "rust", 20)
+            .await
+            .expect("Failed to run simple AST query");
 
-            assert!(!functions.is_empty(), "Should find functions in test project");
+        println!("Simple query found {} function items", simple_results.len());
 
-            // Find types
-            let types = probe
-                .find_types(".*", "rust", 20)
-                .await
-                .expect("Failed to find types");
+        // Find all Rust functions
+        let functions = probe
+            .find_functions(".*", "rust", 20)
+            .await
+            .expect("Failed to find functions");
 
-            println!("Found {} types", types.len());
-            for t in &types {
-                println!("  {} (lines {}): {:?}", t.file, t.lines, t.captures);
-            }
-
-            // Custom AST query
-            let results = probe
-                .ast_query("(function_item name: (identifier) @name) @func", "rust", 10)
-                .await
-                .expect("Failed to run AST query");
-
-            println!("Custom query found {} matches", results.len());
-        } else {
-            println!("Probe not available, skipping query_structure test");
+        println!("Found {} functions with find_functions", functions.len());
+        for func in &functions {
+            println!("  {} (lines {}): {:?}", func.file, func.lines, func.captures);
         }
+
+        assert!(!functions.is_empty(), "Should find functions in test project");
+
+        // Find types
+        let types = probe
+            .find_types(".*", "rust", 20)
+            .await
+            .expect("Failed to find types");
+
+        println!("Found {} types", types.len());
+        for t in &types {
+            println!("  {} (lines {}): {:?}", t.file, t.lines, t.captures);
+        }
+
+        // Custom AST query
+        let results = probe
+            .ast_query("(function_item name: (identifier) @name) @func", "rust", 10)
+            .await
+            .expect("Failed to run AST query");
+
+        println!("Custom query found {} matches", results.len());
     });
 }

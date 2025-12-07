@@ -23,7 +23,15 @@ pub struct ProbeSearchResult {
     pub rank: usize,
 }
 
-/// An AST pattern match result from probe
+/// An AST pattern match result from probe (internal deserialization format)
+#[derive(Debug, Clone, Deserialize)]
+struct ProbeQueryResult {
+    pub file: String,
+    pub lines: Vec<usize>,  // [start_line, end_line]
+    pub content: String,
+}
+
+/// An AST pattern match result from probe (public API)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProbeAstMatch {
     pub file: String,
@@ -31,6 +39,12 @@ pub struct ProbeAstMatch {
     pub pattern: String,
     pub code: String,
     pub captures: Vec<ProbeCapture>,
+}
+
+/// Wrapper for probe query JSON response
+#[derive(Debug, Deserialize)]
+struct ProbeQueryResponse {
+    results: Vec<ProbeQueryResult>,
 }
 
 /// A capture from an AST pattern match
@@ -87,7 +101,6 @@ impl ProbeSearch {
         let mut cmd = Command::new(probe_path);
         cmd.arg("search")
             .arg(query)
-            .arg("--path")
             .arg(&self.root_path)
             .arg("--limit")
             .arg(limit.to_string())
@@ -145,11 +158,10 @@ impl ProbeSearch {
         let output = Command::new(probe_path)
             .arg("query")
             .arg(pattern)
-            .arg("--path")
             .arg(&self.root_path)
             .arg("--language")
             .arg(language)
-            .arg("--limit")
+            .arg("--max-results")
             .arg(limit.to_string())
             .arg("--format")
             .arg("json")
@@ -173,8 +185,27 @@ impl ProbeSearch {
             return Ok(vec![]);
         }
 
-        let results: Vec<ProbeAstMatch> =
+        let response: ProbeQueryResponse =
             serde_json::from_str(&stdout).context("Failed to parse probe query results")?;
+
+        // Convert internal format to public API format
+        let results = response.results.into_iter().map(|r| {
+            let lines_str = if r.lines.len() >= 2 {
+                format!("{}-{}", r.lines[0], r.lines[1])
+            } else if r.lines.len() == 1 {
+                r.lines[0].to_string()
+            } else {
+                "0".to_string()
+            };
+
+            ProbeAstMatch {
+                file: r.file,
+                lines: lines_str,
+                pattern: pattern.to_string(),
+                code: r.content,
+                captures: vec![],  // Probe doesn't currently return captures in JSON
+            }
+        }).collect();
 
         Ok(results)
     }
@@ -182,75 +213,45 @@ impl ProbeSearch {
     /// Find all function definitions matching a name pattern
     ///
     /// This is a convenience method that constructs the appropriate AST query
+    /// Note: name_pattern is ignored for now as probe/ast-grep doesn't support regex in patterns
     pub async fn find_functions(
         &self,
-        name_pattern: &str,
+        _name_pattern: &str,
         language: &str,
         limit: usize,
     ) -> Result<Vec<ProbeAstMatch>> {
         let pattern = match language {
-            "rust" => format!(
-                r#"(function_item name: (identifier) @name (#match? @name "{}")) @func"#,
-                name_pattern
-            ),
-            "python" => format!(
-                r#"(function_definition name: (identifier) @name (#match? @name "{}")) @func"#,
-                name_pattern
-            ),
-            "typescript" | "javascript" => format!(
-                r#"(function_declaration name: (identifier) @name (#match? @name "{}")) @func"#,
-                name_pattern
-            ),
-            "go" => format!(
-                r#"(function_declaration name: (identifier) @name (#match? @name "{}")) @func"#,
-                name_pattern
-            ),
+            "rust" => "fn $NAME($$$PARAMS) $$$",
+            "python" => "def $NAME($$$PARAMS): $$$BODY",
+            "typescript" | "javascript" => "function $NAME($$$PARAMS) { $$$BODY }",
+            "go" => "func $NAME($$$PARAMS) $$$",
             _ => {
                 anyhow::bail!("Unsupported language for function search: {}", language);
             }
         };
 
-        self.ast_query(&pattern, language, limit).await
+        self.ast_query(pattern, language, limit).await
     }
 
     /// Find all struct/class definitions matching a name pattern
+    /// Note: name_pattern is ignored for now as probe/ast-grep doesn't support regex in patterns
     pub async fn find_types(
         &self,
-        name_pattern: &str,
+        _name_pattern: &str,
         language: &str,
         limit: usize,
     ) -> Result<Vec<ProbeAstMatch>> {
         let pattern = match language {
-            "rust" => format!(
-                r#"[
-                    (struct_item name: (type_identifier) @name (#match? @name "{}"))
-                    (enum_item name: (type_identifier) @name (#match? @name "{}"))
-                    (type_item name: (type_identifier) @name (#match? @name "{}"))
-                ] @type"#,
-                name_pattern, name_pattern, name_pattern
-            ),
-            "python" => format!(
-                r#"(class_definition name: (identifier) @name (#match? @name "{}")) @type"#,
-                name_pattern
-            ),
-            "typescript" | "javascript" => format!(
-                r#"[
-                    (class_declaration name: (identifier) @name (#match? @name "{}"))
-                    (interface_declaration name: (identifier) @name (#match? @name "{}"))
-                    (type_alias_declaration name: (type_identifier) @name (#match? @name "{}"))
-                ] @type"#,
-                name_pattern, name_pattern, name_pattern
-            ),
-            "go" => format!(
-                r#"(type_declaration (type_spec name: (type_identifier) @name (#match? @name "{}"))) @type"#,
-                name_pattern
-            ),
+            "rust" => "struct $NAME $$$",
+            "python" => "class $NAME($$$BASES): $$$BODY",
+            "typescript" | "javascript" => "class $NAME $$$",
+            "go" => "type $NAME struct { $$$FIELDS }",
             _ => {
                 anyhow::bail!("Unsupported language for type search: {}", language);
             }
         };
 
-        self.ast_query(&pattern, language, limit).await
+        self.ast_query(pattern, language, limit).await
     }
 
     /// Find all call expressions matching a function name pattern

@@ -215,7 +215,7 @@ impl SwiftideSearchEngine {
                 None => 0,
             };
 
-            if collection_vector_size > 0 && collection_vector_size != self.config.embedding.vector_size as u64 {
+            if collection_vector_size > 0 && collection_vector_size != self.config.embedding.vector_size {
                 return Err(anyhow!(
                     "Schema mismatch: Config has vector_size={} but collection '{}' was created with vector_size={}.\n\
                      \n\
@@ -623,8 +623,10 @@ impl SwiftideSearchEngine {
     fn convert_single_result(&self, point: &qdrant_client::qdrant::ScoredPoint) -> SearchResult {
         let payload = &point.payload;
 
+        // Try "path" first (current Swiftide convention), fallback to "file_path" (legacy)
         let file_path = payload
             .get("path")
+            .or_else(|| payload.get("file_path"))
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_default();
