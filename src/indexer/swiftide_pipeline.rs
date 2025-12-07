@@ -16,6 +16,7 @@ use swiftide::integrations::qdrant::Qdrant;
 use swiftide::integrations::treesitter::transformers::{
     ChunkCode, MetadataRefsDefsCode, OutlineCodeTreeSitter,
 };
+use swiftide::integrations::treesitter::CodeSplitter;
 use swiftide::traits::{ChunkerTransformer, EmbeddingModel, Transformer, WithIndexingDefaults};
 
 use crate::config::{Config, EmbeddingProvider};
@@ -591,6 +592,58 @@ impl AdaptiveCodeChunker {
                 | SupportedLanguages::Solidity
         )
     }
+
+    /// Check which lines are covered by AST chunks
+    fn get_covered_lines(content: &str, chunks: &[String]) -> Vec<bool> {
+        let total_lines = content.lines().count();
+        if total_lines == 0 {
+            return Vec::new();
+        }
+
+        let mut covered = vec![false; total_lines];
+
+        for chunk in chunks {
+            let trimmed = chunk.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+
+            // Try to find chunk in content
+            if let Some(start_pos) = content.find(trimmed) {
+                let start_line = content[..start_pos].matches('\n').count();
+                let chunk_lines = chunk.matches('\n').count() + 1;
+                let end_line = (start_line + chunk_lines).min(total_lines);
+
+                for item in covered.iter_mut().skip(start_line).take(end_line - start_line) {
+                    *item = true;
+                }
+            }
+        }
+
+        covered
+    }
+
+    /// Extract uncovered line ranges from coverage map
+    fn get_uncovered_ranges(covered: &[bool]) -> Vec<(usize, usize)> {
+        let mut ranges = Vec::new();
+        let mut start: Option<usize> = None;
+
+        for (idx, &is_covered) in covered.iter().enumerate() {
+            if !is_covered && start.is_none() {
+                start = Some(idx);
+            } else if is_covered && start.is_some() {
+                ranges.push((start.unwrap(), idx));
+                start = None;
+            }
+        }
+
+        // Handle final range
+        if let Some(start_idx) = start {
+            ranges.push((start_idx, covered.len()));
+        }
+
+        ranges
+    }
 }
 
 #[async_trait::async_trait]
@@ -638,17 +691,60 @@ impl ChunkerTransformer for AdaptiveCodeChunker {
 
             if should_try_ast {
                 // Use ChunkCode for supported languages
-                match ChunkCode::try_for_language_and_chunk_size(lang, 200..self.chunk_size) {
+                // Lower minimum to 50 chars to ensure small but important chunks (like struct definitions) are preserved
+                match ChunkCode::try_for_language_and_chunk_size(lang, 50..self.chunk_size) {
                     Ok(chunker) => {
-                        tracing::debug!(
-                            "Using AST-based chunking for {} ({})",
-                            path.display(),
-                            lang
-                        );
-                        // Note: If AST chunking fails mid-stream, the error will propagate.
-                        // This is acceptable - we handle setup failures, runtime failures
-                        // indicate genuine issues that should be reported.
-                        return chunker.transform_node(node).await;
+                        // Pre-check if AST chunking will produce chunks by using CodeSplitter directly
+                        // This avoids the stream being empty and ensures we fall back to text chunking
+                        let splitter_result = CodeSplitter::builder()
+                            .try_language(lang)
+                            .unwrap()
+                            .chunk_size(50..self.chunk_size)
+                            .build();
+
+                        if let Ok(splitter) = splitter_result {
+                            if let Ok(ast_chunks) = splitter.split(content) {
+                                if !ast_chunks.is_empty() {
+                                    // Check line coverage to detect gaps
+                                    let covered = Self::get_covered_lines(content, &ast_chunks);
+                                    let uncovered_ranges = Self::get_uncovered_ranges(&covered);
+
+                                    if uncovered_ranges.is_empty() {
+                                        // 100% coverage - use AST chunking alone
+                                        tracing::debug!(
+                                            "Using AST chunking for {} ({}, {} chunks, 100% coverage)",
+                                            path.display(),
+                                            lang,
+                                            ast_chunks.len()
+                                        );
+                                        return chunker.transform_node(node).await;
+                                    } else {
+                                        // Gaps detected - use text chunking to ensure full coverage
+                                        let coverage_pct = (covered.iter().filter(|&&x| x).count() * 100) / covered.len().max(1);
+                                        tracing::debug!(
+                                            "AST chunking has gaps for {} ({} chunks, {}% coverage, {} uncovered ranges) - falling back to text chunking for full coverage",
+                                            path.display(),
+                                            ast_chunks.len(),
+                                            coverage_pct,
+                                            uncovered_ranges.len()
+                                        );
+                                        // Fall through to text chunking
+                                    }
+                                } else {
+                                    tracing::warn!(
+                                        "AST chunking produced 0 chunks for {} ({} bytes, {}), falling back to text chunking",
+                                        path.display(),
+                                        content.len(),
+                                        lang
+                                    );
+                                }
+                            } else {
+                                tracing::debug!(
+                                    "AST split failed for {}, falling back to text chunking",
+                                    path.display()
+                                );
+                            }
+                        }
                     }
                     Err(e) => {
                         tracing::debug!(

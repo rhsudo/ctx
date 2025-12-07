@@ -29,7 +29,7 @@ install: release
 clean:
 	cargo clean
 
-ci: check lint test-all
+ci: check lint test-all release
 
 # =============================================================================
 # PROBE INTEGRATION TARGETS
