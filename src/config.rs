@@ -148,7 +148,8 @@ impl Default for IndexingConfig {
 }
 
 fn default_chunk_size() -> usize {
-    4096
+    // Reduce chunk size to stay within token limit of 8192 (approx. ~8000 chars)
+    4000
 }
 
 fn default_chunk_overlap() -> usize {

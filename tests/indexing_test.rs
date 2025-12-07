@@ -159,7 +159,7 @@ fn test_file_discovery_with_custom_patterns() {
 fn test_config_default_values() {
     let config = indexer::config::Config::default();
 
-    assert_eq!(config.indexing.chunk_size, 4096);
+    assert_eq!(config.indexing.chunk_size, 4000);
     assert_eq!(config.indexing.chunk_overlap, 512);
     assert_eq!(config.embedding.model, "text-embedding-3-small");
     assert_eq!(config.embedding.vector_size, 4096);

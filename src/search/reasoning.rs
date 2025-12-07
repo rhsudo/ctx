@@ -161,6 +161,10 @@ impl ReasoningPipeline {
             .and_then(|c| c.message.content)
             .unwrap_or_default();
 
+        if content.trim().is_empty() {
+            tracing::warn!("HyDE generation returned empty content for query: {}", query);
+        }
+
         Ok(content)
     }
 
@@ -232,15 +236,22 @@ impl ReasoningPipeline {
         // Generate sub-questions if enabled
         if use_subquestions {
             sub_questions = self.generate_subquestions(query).await?;
-            queries.extend(sub_questions.clone());
+            // Only add non-empty sub-questions
+            queries.extend(sub_questions.iter().filter(|q| !q.trim().is_empty()).cloned());
         }
 
         // Generate hypothetical document if HyDE is enabled
         if use_hyde {
             let hyde_doc = self.generate_hypothetical_document(query).await?;
-            hypothetical_doc = Some(hyde_doc.clone());
-            queries.push(hyde_doc);
+            // Only add if non-empty
+            if !hyde_doc.trim().is_empty() {
+                hypothetical_doc = Some(hyde_doc.clone());
+                queries.push(hyde_doc);
+            }
         }
+
+        // Filter out any empty queries that may have been added
+        queries.retain(|q| !q.trim().is_empty());
 
         Ok(TransformedQuery {
             original: query.to_string(),

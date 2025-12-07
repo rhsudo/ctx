@@ -198,6 +198,15 @@ impl SwiftidePipeline {
         symbol_collector: Option<SymbolCollector>,
         index_name: &str,
     ) -> Result<()> {
+        // Validate configuration: sparse embeddings are not supported with OpenAI provider
+        if self.config.indexing.advanced.sparse_embeddings {
+            anyhow::bail!(
+                "Sparse embeddings are not supported with the OpenAI embedding provider. \
+                Set sparse_embeddings = false in [indexing.advanced] section of your config, \
+                or use provider = \"fastembed\" which supports sparse embeddings."
+            );
+        }
+
         // Build OpenAIConfig with custom base URL if configured
         let mut openai_config = OpenAIConfig::new();
 
