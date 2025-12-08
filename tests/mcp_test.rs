@@ -37,8 +37,8 @@ pub fn fibonacci(n: u32) -> u32 {
 
 #[test]
 fn test_mcp_server_info() {
-    let config = indexer::config::Config::default();
-    let _server = indexer::mcp::McpServer::new(config, Some("test_index".to_string()), None);
+    let config = ctx::config::Config::default();
+    let _server = ctx::mcp::McpServer::new(config, Some("test_index".to_string()), None);
 
     // Server should be created successfully
     assert!(true, "Server created successfully");
@@ -46,7 +46,7 @@ fn test_mcp_server_info() {
 
 #[test]
 fn test_config_for_mcp() {
-    let config = indexer::config::Config::default();
+    let config = ctx::config::Config::default();
 
     // Verify MCP config defaults
     assert_eq!(config.mcp.transport, "stdio");
@@ -61,7 +61,7 @@ transport = "sse"
 sse_port = 9999
 "#;
 
-    let config: indexer::config::Config =
+    let config: ctx::config::Config =
         toml::from_str(toml_content).expect("Failed to parse TOML");
 
     assert_eq!(config.mcp.transport, "sse");
@@ -70,7 +70,7 @@ sse_port = 9999
 
 #[test]
 fn test_search_result_serialization() {
-    let result = indexer::search::SearchResult {
+    let result = ctx::search::SearchResult {
         file_path: "/path/to/file.rs".to_string(),
         start_line: 10,
         end_line: 20,
@@ -97,7 +97,7 @@ fn test_search_result_serialization() {
 #[test]
 fn test_search_result_format() {
     let results = vec![
-        indexer::search::SearchResult {
+        ctx::search::SearchResult {
             file_path: "src/main.rs".to_string(),
             start_line: 1,
             end_line: 10,
@@ -110,7 +110,7 @@ fn test_search_result_format() {
             match_reason: None,
             image_path: None,
         },
-        indexer::search::SearchResult {
+        ctx::search::SearchResult {
             file_path: "src/lib.rs".to_string(),
             start_line: 5,
             end_line: 15,
@@ -125,7 +125,7 @@ fn test_search_result_format() {
         },
     ];
 
-    let formatted = indexer::search::format_results(&results);
+    let formatted = ctx::search::format_results(&results);
 
     // Check that formatting includes key information
     assert!(formatted.contains("src/main.rs"), "Should include file path");
@@ -176,18 +176,18 @@ fn test_mcp_search_tool_execution() {
 
     rt.block_on(async {
         let temp_dir = create_test_files();
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = false;
 
         // Index the test files first
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), "mcp_test", true)
             .await
             .expect("Indexing failed");
 
         // Test search through the search engine (same as MCP tool uses)
-        let search_engine = indexer::search::SearchEngine::new(config)
+        let search_engine = ctx::search::SearchEngine::new(config)
             .await
             .expect("Failed to create search engine");
 
@@ -252,10 +252,10 @@ fn test_list_files_pattern_matching() {
     fs::write(temp_dir.path().join("readme.md"), "# Readme").unwrap();
 
     // Test file discovery with patterns
-    let mut config = indexer::config::IndexingConfig::default();
+    let mut config = ctx::config::IndexingConfig::default();
     config.file_patterns = vec!["*.rs".to_string()];
 
-    let discovery = indexer::indexer::FileDiscovery::new(config);
+    let discovery = ctx::indexer::FileDiscovery::new(config);
     let files = discovery.discover(temp_dir.path()).expect("Discovery failed");
 
     // Should only find .rs files
@@ -269,7 +269,7 @@ fn test_list_files_pattern_matching() {
 #[test]
 fn test_mcp_transport_configuration() {
     // Stdio transport (default)
-    let stdio_config = indexer::config::Config::default();
+    let stdio_config = ctx::config::Config::default();
     assert_eq!(stdio_config.mcp.transport, "stdio");
 
     // SSE transport
@@ -278,7 +278,7 @@ fn test_mcp_transport_configuration() {
 transport = "sse"
 sse_port = 3000
 "#;
-    let sse_config: indexer::config::Config = toml::from_str(sse_toml).unwrap();
+    let sse_config: ctx::config::Config = toml::from_str(sse_toml).unwrap();
     assert_eq!(sse_config.mcp.transport, "sse");
     assert_eq!(sse_config.mcp.sse_port, 3000);
 }
@@ -294,8 +294,8 @@ fn test_mcp_sse_server_startup() {
     let rt = Runtime::new().expect("Failed to create runtime");
 
     rt.block_on(async {
-        let config = indexer::config::Config::default();
-        let server = indexer::mcp::McpServer::new(config, Some("sse_test".to_string()), None);
+        let config = ctx::config::Config::default();
+        let server = ctx::mcp::McpServer::new(config, Some("sse_test".to_string()), None);
 
         // Try to start SSE server on a random port
         // This will fail if port is in use, but tests the startup logic
@@ -323,11 +323,11 @@ fn test_mcp_sse_server_startup() {
 
 #[test]
 fn test_query_response_serialization() {
-    let response = indexer::mcp::QueryResponse {
+    let response = ctx::mcp::QueryResponse {
         answer: "The codebase uses a modular architecture.".to_string(),
         reasoning: "Searched for: \"architecture\"\nSearched for: \"module structure\"".to_string(),
         references: vec![
-            indexer::search::SearchResult {
+            ctx::search::SearchResult {
                 file_path: "src/lib.rs".to_string(),
                 start_line: 1,
                 end_line: 10,
@@ -359,7 +359,7 @@ fn test_query_response_serialization() {
 
 #[test]
 fn test_chat_config_defaults() {
-    let config = indexer::config::ChatConfig::default();
+    let config = ctx::config::ChatConfig::default();
 
     assert_eq!(config.model, "gpt-4o-mini");
     assert!(config.api_base.is_none());
@@ -377,7 +377,7 @@ api_key = "test-key"
 max_iterations = 5
 "#;
 
-    let config: indexer::config::Config =
+    let config: ctx::config::Config =
         toml::from_str(toml_content).expect("Failed to parse TOML");
 
     let chat = config.chat.expect("Chat config should be present");
@@ -390,7 +390,7 @@ max_iterations = 5
 #[test]
 fn test_is_chat_configured() {
     // Not configured (no chat section)
-    let config_no_chat = indexer::config::Config::default();
+    let config_no_chat = ctx::config::Config::default();
     assert!(!config_no_chat.is_chat_configured());
 
     // Configured with api_key
@@ -399,7 +399,7 @@ fn test_is_chat_configured() {
 model = "gpt-4"
 api_key = "test-key"
 "#;
-    let config_with_key: indexer::config::Config = toml::from_str(toml_with_key).unwrap();
+    let config_with_key: ctx::config::Config = toml::from_str(toml_with_key).unwrap();
     assert!(config_with_key.is_chat_configured());
 
     // Configured with api_base (local endpoint)
@@ -408,7 +408,7 @@ api_key = "test-key"
 model = "llama"
 api_base = "http://localhost:11434/v1"
 "#;
-    let config_with_base: indexer::config::Config = toml::from_str(toml_with_base).unwrap();
+    let config_with_base: ctx::config::Config = toml::from_str(toml_with_base).unwrap();
     assert!(config_with_base.is_chat_configured());
 }
 
@@ -428,7 +428,7 @@ fn test_ask_codebase_tool_parameters() {
 
 #[test]
 fn test_config_get_set_chat_keys() {
-    let mut config = indexer::config::Config::default();
+    let mut config = ctx::config::Config::default();
 
     // Initially chat is None
     assert!(config.get("chat.model").is_none());
@@ -462,14 +462,14 @@ fn test_ask_codebase_integration() {
         let temp_dir = create_test_files();
 
         // Create config with chat enabled
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = false;
         if config.chat.is_none() {
-            config.chat = Some(indexer::config::ChatConfig::default());
+            config.chat = Some(ctx::config::ChatConfig::default());
         }
 
         // Index the test files first
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), "ask_test", true)
             .await
@@ -477,12 +477,12 @@ fn test_ask_codebase_integration() {
 
         // Create search engine and query engine
         let search_engine = std::sync::Arc::new(
-            indexer::search::SearchEngine::new(config.clone())
+            ctx::search::SearchEngine::new(config.clone())
                 .await
                 .expect("Failed to create search engine"),
         );
 
-        let query_engine = indexer::mcp::QueryEngine::new(
+        let query_engine = ctx::mcp::QueryEngine::new(
             config.chat.unwrap(),
             search_engine,
             "ask_test".to_string(),
@@ -635,7 +635,7 @@ port = 8080
 
 #[test]
 fn test_search_filter_struct() {
-    let filter = indexer::search::SearchFilter::new()
+    let filter = ctx::search::SearchFilter::new()
         .with_content_types(vec!["code".to_string()])
         .with_exclude_patterns(vec!["**/test/**".to_string()]);
 
@@ -645,7 +645,7 @@ fn test_search_filter_struct() {
 
 #[test]
 fn test_search_filter_code_only() {
-    let filter = indexer::search::SearchFilter::code_only();
+    let filter = ctx::search::SearchFilter::code_only();
 
     assert_eq!(filter.content_types, Some(vec!["code".to_string()]));
     // code_only() doesn't set exclude_content_types - that's handled at search time
@@ -654,14 +654,14 @@ fn test_search_filter_code_only() {
 
 #[test]
 fn test_search_filter_docs_only() {
-    let filter = indexer::search::SearchFilter::docs_only();
+    let filter = ctx::search::SearchFilter::docs_only();
 
     assert_eq!(filter.content_types, Some(vec!["docs".to_string()]));
 }
 
 #[test]
 fn test_file_group_struct() {
-    use indexer::search::SearchResult;
+    use ctx::search::SearchResult;
 
     let results = vec![
         SearchResult {
@@ -692,7 +692,7 @@ fn test_file_group_struct() {
         },
     ];
 
-    let groups = indexer::search::group_results_by_file(&results);
+    let groups = ctx::search::group_results_by_file(&results);
 
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].file_path, "src/auth.rs");
@@ -703,34 +703,34 @@ fn test_file_group_struct() {
 
 #[test]
 fn test_query_intent_heuristic_implementation() {
-    let analysis = indexer::search::detect_query_intent_heuristic("how does authentication work");
+    let analysis = ctx::search::detect_query_intent_heuristic("how does authentication work");
 
     assert!(analysis.content_types.contains(&"code".to_string()));
-    assert_eq!(analysis.intent, indexer::search::QueryIntent::Implementation);
+    assert_eq!(analysis.intent, ctx::search::QueryIntent::Implementation);
 }
 
 #[test]
 fn test_query_intent_heuristic_usage() {
-    let analysis = indexer::search::detect_query_intent_heuristic("how to use the AuthHandler");
+    let analysis = ctx::search::detect_query_intent_heuristic("how to use the AuthHandler");
 
     assert!(analysis.content_types.contains(&"docs".to_string()));
-    assert_eq!(analysis.intent, indexer::search::QueryIntent::Usage);
+    assert_eq!(analysis.intent, ctx::search::QueryIntent::Usage);
 }
 
 #[test]
 fn test_query_intent_heuristic_testing() {
-    let analysis = indexer::search::detect_query_intent_heuristic("test authentication");
+    let analysis = ctx::search::detect_query_intent_heuristic("test authentication");
 
     assert!(analysis.content_types.contains(&"test".to_string()));
-    assert_eq!(analysis.intent, indexer::search::QueryIntent::Testing);
+    assert_eq!(analysis.intent, ctx::search::QueryIntent::Testing);
 }
 
 #[test]
 fn test_query_analysis_serialization() {
-    let analysis = indexer::search::QueryAnalysis {
+    let analysis = ctx::search::QueryAnalysis {
         content_types: vec!["code".to_string()],
         expanded_terms: vec!["auth".to_string(), "login".to_string()],
-        intent: indexer::search::QueryIntent::Implementation,
+        intent: ctx::search::QueryIntent::Implementation,
         reasoning: "Looking for auth implementation".to_string(),
     };
 
@@ -742,7 +742,7 @@ fn test_query_analysis_serialization() {
 
 #[test]
 fn test_search_synthesis_struct() {
-    let synthesis = indexer::search::SearchSynthesis {
+    let synthesis = ctx::search::SearchSynthesis {
         summary: "Found authentication code".to_string(),
         key_findings: vec!["Main handler in auth.rs".to_string()],
         relationships: Some("AuthHandler uses TokenValidator".to_string()),
@@ -793,11 +793,11 @@ fn test_enhanced_search_flow() {
 
     rt.block_on(async {
         let temp_dir = create_mixed_content_project();
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = false;
 
         // Index the mixed content project
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         let summary = pipeline
             .index(temp_dir.path(), "enhanced_search_test", true)
             .await
@@ -809,13 +809,13 @@ fn test_enhanced_search_flow() {
         );
 
         // Create search engine
-        let search_engine = indexer::search::SearchEngine::new(config)
+        let search_engine = ctx::search::SearchEngine::new(config)
             .await
             .expect("Failed to create search engine");
 
         // Test 1: Search with code-only filter
-        let code_filter = indexer::search::SearchFilter::code_only();
-        let context = indexer::search::QueryContext::for_code_search();
+        let code_filter = ctx::search::SearchFilter::code_only();
+        let context = ctx::search::QueryContext::for_code_search();
         let results = search_engine
             .search_with_filters(
                 "enhanced_search_test",
@@ -850,7 +850,7 @@ fn test_enhanced_search_flow() {
         }
 
         // Test 2: File grouping
-        let groups = indexer::search::group_results_by_file(&results);
+        let groups = ctx::search::group_results_by_file(&results);
         println!("Results grouped into {} files", groups.len());
         for group in &groups {
             println!(
@@ -863,12 +863,12 @@ fn test_enhanced_search_flow() {
         }
 
         // Test 3: Query intent detection
-        let analysis = indexer::search::detect_query_intent_heuristic("how does auth work");
+        let analysis = ctx::search::detect_query_intent_heuristic("how does auth work");
         println!("Query intent: {:?}", analysis.intent);
         println!("Content types: {:?}", analysis.content_types);
         assert_eq!(
             analysis.intent,
-            indexer::search::QueryIntent::Implementation
+            ctx::search::QueryIntent::Implementation
         );
     });
 }
@@ -887,27 +887,27 @@ fn test_search_with_synthesis() {
         let temp_dir = create_mixed_content_project();
 
         // Create config with chat enabled for synthesis
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = false;
         if config.chat.is_none() {
-            config.chat = Some(indexer::config::ChatConfig::default());
+            config.chat = Some(ctx::config::ChatConfig::default());
         }
 
         // Index the project
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), "synthesis_test", true)
             .await
             .expect("Indexing failed");
 
         // Create search engine
-        let search_engine = indexer::search::SearchEngine::new(config.clone())
+        let search_engine = ctx::search::SearchEngine::new(config.clone())
             .await
             .expect("Failed to create search engine");
 
         // Search for authentication code
-        let context = indexer::search::QueryContext::for_code_search();
-        let filter = indexer::search::SearchFilter::code_only();
+        let context = ctx::search::QueryContext::for_code_search();
+        let filter = ctx::search::SearchFilter::code_only();
         let results = search_engine
             .search_with_filters("synthesis_test", "authentication", 10, &context, &filter)
             .await
@@ -918,7 +918,7 @@ fn test_search_with_synthesis() {
 
         // Test query analysis
         let chat_config = config.chat.as_ref().unwrap();
-        let analyzer = indexer::search::QueryAnalyzer::new(chat_config)
+        let analyzer = ctx::search::QueryAnalyzer::new(chat_config)
             .expect("Failed to create analyzer");
 
         let analysis = analyzer
@@ -933,7 +933,7 @@ fn test_search_with_synthesis() {
         println!("  Reasoning: {}", analysis.reasoning);
 
         // Test synthesis
-        let synthesizer = indexer::search::ResultSynthesizer::new(chat_config)
+        let synthesizer = ctx::search::ResultSynthesizer::new(chat_config)
             .expect("Failed to create synthesizer");
 
         let synthesis = synthesizer
@@ -963,11 +963,11 @@ fn test_content_type_metadata() {
 
     rt.block_on(async {
         let temp_dir = create_mixed_content_project();
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = false;
 
         // Index with Swiftide pipeline (includes content type classification)
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         let summary = pipeline
             .index(temp_dir.path(), "metadata_test", true)
             .await
@@ -975,13 +975,13 @@ fn test_content_type_metadata() {
 
         println!("Indexed {} chunks", summary.chunks_created);
 
-        let search_engine = indexer::search::SearchEngine::new(config)
+        let search_engine = ctx::search::SearchEngine::new(config)
             .await
             .expect("Failed to create search engine");
 
         // Search and verify metadata
-        let context = indexer::search::QueryContext::default();
-        let filter = indexer::search::SearchFilter::new();
+        let context = ctx::search::QueryContext::default();
+        let filter = ctx::search::SearchFilter::new();
         let results = search_engine
             .search_with_filters("metadata_test", "authentication", 20, &context, &filter)
             .await
@@ -1021,21 +1021,21 @@ fn test_content_type_metadata() {
 
 #[test]
 fn test_hybrid_search_struct() {
-    let hybrid = indexer::search::HybridSearch::new("/tmp");
+    let hybrid = ctx::search::HybridSearch::new("/tmp");
     // HybridSearch should be creatable even without probe
     assert!(!hybrid.probe_version().is_some() || hybrid.is_lexical_available());
 }
 
 #[test]
 fn test_hybrid_search_with_rrf_k() {
-    let hybrid = indexer::search::HybridSearch::with_rrf_k("/tmp", 45);
+    let hybrid = ctx::search::HybridSearch::with_rrf_k("/tmp", 45);
     // Custom RRF-k should be set
     assert!(!hybrid.probe_version().is_some() || hybrid.is_lexical_available());
 }
 
 #[test]
 fn test_probe_config_defaults() {
-    let config = indexer::config::Config::default();
+    let config = ctx::config::Config::default();
 
     // Verify probe config defaults
     assert!(config.probe.enabled);
@@ -1056,7 +1056,7 @@ prefilter_files = true
 prefilter_limit = 200
 "#;
 
-    let config: indexer::config::Config =
+    let config: ctx::config::Config =
         toml::from_str(toml_content).expect("Failed to parse TOML");
 
     assert!(config.probe.enabled);
@@ -1104,7 +1104,7 @@ fn test_query_structure_parameters() {
 
 #[test]
 fn test_probe_search_result_struct() {
-    let result = indexer::search::ProbeSearchResult {
+    let result = ctx::search::ProbeSearchResult {
         file: "src/main.rs".to_string(),
         lines: "10-20".to_string(),
         node_type: Some("function_item".to_string()),
@@ -1124,13 +1124,13 @@ fn test_probe_search_result_struct() {
 
 #[test]
 fn test_probe_ast_match_struct() {
-    let ast_match = indexer::search::ProbeAstMatch {
+    let ast_match = ctx::search::ProbeAstMatch {
         file: "src/lib.rs".to_string(),
         lines: "5-15".to_string(),
         pattern: "(function_item) @func".to_string(),
         code: "pub fn greet() {}".to_string(),
         captures: vec![
-            indexer::search::ProbeCapture {
+            ctx::search::ProbeCapture {
                 name: "func".to_string(),
                 text: "greet".to_string(),
             }
@@ -1148,7 +1148,7 @@ fn test_probe_ast_match_struct() {
 
 #[test]
 fn test_rrf_merge_logic() {
-    use indexer::search::{HybridSearch, SearchResult};
+    use ctx::search::{HybridSearch, SearchResult};
 
     fn make_result(file: &str, start: u32, end: u32, score: f32) -> SearchResult {
         SearchResult {
@@ -1190,7 +1190,7 @@ fn test_rrf_merge_logic() {
 
 #[test]
 fn test_weighted_merge_logic() {
-    use indexer::search::{HybridSearch, SearchResult};
+    use ctx::search::{HybridSearch, SearchResult};
 
     fn make_result(file: &str, score: f32) -> SearchResult {
         SearchResult {
@@ -1234,31 +1234,31 @@ fn test_hybrid_search_integration() {
 
     rt.block_on(async {
         let temp_dir = create_mixed_content_project();
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = false;
 
         // Index the project
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), "hybrid_test", true)
             .await
             .expect("Indexing failed");
 
         // Create search engine
-        let search_engine = indexer::search::SearchEngine::new(config.clone())
+        let search_engine = ctx::search::SearchEngine::new(config.clone())
             .await
             .expect("Failed to create search engine");
 
         // Create hybrid search engine
-        let hybrid = indexer::search::HybridSearch::with_rrf_k(temp_dir.path(), config.probe.rrf_k);
+        let hybrid = ctx::search::HybridSearch::with_rrf_k(temp_dir.path(), config.probe.rrf_k);
 
         assert!(hybrid.is_lexical_available(), "Probe binary is not available - this test requires probe to be installed");
 
         println!("Probe version: {:?}", hybrid.probe_version());
 
         // Run hybrid search
-        let context = indexer::search::QueryContext::for_code_search();
-        let filter = indexer::search::SearchFilter::new();
+        let context = ctx::search::QueryContext::for_code_search();
+        let filter = ctx::search::SearchFilter::new();
         let results = hybrid
             .hybrid_search(&search_engine, "hybrid_test", "authenticate", 10, &context, &filter)
             .await
@@ -1301,7 +1301,7 @@ fn test_query_structure_integration() {
             println!("  Root: {:?}", entry.path());
         }
 
-        let probe = indexer::search::ProbeSearch::new(temp_dir.path());
+        let probe = ctx::search::ProbeSearch::new(temp_dir.path());
 
         assert!(probe.is_available(), "Probe binary is not available - this test requires probe to be installed");
 

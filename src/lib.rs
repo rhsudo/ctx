@@ -1,4 +1,4 @@
-//! Indexer - A codebase indexing tool with MCP server for LLM integration
+//! ctx - A codebase indexing tool with MCP server for LLM integration
 //!
 //! This library provides functionality for:
 //! - Indexing codebases with semantic embeddings
@@ -8,8 +8,8 @@
 //! # Example
 //!
 //! ```no_run
-//! use indexer::config::Config;
-//! use indexer::indexer::IndexingPipeline;
+//! use ctx::config::Config;
+//! use ctx::indexer::IndexingPipeline;
 //!
 //! # async fn example() -> anyhow::Result<()> {
 //! let config = Config::default();

@@ -66,10 +66,10 @@ fn test_indexing_with_sparse_embeddings() {
         let temp_dir = create_test_project();
 
         // Load config and explicitly enable sparse embeddings
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = true;
 
-        let pipeline = indexer::indexer::IndexingPipeline::new(config);
+        let pipeline = ctx::indexer::IndexingPipeline::new(config);
 
         let summary = pipeline
             .index(temp_dir.path(), "test_sparse_index", true)
@@ -104,11 +104,11 @@ fn test_search_with_sparse_embeddings() {
         let temp_dir = create_test_project();
 
         // Load config and explicitly enable sparse embeddings
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = true;
 
         // Step 1: Index with sparse embeddings
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), "test_sparse_search", true)
             .await
@@ -117,7 +117,7 @@ fn test_search_with_sparse_embeddings() {
         println!("✅ Indexing completed with sparse embeddings enabled");
 
         // Step 2: Try to search (this will fail with the bug)
-        let search_engine = indexer::search::SearchEngine::new(config)
+        let search_engine = ctx::search::SearchEngine::new(config)
             .await
             .expect("Failed to create search engine");
 
@@ -151,12 +151,12 @@ fn test_hybrid_search_with_sparse_embeddings() {
         let temp_dir = create_test_project();
 
         // Load config and enable both sparse embeddings and hybrid search
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = true;
         config.query.hybrid_search = true;
 
         // Index
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), "test_sparse_hybrid", true)
             .await
@@ -165,7 +165,7 @@ fn test_hybrid_search_with_sparse_embeddings() {
         println!("✅ Indexing completed with sparse embeddings + hybrid search");
 
         // Search with hybrid mode
-        let search_engine = indexer::search::SearchEngine::new(config)
+        let search_engine = ctx::search::SearchEngine::new(config)
             .await
             .expect("Failed to create search engine");
 
@@ -201,13 +201,13 @@ fn test_sparse_embeddings_actual_bug() {
         let index_name = "test_sparse_bug";
 
         // Create config with sparse embeddings enabled (like user's config)
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = true;
 
         println!("Config: sparse_embeddings = {}", config.indexing.advanced.sparse_embeddings);
 
         // Step 1: Index WITH sparse embeddings enabled
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), index_name, true)
             .await
@@ -217,7 +217,7 @@ fn test_sparse_embeddings_actual_bug() {
 
         // Step 2: Search with the SAME config (sparse_embeddings still true)
         // This is what the user is doing - config hasn't changed
-        let search_engine = indexer::search::SearchEngine::new(config.clone())
+        let search_engine = ctx::search::SearchEngine::new(config.clone())
             .await
             .expect("Failed to create search engine");
 
@@ -257,10 +257,10 @@ fn test_sparse_embeddings_toggle() {
         let index_name = "test_sparse_toggle";
 
         // Step 1: Index WITHOUT sparse embeddings
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = false;
 
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), index_name, true)
             .await
@@ -269,7 +269,7 @@ fn test_sparse_embeddings_toggle() {
         println!("✅ Step 1: Indexed without sparse embeddings");
 
         // Search should work
-        let search_engine = indexer::search::SearchEngine::new(config.clone())
+        let search_engine = ctx::search::SearchEngine::new(config.clone())
             .await
             .expect("Failed to create search engine");
 
@@ -283,7 +283,7 @@ fn test_sparse_embeddings_toggle() {
         // Step 3: Re-index WITH sparse embeddings (force=true recreates collection)
         config.indexing.advanced.sparse_embeddings = true;
 
-        let pipeline2 = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline2 = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline2
             .index(temp_dir.path(), index_name, true)
             .await
@@ -292,7 +292,7 @@ fn test_sparse_embeddings_toggle() {
         println!("✅ Step 3: Re-indexed WITH sparse embeddings");
 
         // Step 4: Search should still work
-        let search_engine2 = indexer::search::SearchEngine::new(config)
+        let search_engine2 = ctx::search::SearchEngine::new(config)
             .await
             .expect("Failed to create search engine");
 

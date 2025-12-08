@@ -978,6 +978,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "ctx"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "assert_cmd",
+ "async-openai 0.29.6",
+ "async-trait",
+ "chrono",
+ "clap",
+ "colored",
+ "ctrlc",
+ "dialoguer",
+ "futures",
+ "git2",
+ "ignore",
+ "image",
+ "indicatif",
+ "mupdf",
+ "notify",
+ "notify-debouncer-mini",
+ "pdf-extract",
+ "predicates",
+ "qdrant-client",
+ "quick-xml",
+ "rand 0.9.2",
+ "regex",
+ "reqwest 0.12.24",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shellexpand",
+ "swiftide",
+ "tempfile",
+ "testcontainers",
+ "thiserror 1.0.69",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "urlencoding",
+ "uuid",
+ "walkdir",
+]
+
+[[package]]
 name = "darling"
 version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2301,52 +2347,6 @@ name = "imgref"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7c5cedc30da3a610cac6b4ba17597bdf7152cf974e8aab3afb3d54455e371c8"
-
-[[package]]
-name = "indexer"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "assert_cmd",
- "async-openai 0.29.6",
- "async-trait",
- "chrono",
- "clap",
- "colored",
- "ctrlc",
- "dialoguer",
- "futures",
- "git2",
- "ignore",
- "image",
- "indicatif",
- "mupdf",
- "notify",
- "notify-debouncer-mini",
- "pdf-extract",
- "predicates",
- "qdrant-client",
- "quick-xml",
- "rand 0.9.2",
- "regex",
- "reqwest 0.12.24",
- "rmcp",
- "serde",
- "serde_json",
- "sha2",
- "shellexpand",
- "swiftide",
- "tempfile",
- "testcontainers",
- "thiserror 1.0.69",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
- "urlencoding",
- "uuid",
- "walkdir",
-]
 
 [[package]]
 name = "indexmap"

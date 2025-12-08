@@ -11,7 +11,7 @@
 //! cargo run --example log_parsing
 //! ```
 
-use indexer::logs::{LogLevel, LogParser};
+use ctx::logs::{LogLevel, LogParser};
 
 fn main() -> anyhow::Result<()> {
     println!("=== Log Parsing Example ===\n");

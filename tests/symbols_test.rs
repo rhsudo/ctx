@@ -190,7 +190,7 @@ const MaxConnections = 100
 
 #[test]
 fn test_symbol_kind_string_conversion() {
-    use indexer::symbols::SymbolKind;
+    use ctx::symbols::SymbolKind;
 
     // Test as_str
     assert_eq!(SymbolKind::Function.as_str(), "function");
@@ -210,7 +210,7 @@ fn test_symbol_kind_string_conversion() {
 
 #[test]
 fn test_symbol_serialization() {
-    use indexer::symbols::{Symbol, SymbolKind, SymbolRelations, Visibility};
+    use ctx::symbols::{Symbol, SymbolKind, SymbolRelations, Visibility};
 
     let symbol = Symbol {
         name: "authenticate".to_string(),
@@ -239,7 +239,7 @@ fn test_symbol_serialization() {
 
 #[test]
 fn test_symbol_query_builder() {
-    use indexer::symbols::{SymbolKind, SymbolQuery};
+    use ctx::symbols::{SymbolKind, SymbolQuery};
 
     let query = SymbolQuery::new()
         .name("authenticate")
@@ -257,7 +257,7 @@ fn test_symbol_query_builder() {
 
 #[test]
 fn test_symbol_query_definitions_only() {
-    use indexer::symbols::SymbolQuery;
+    use ctx::symbols::SymbolQuery;
 
     let query = SymbolQuery::new()
         .name("main")
@@ -269,7 +269,7 @@ fn test_symbol_query_definitions_only() {
 
 #[test]
 fn test_symbol_query_references_only() {
-    use indexer::symbols::SymbolQuery;
+    use ctx::symbols::SymbolQuery;
 
     let query = SymbolQuery::new()
         .name("main")
@@ -281,7 +281,7 @@ fn test_symbol_query_references_only() {
 
 #[test]
 fn test_visibility_string_conversion() {
-    use indexer::symbols::Visibility;
+    use ctx::symbols::Visibility;
 
     assert_eq!(Visibility::Public.as_str(), "public");
     assert_eq!(Visibility::Private.as_str(), "private");
@@ -292,7 +292,7 @@ fn test_visibility_string_conversion() {
 
 #[test]
 fn test_symbol_relations_default() {
-    use indexer::symbols::SymbolRelations;
+    use ctx::symbols::SymbolRelations;
 
     let relations = SymbolRelations::default();
 
@@ -306,7 +306,7 @@ fn test_symbol_relations_default() {
 
 #[test]
 fn test_symbol_search_result_serialization() {
-    use indexer::symbols::{Symbol, SymbolKind, SymbolRelations, SymbolSearchResult, Visibility};
+    use ctx::symbols::{Symbol, SymbolKind, SymbolRelations, SymbolSearchResult, Visibility};
 
     let result = SymbolSearchResult {
         symbol: Symbol {
@@ -336,7 +336,7 @@ fn test_symbol_search_result_serialization() {
 
 #[test]
 fn test_symbols_config_defaults() {
-    use indexer::config::SymbolsConfig;
+    use ctx::config::SymbolsConfig;
 
     let config = SymbolsConfig::default();
 
@@ -372,11 +372,11 @@ fn test_full_symbol_extraction_pipeline() {
         let temp_dir = create_test_project();
 
         // Enable symbols in config
-        let mut config = indexer::config::Config::default();
+        let mut config = ctx::config::Config::default();
         config.symbols.enabled = true;
 
         // Index the project
-        let pipeline = indexer::indexer::SwiftidePipeline::new(config.clone());
+        let pipeline = ctx::indexer::SwiftidePipeline::new(config.clone());
         let summary = pipeline
             .index(temp_dir.path(), "symbol_test", true)
             .await
@@ -396,7 +396,7 @@ fn test_full_symbol_extraction_pipeline() {
 #[test]
 #[ignore]
 fn test_symbol_search() {
-    use indexer::symbols::{SymbolIndex, SymbolQuery};
+    use ctx::symbols::{SymbolIndex, SymbolQuery};
     use tokio::runtime::Runtime;
 
     let rt = Runtime::new().expect("Failed to create runtime");
@@ -405,10 +405,10 @@ fn test_symbol_search() {
         let temp_dir = create_test_project();
 
         // Enable symbols and index
-        let mut config = indexer::config::Config::default();
+        let mut config = ctx::config::Config::default();
         config.symbols.enabled = true;
 
-        let pipeline = indexer::indexer::SwiftidePipeline::new(config.clone());
+        let pipeline = ctx::indexer::SwiftidePipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), "symbol_search_test", true)
             .await
@@ -441,7 +441,7 @@ fn test_symbol_search() {
 
 #[test]
 fn test_call_graph_node_serialization() {
-    use indexer::symbols::CallGraphNode;
+    use ctx::symbols::CallGraphNode;
 
     let node = CallGraphNode {
         name: "process_data".to_string(),
@@ -471,7 +471,7 @@ fn test_call_graph_node_serialization() {
 
 #[test]
 fn test_call_site_serialization() {
-    use indexer::symbols::CallSite;
+    use ctx::symbols::CallSite;
 
     let call = CallSite {
         callee: "authenticate".to_string(),
@@ -489,7 +489,7 @@ fn test_call_site_serialization() {
 
 #[test]
 fn test_call_direction_display() {
-    use indexer::symbols::CallDirection;
+    use ctx::symbols::CallDirection;
 
     assert_eq!(format!("{}", CallDirection::Callers), "callers");
     assert_eq!(format!("{}", CallDirection::Callees), "callees");
@@ -498,7 +498,7 @@ fn test_call_direction_display() {
 
 #[test]
 fn test_call_extractor_multiple_calls_same_line() {
-    use indexer::symbols::CallExtractor;
+    use ctx::symbols::CallExtractor;
     use std::path::PathBuf;
 
     let extractor = CallExtractor::new();
@@ -520,7 +520,7 @@ fn process() {
 
 #[test]
 fn test_call_extractor_method_chains() {
-    use indexer::symbols::CallExtractor;
+    use ctx::symbols::CallExtractor;
     use std::path::PathBuf;
 
     let extractor = CallExtractor::new();
@@ -542,7 +542,7 @@ fn main() {
 
 #[test]
 fn test_call_extractor_go_functions() {
-    use indexer::symbols::CallExtractor;
+    use ctx::symbols::CallExtractor;
     use std::path::PathBuf;
 
     let extractor = CallExtractor::new();
@@ -565,7 +565,7 @@ func main() {
 
 #[test]
 fn test_call_extractor_java_methods() {
-    use indexer::symbols::CallExtractor;
+    use ctx::symbols::CallExtractor;
     use std::path::PathBuf;
 
     let extractor = CallExtractor::new();
@@ -588,7 +588,7 @@ void processRequest(Request request) {
 
 #[test]
 fn test_call_extractor_ignores_strings() {
-    use indexer::symbols::CallExtractor;
+    use ctx::symbols::CallExtractor;
     use std::path::PathBuf;
 
     let extractor = CallExtractor::new();
@@ -610,7 +610,7 @@ fn main() {
 
 #[test]
 fn test_symbol_relations_with_calls() {
-    use indexer::symbols::SymbolRelations;
+    use ctx::symbols::SymbolRelations;
 
     let mut relations = SymbolRelations::default();
     relations.calls = vec![

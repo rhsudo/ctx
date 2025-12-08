@@ -14,8 +14,8 @@
 //! Run with: cargo run --example docs_indexing
 
 use anyhow::Result;
-use indexer::config::{Config, DocsConfig};
-use indexer::docs::{
+use ctx::config::{Config, DocsConfig};
+use ctx::docs::{
     CrawlProgress, DocsCrawler, DocsIndexingPipeline, DocsSearchEngine,
 };
 use std::env;

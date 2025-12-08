@@ -16,7 +16,7 @@ use tempfile::TempDir;
 
 #[test]
 fn test_mdbook_chapter_new() {
-    let chapter = indexer::docgen::Chapter::new("Test Chapter", "test.md");
+    let chapter = ctx::docgen::Chapter::new("Test Chapter", "test.md");
     assert_eq!(chapter.title, "Test Chapter");
     assert_eq!(chapter.path.to_string_lossy(), "test.md");
     assert!(chapter.content.is_empty());
@@ -25,7 +25,7 @@ fn test_mdbook_chapter_new() {
 
 #[test]
 fn test_mdbook_chapter_with_content() {
-    let chapter = indexer::docgen::Chapter::new("Test", "test.md")
+    let chapter = ctx::docgen::Chapter::new("Test", "test.md")
         .with_content("# Test\n\nContent here.");
     assert_eq!(chapter.content, "# Test\n\nContent here.");
 }
@@ -33,10 +33,10 @@ fn test_mdbook_chapter_with_content() {
 #[test]
 fn test_mdbook_chapter_with_children() {
     let children = vec![
-        indexer::docgen::Chapter::new("Child 1", "child1.md"),
-        indexer::docgen::Chapter::new("Child 2", "child2.md"),
+        ctx::docgen::Chapter::new("Child 1", "child1.md"),
+        ctx::docgen::Chapter::new("Child 2", "child2.md"),
     ];
-    let parent = indexer::docgen::Chapter::new("Parent", "parent.md").with_children(children);
+    let parent = ctx::docgen::Chapter::new("Parent", "parent.md").with_children(children);
     assert_eq!(parent.children.len(), 2);
     assert_eq!(parent.children[0].title, "Child 1");
 }
@@ -50,7 +50,7 @@ fn test_mdbook_project_create_scaffold() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let docs_path = temp_dir.path().join("docs");
 
-        let mut project = indexer::docgen::MdbookProject::new(&docs_path)
+        let mut project = ctx::docgen::MdbookProject::new(&docs_path)
             .await
             .expect("Failed to create project");
 
@@ -86,7 +86,7 @@ fn test_mdbook_project_add_chapter() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let docs_path = temp_dir.path().join("docs");
 
-        let mut project = indexer::docgen::MdbookProject::new(&docs_path)
+        let mut project = ctx::docgen::MdbookProject::new(&docs_path)
             .await
             .expect("Failed to create project");
 
@@ -121,7 +121,7 @@ fn test_mdbook_project_update_chapter() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let docs_path = temp_dir.path().join("docs");
 
-        let mut project = indexer::docgen::MdbookProject::new(&docs_path)
+        let mut project = ctx::docgen::MdbookProject::new(&docs_path)
             .await
             .expect("Failed to create project");
 
@@ -150,7 +150,7 @@ fn test_mdbook_project_chapter_paths() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let docs_path = temp_dir.path().join("docs");
 
-        let mut project = indexer::docgen::MdbookProject::new(&docs_path)
+        let mut project = ctx::docgen::MdbookProject::new(&docs_path)
             .await
             .expect("Failed to create project");
 
@@ -181,13 +181,13 @@ fn test_mdbook_project_exists() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let docs_path = temp_dir.path().join("docs");
 
-        let project = indexer::docgen::MdbookProject::new(&docs_path)
+        let project = ctx::docgen::MdbookProject::new(&docs_path)
             .await
             .expect("Failed to create project");
 
         assert!(!project.exists(), "Project should not exist initially");
 
-        let mut project = indexer::docgen::MdbookProject::new(&docs_path)
+        let mut project = ctx::docgen::MdbookProject::new(&docs_path)
             .await
             .unwrap();
         project.create_scaffold("Test", &[]).await.unwrap();
@@ -202,7 +202,7 @@ fn test_mdbook_project_exists() {
 
 #[test]
 fn test_item_kind_variants() {
-    use indexer::docgen::ItemKind;
+    use ctx::docgen::ItemKind;
 
     let function = ItemKind::Function;
     let struct_kind = ItemKind::Struct;
@@ -217,7 +217,7 @@ fn test_item_kind_variants() {
 
 #[test]
 fn test_module_info_structure() {
-    use indexer::docgen::{ItemKind, ModuleInfo, PublicItem};
+    use ctx::docgen::{ItemKind, ModuleInfo, PublicItem};
 
     let module = ModuleInfo {
         name: "config".to_string(),
@@ -241,7 +241,7 @@ fn test_module_info_structure() {
 
 #[test]
 fn test_codebase_structure() {
-    use indexer::docgen::CodebaseStructure;
+    use ctx::docgen::CodebaseStructure;
 
     let structure = CodebaseStructure {
         name: "my-project".to_string(),
@@ -284,8 +284,8 @@ fn setup_test_git_repo() -> (TempDir, Repository) {
 fn test_git_status_clean() {
     let (dir, _repo) = setup_test_git_repo();
 
-    match indexer::docgen::GitReview::check_status(dir.path()) {
-        indexer::docgen::GitStatus::Clean => {}
+    match ctx::docgen::GitReview::check_status(dir.path()) {
+        ctx::docgen::GitStatus::Clean => {}
         other => panic!("Expected Clean, got {:?}", other),
     }
 }
@@ -296,8 +296,8 @@ fn test_git_status_dirty() {
 
     fs::write(dir.path().join("new_file.txt"), "content").unwrap();
 
-    match indexer::docgen::GitReview::check_status(dir.path()) {
-        indexer::docgen::GitStatus::Dirty(files) => {
+    match ctx::docgen::GitReview::check_status(dir.path()) {
+        ctx::docgen::GitStatus::Dirty(files) => {
             assert!(files.contains(&"new_file.txt".to_string()));
         }
         other => panic!("Expected Dirty, got {:?}", other),
@@ -308,22 +308,22 @@ fn test_git_status_dirty() {
 fn test_git_status_not_repo() {
     let dir = TempDir::new().unwrap();
 
-    match indexer::docgen::GitReview::check_status(dir.path()) {
-        indexer::docgen::GitStatus::NotARepo => {}
+    match ctx::docgen::GitReview::check_status(dir.path()) {
+        ctx::docgen::GitStatus::NotARepo => {}
         other => panic!("Expected NotARepo, got {:?}", other),
     }
 }
 
 #[test]
 fn test_change_summary_empty() {
-    let summary = indexer::docgen::ChangeSummary::default();
+    let summary = ctx::docgen::ChangeSummary::default();
     assert!(summary.is_empty());
     assert_eq!(summary.total_files(), 0);
 }
 
 #[test]
 fn test_change_summary_with_files() {
-    let summary = indexer::docgen::ChangeSummary {
+    let summary = ctx::docgen::ChangeSummary {
         files_added: vec!["docs/overview.md".to_string()],
         files_modified: vec!["docs/api.md".to_string()],
         files_deleted: vec![],
@@ -339,7 +339,7 @@ fn test_change_summary_with_files() {
 fn test_git_review_create_preview_branch() {
     let (dir, _repo) = setup_test_git_repo();
 
-    let review = indexer::docgen::GitReview::new(dir.path(), "docs")
+    let review = ctx::docgen::GitReview::new(dir.path(), "docs")
         .expect("Failed to create GitReview");
 
     review
@@ -365,7 +365,7 @@ fn test_git_review_commit_changes() {
     fs::create_dir_all(&docs_path).unwrap();
     fs::write(docs_path.join("test.md"), "# Test\n\nContent").unwrap();
 
-    let review = indexer::docgen::GitReview::new(dir.path(), "docs")
+    let review = ctx::docgen::GitReview::new(dir.path(), "docs")
         .expect("Failed to create GitReview");
 
     review.create_preview_branch().unwrap();
@@ -389,7 +389,7 @@ fn test_git_review_reject_flow() {
     fs::create_dir_all(&docs_path).unwrap();
     fs::write(docs_path.join("test.md"), "# Test").unwrap();
 
-    let review = indexer::docgen::GitReview::new(dir.path(), "docs")
+    let review = ctx::docgen::GitReview::new(dir.path(), "docs")
         .expect("Failed to create GitReview");
 
     let original_branch = review.original_branch_name().to_string();
@@ -420,7 +420,7 @@ fn test_git_review_approve_flow() {
     fs::create_dir_all(&docs_path).unwrap();
     fs::write(docs_path.join("overview.md"), "# Overview\n\nProject overview.").unwrap();
 
-    let review = indexer::docgen::GitReview::new(dir.path(), "docs")
+    let review = ctx::docgen::GitReview::new(dir.path(), "docs")
         .expect("Failed to create GitReview");
 
     let original_branch = review.original_branch_name().to_string();
@@ -503,8 +503,8 @@ impl Config {
 
         // Index the codebase
         // Use loaded config to get real API keys for e2e test
-        let config = indexer::config::Config::load(None).unwrap_or_default();
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let config = ctx::config::Config::load(None).unwrap_or_default();
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), "docgen_test", true)
             .await
@@ -515,18 +515,18 @@ impl Config {
             config.clone()
         } else {
             let mut cfg = config.clone();
-            cfg.chat = Some(indexer::config::ChatConfig::default());
+            cfg.chat = Some(ctx::config::ChatConfig::default());
             cfg
         };
 
         // Create docgen engine
         let search_engine = std::sync::Arc::new(
-            indexer::search::SearchEngine::new(config_with_chat.clone())
+            ctx::search::SearchEngine::new(config_with_chat.clone())
                 .await
                 .expect("Failed to create search engine"),
         );
 
-        let mut engine = indexer::docgen::DocgenEngine::new(
+        let mut engine = ctx::docgen::DocgenEngine::new(
             config_with_chat.chat.clone().unwrap(),
             search_engine,
             "docgen_test".to_string(),
@@ -553,7 +553,7 @@ impl Config {
 
 #[test]
 fn test_section_action_variants() {
-    use indexer::docgen::SectionAction;
+    use ctx::docgen::SectionAction;
 
     assert_eq!(SectionAction::Generate, SectionAction::Generate);
     assert_eq!(SectionAction::Enhance, SectionAction::Enhance);
@@ -563,7 +563,7 @@ fn test_section_action_variants() {
 
 #[test]
 fn test_section_type_parsing() {
-    use indexer::docgen::SectionType;
+    use ctx::docgen::SectionType;
 
     assert_eq!(SectionType::parse("overview"), SectionType::Overview);
     assert_eq!(
@@ -584,7 +584,7 @@ fn test_section_type_parsing() {
 
 #[test]
 fn test_section_type_filename() {
-    use indexer::docgen::SectionType;
+    use ctx::docgen::SectionType;
 
     assert_eq!(SectionType::Overview.filename(), "overview.md");
     assert_eq!(SectionType::GettingStarted.filename(), "getting-started.md");
@@ -593,7 +593,7 @@ fn test_section_type_filename() {
 
 #[test]
 fn test_section_type_title() {
-    use indexer::docgen::SectionType;
+    use ctx::docgen::SectionType;
 
     assert_eq!(SectionType::Overview.title(), "Overview");
     assert_eq!(SectionType::GettingStarted.title(), "Getting Started");
@@ -602,13 +602,13 @@ fn test_section_type_title() {
 
 #[test]
 fn test_section_type_all_standard() {
-    let standard = indexer::docgen::SectionType::all_standard();
+    let standard = ctx::docgen::SectionType::all_standard();
 
     assert_eq!(standard.len(), 5);
-    assert!(matches!(standard[0], indexer::docgen::SectionType::Overview));
+    assert!(matches!(standard[0], ctx::docgen::SectionType::Overview));
     assert!(matches!(
         standard[1],
-        indexer::docgen::SectionType::GettingStarted
+        ctx::docgen::SectionType::GettingStarted
     ));
 }
 
@@ -638,7 +638,7 @@ fn test_generate_docs_tool_parameters() {
 
 #[test]
 fn test_docgen_result_structure() {
-    use indexer::docgen::{DocgenResult, EnhancedSection, GeneratedSection};
+    use ctx::docgen::{DocgenResult, EnhancedSection, GeneratedSection};
 
     let result = DocgenResult {
         output_path: "./docs".to_string(),
@@ -663,7 +663,7 @@ fn test_docgen_result_structure() {
 
 #[test]
 fn test_docgen_result_serialization() {
-    use indexer::docgen::{DocgenResult, GeneratedSection};
+    use ctx::docgen::{DocgenResult, GeneratedSection};
 
     let result = DocgenResult {
         output_path: "./docs".to_string(),
@@ -704,12 +704,12 @@ fn test_mcp_generate_docs_integration() {
         .unwrap();
 
         // Index - use loaded config to get real API keys for e2e test
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         if config.chat.is_none() {
-            config.chat = Some(indexer::config::ChatConfig::default());
+            config.chat = Some(ctx::config::ChatConfig::default());
         }
 
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), "mcp_docgen_test", true)
             .await
@@ -717,12 +717,12 @@ fn test_mcp_generate_docs_integration() {
 
         // Create search engine and docgen engine
         let search_engine = std::sync::Arc::new(
-            indexer::search::SearchEngine::new(config.clone())
+            ctx::search::SearchEngine::new(config.clone())
                 .await
                 .expect("Failed to create search engine"),
         );
 
-        let mut engine = indexer::docgen::DocgenEngine::new(
+        let mut engine = ctx::docgen::DocgenEngine::new(
             config.chat.unwrap(),
             search_engine,
             "mcp_docgen_test".to_string(),

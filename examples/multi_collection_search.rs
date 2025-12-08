@@ -18,8 +18,8 @@
 //! cargo run --example multi_collection_search
 //! ```
 
-use indexer::config::Config;
-use indexer::search::SearchEngine;
+use ctx::config::Config;
+use ctx::search::SearchEngine;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

@@ -10,7 +10,7 @@
 //! Run with: cargo run --example web_search
 
 use anyhow::Result;
-use indexer::web::{Crawl4AIClient, SearXNGClient, WebSessionConfig};
+use ctx::web::{Crawl4AIClient, SearXNGClient, WebSessionConfig};
 
 #[tokio::main]
 async fn main() -> Result<()> {

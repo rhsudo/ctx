@@ -99,8 +99,8 @@ fn test_file_discovery_finds_code_files() {
     let temp_dir = create_test_project();
 
     // Use the indexer's file discovery
-    let config = indexer::config::IndexingConfig::default();
-    let discovery = indexer::indexer::FileDiscovery::new(config);
+    let config = ctx::config::IndexingConfig::default();
+    let discovery = ctx::indexer::FileDiscovery::new(config);
 
     let files = discovery.discover(temp_dir.path()).expect("Discovery failed");
 
@@ -121,8 +121,8 @@ fn test_file_discovery_finds_code_files() {
 fn test_file_discovery_ignores_node_modules() {
     let temp_dir = create_test_project();
 
-    let config = indexer::config::IndexingConfig::default();
-    let discovery = indexer::indexer::FileDiscovery::new(config);
+    let config = ctx::config::IndexingConfig::default();
+    let discovery = ctx::indexer::FileDiscovery::new(config);
 
     let files = discovery.discover(temp_dir.path()).expect("Discovery failed");
 
@@ -142,10 +142,10 @@ fn test_file_discovery_with_custom_patterns() {
     let temp_dir = create_test_project();
 
     // Only look for Rust files
-    let mut config = indexer::config::IndexingConfig::default();
+    let mut config = ctx::config::IndexingConfig::default();
     config.file_patterns = vec!["*.rs".to_string()];
 
-    let discovery = indexer::indexer::FileDiscovery::new(config);
+    let discovery = ctx::indexer::FileDiscovery::new(config);
     let files = discovery.discover(temp_dir.path()).expect("Discovery failed");
 
     // Should only find .rs files
@@ -157,7 +157,7 @@ fn test_file_discovery_with_custom_patterns() {
 
 #[test]
 fn test_config_default_values() {
-    let config = indexer::config::Config::default();
+    let config = ctx::config::Config::default();
 
     assert_eq!(config.indexing.chunk_size, 4000);
     assert_eq!(config.indexing.chunk_overlap, 512);
@@ -188,7 +188,7 @@ transport = "sse"
 sse_port = 9090
 "#;
 
-    let config: indexer::config::Config =
+    let config: ctx::config::Config =
         toml::from_str(toml_content).expect("Failed to parse TOML");
 
     assert_eq!(config.indexing.chunk_size, 500);
@@ -223,7 +223,7 @@ model = "text-embedding-ada-002"
     .expect("Failed to write config");
 
     let config =
-        indexer::config::Config::load(Some(&config_path)).expect("Failed to load config");
+        ctx::config::Config::load(Some(&config_path)).expect("Failed to load config");
 
     assert_eq!(config.indexing.chunk_size, 2000);
     assert_eq!(config.embedding.model, "text-embedding-ada-002");
@@ -233,7 +233,7 @@ model = "text-embedding-ada-002"
 
 #[test]
 fn test_chunk_metadata_serialization() {
-    let metadata = indexer::indexer::ChunkMetadata {
+    let metadata = ctx::indexer::ChunkMetadata {
         file_path: "/path/to/file.rs".to_string(),
         content: "fn main() {}".to_string(),
         start_line: 1,
@@ -245,7 +245,7 @@ fn test_chunk_metadata_serialization() {
     };
 
     let json = serde_json::to_string(&metadata).expect("Failed to serialize");
-    let deserialized: indexer::indexer::ChunkMetadata =
+    let deserialized: ctx::indexer::ChunkMetadata =
         serde_json::from_str(&json).expect("Failed to deserialize");
 
     assert_eq!(deserialized.file_path, metadata.file_path);
@@ -267,9 +267,9 @@ fn test_full_indexing_pipeline() {
     rt.block_on(async {
         let temp_dir = create_test_project();
 
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = false;
-        let pipeline = indexer::indexer::IndexingPipeline::new(config);
+        let pipeline = ctx::indexer::IndexingPipeline::new(config);
 
         let summary = pipeline
             .index(temp_dir.path(), "test_index", true)
@@ -296,18 +296,18 @@ fn test_search_after_indexing() {
 
     rt.block_on(async {
         let temp_dir = create_test_project();
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = false;
 
         // First index
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
         pipeline
             .index(temp_dir.path(), "search_test", true)
             .await
             .expect("Indexing failed");
 
         // Then search
-        let search_engine = indexer::search::SearchEngine::new(config)
+        let search_engine = ctx::search::SearchEngine::new(config)
             .await
             .expect("Failed to create search engine");
 
@@ -339,9 +339,9 @@ fn test_incremental_indexing() {
 
     rt.block_on(async {
         let temp_dir = create_test_project();
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
         config.indexing.advanced.sparse_embeddings = false;
-        let pipeline = indexer::indexer::IndexingPipeline::new(config.clone());
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
 
         // Initial full index
         let summary = pipeline
@@ -393,9 +393,9 @@ fn do_something_new() {
 
 #[test]
 fn test_watcher_pattern_filtering() {
-    use indexer::indexer::FileWatcher;
+    use ctx::indexer::FileWatcher;
 
-    let config = indexer::config::IndexingConfig {
+    let config = ctx::config::IndexingConfig {
         file_patterns: vec!["*.rs".to_string(), "*.py".to_string()],
         ignore_patterns: vec!["target/".to_string(), "*.lock".to_string()],
         ..Default::default()

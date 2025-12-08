@@ -1,4 +1,4 @@
-use indexer::config::{Config, EmbeddingConfig, InitOptions, RerankConfig, RerankProvider, RerankWorkflow, RerankWorkflowConfig};
+use ctx::config::{Config, EmbeddingConfig, InitOptions, RerankConfig, RerankProvider, RerankWorkflow, RerankWorkflowConfig};
 use tempfile::tempdir;
 
 #[test]

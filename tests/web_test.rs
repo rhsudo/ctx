@@ -1,6 +1,6 @@
 //! Tests for web search and research functionality
 
-use indexer::web::{
+use ctx::web::{
     CrawledPage, ResearchReport, ResearchSection, WebSearchAnswer, WebSearchResult,
     WebSession, WebSessionConfig, WebSource,
     Crawl4AIClient, SearXNGClient,

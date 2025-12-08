@@ -12,7 +12,7 @@ pub enum PipelineType {
 }
 
 #[derive(Parser)]
-#[command(name = "indexer")]
+#[command(name = "ctx")]
 #[command(about = "A codebase indexing tool with MCP server for LLM integration")]
 #[command(version)]
 pub struct Cli {
@@ -194,7 +194,7 @@ pub enum Commands {
         qdrant_url: Option<String>,
 
         /// Qdrant collection prefix
-        #[arg(long, default_value = "indexer")]
+        #[arg(long, default_value = "ctx")]
         qdrant_collection_prefix: Option<String>,
 
         /// Chat API base URL
@@ -213,7 +213,7 @@ pub enum Commands {
         #[arg(short, long)]
         quiet: bool,
 
-        /// Output path for configuration file (defaults to ~/.indexer.toml)
+        /// Output path for configuration file (defaults to ~/.ctx.toml)
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
@@ -274,7 +274,7 @@ pub enum Commands {
         #[arg(short, long)]
         file: Option<PathBuf>,
 
-        /// Read error/stack trace from stdin (e.g., `cargo build 2>&1 | indexer debug --stdin`)
+        /// Read error/stack trace from stdin (e.g., `cargo build 2>&1 | ctx debug --stdin`)
         #[arg(long)]
         stdin: bool,
 
@@ -336,7 +336,7 @@ pub enum Commands {
         #[arg(required_unless_present = "stdin")]
         path: Option<PathBuf>,
 
-        /// Read log content from stdin (e.g., `cat logs.txt | indexer analyze --stdin`)
+        /// Read log content from stdin (e.g., `cat logs.txt | ctx analyze --stdin`)
         #[arg(long)]
         stdin: bool,
 

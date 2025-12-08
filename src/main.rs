@@ -2,16 +2,16 @@ use anyhow::Result;
 use clap::Parser;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use indexer::cli::{Cli, Commands, ConfigAction, DocsAction, PipelineType, SessionAction};
-use indexer::config::{home_config_path, Config, InitOptions};
-use indexer::debug::DebugEngine;
-use indexer::docs::{DocsCrawler, DocsIndexingPipeline, DocsSearchEngine, DocsSummarizer, format_docs_results};
-use indexer::eval::{EvalSample, EvalSet, RagasEvaluator};
-use indexer::indexer::{FileWatcher, IndexingPipeline, SwiftidePipeline, WatchEvent};
-use indexer::logs::LogAnalysisEngine;
-use indexer::mcp::McpServer;
-use indexer::search::{format_results, ReasoningPipeline, SearchEngine};
-use indexer::symbols::{SymbolIndex, SymbolKind, SymbolQuery};
+use ctx::cli::{Cli, Commands, ConfigAction, DocsAction, PipelineType, SessionAction};
+use ctx::config::{home_config_path, Config, InitOptions};
+use ctx::debug::DebugEngine;
+use ctx::docs::{DocsCrawler, DocsIndexingPipeline, DocsSearchEngine, DocsSummarizer, format_docs_results};
+use ctx::eval::{EvalSample, EvalSet, RagasEvaluator};
+use ctx::indexer::{FileWatcher, IndexingPipeline, SwiftidePipeline, WatchEvent};
+use ctx::logs::LogAnalysisEngine;
+use ctx::mcp::McpServer;
+use ctx::search::{format_results, ReasoningPipeline, SearchEngine};
+use ctx::symbols::{SymbolIndex, SymbolKind, SymbolQuery};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -153,7 +153,7 @@ async fn main() -> Result<()> {
             };
 
             // Build search filter from CLI options
-            let filter = indexer::search::SearchFilter {
+            let filter = ctx::search::SearchFilter {
                 content_types,
                 exclude_content_types,
                 languages,
@@ -161,12 +161,12 @@ async fn main() -> Result<()> {
                 exclude_patterns,
             };
 
-            let context = indexer::search::QueryContext::for_code_search();
+            let context = ctx::search::QueryContext::for_code_search();
 
             let results = if hybrid && config.probe.enabled {
                 // Use hybrid search combining semantic + lexical via probe
                 let root_path = std::env::current_dir()?;
-                let hybrid_engine = indexer::search::HybridSearch::with_rrf_k(&root_path, config.probe.rrf_k);
+                let hybrid_engine = ctx::search::HybridSearch::with_rrf_k(&root_path, config.probe.rrf_k);
 
                 if hybrid_engine.is_lexical_available() {
                     hybrid_engine.hybrid_search(
@@ -191,7 +191,7 @@ async fn main() -> Result<()> {
 
             // Generate file groups if requested
             let file_groups = if group_by_file {
-                Some(indexer::search::group_results_by_file(&results))
+                Some(ctx::search::group_results_by_file(&results))
             } else {
                 None
             };
@@ -200,7 +200,7 @@ async fn main() -> Result<()> {
             if synthesize && !json {
                 // Streaming mode: output directly to terminal and skip results
                 if let Some(ref chat_config) = config.chat {
-                    match indexer::search::ResultSynthesizer::new(chat_config) {
+                    match ctx::search::ResultSynthesizer::new(chat_config) {
                         Ok(synthesizer) => {
                             if let Err(e) = synthesizer.synthesize_streaming(&query, None, &results).await {
                                 tracing::warn!("Synthesis failed: {}", e);
@@ -219,7 +219,7 @@ async fn main() -> Result<()> {
             // Generate synthesis for JSON output
             let synthesis = if synthesize && json {
                 if let Some(ref chat_config) = config.chat {
-                    match indexer::search::ResultSynthesizer::new(chat_config) {
+                    match ctx::search::ResultSynthesizer::new(chat_config) {
                         Ok(synthesizer) => {
                             match synthesizer.synthesize(&query, None, &results).await {
                                 Ok(s) => Some(s),
@@ -455,12 +455,12 @@ async fn main() -> Result<()> {
             quiet,
             output,
         } => {
-            // Determine output path (default to ~/.indexer.toml)
+            // Determine output path (default to ~/.ctx.toml)
             let output_path = output.unwrap_or_else(|| {
-                home_config_path().unwrap_or_else(|| PathBuf::from("indexer.toml"))
+                home_config_path().unwrap_or_else(|| PathBuf::from("ctx.toml"))
             });
 
-            println!("🚀 Initializing indexer configuration\n");
+            println!("🚀 Initializing ctx configuration\n");
             println!("   Config will be saved to: {}\n", output_path.display());
 
             // Start with defaults or existing config at output path
@@ -633,7 +633,7 @@ async fn main() -> Result<()> {
                 let (results, aggregate) = evaluator.evaluate_batch(&samples_with_answers).await
                     .map(|results| {
                         let n = results.len() as f64;
-                        let aggregate = indexer::eval::EvalMetrics {
+                        let aggregate = ctx::eval::EvalMetrics {
                             context_relevance: results.iter().map(|r| r.metrics.context_relevance).sum::<f64>() / n,
                             faithfulness: results.iter().map(|r| r.metrics.faithfulness).sum::<f64>() / n,
                             answer_relevance: results.iter().map(|r| r.metrics.answer_relevance).sum::<f64>() / n,
@@ -925,7 +925,7 @@ async fn main() -> Result<()> {
             }
 
             // Check web services health
-            let web_engine = indexer::web::WebSearchEngine::new(config.clone())?;
+            let web_engine = ctx::web::WebSearchEngine::new(config.clone())?;
             let (searxng_ok, crawl4ai_ok) = web_engine.health_check().await?;
 
             if !searxng_ok {
@@ -953,13 +953,13 @@ async fn main() -> Result<()> {
             // Create search engine if we need to include code index
             let web_engine = if include_code {
                 let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
-                indexer::web::WebSearchEngine::with_search_engine(config.clone(), search_engine)?
+                ctx::web::WebSearchEngine::with_search_engine(config.clone(), search_engine)?
             } else {
-                indexer::web::WebSearchEngine::new(config.clone())?
+                ctx::web::WebSearchEngine::new(config.clone())?
             };
 
             // Progress callback for verbose feedback
-            let progress_cb: Option<indexer::web::ProgressCallback> = if !json {
+            let progress_cb: Option<ctx::web::ProgressCallback> = if !json {
                 Some(Box::new(|msg: &str| {
                     eprintln!("{}", msg);
                 }))
@@ -1034,7 +1034,7 @@ async fn main() -> Result<()> {
             }
 
             // Check web services health
-            let temp_engine = indexer::web::WebSearchEngine::new(config.clone())?;
+            let temp_engine = ctx::web::WebSearchEngine::new(config.clone())?;
             let (searxng_ok, crawl4ai_ok) = temp_engine.health_check().await?;
 
             if !searxng_ok {
@@ -1061,9 +1061,9 @@ async fn main() -> Result<()> {
             // Create research engine
             let research_engine = if include_code {
                 let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
-                indexer::web::ResearchEngine::with_search_engine(config.clone(), search_engine)?
+                ctx::web::ResearchEngine::with_search_engine(config.clone(), search_engine)?
             } else {
-                indexer::web::ResearchEngine::new(config.clone())?
+                ctx::web::ResearchEngine::new(config.clone())?
             };
 
             let manager = research_engine.create_session_manager();
@@ -1145,8 +1145,8 @@ async fn main() -> Result<()> {
 
                     // Progress callback
                     let progress_json = json;
-                    let progress_callback: Option<indexer::docs::ProgressCallback> = if !json {
-                        Some(Box::new(move |progress: &indexer::docs::CrawlProgress| {
+                    let progress_callback: Option<ctx::docs::ProgressCallback> = if !json {
+                        Some(Box::new(move |progress: &ctx::docs::CrawlProgress| {
                             if !progress_json {
                                 eprint!(
                                     "\r   Progress: {}/{} ({} failed) - {}",
@@ -1342,7 +1342,7 @@ async fn main() -> Result<()> {
             verbose,
             autoaccept,
         } => {
-            use indexer::docgen::{DocgenEngine, GitReview, GitStatus};
+            use ctx::docgen::{DocgenEngine, GitReview, GitStatus};
 
             if !config.is_chat_configured() {
                 anyhow::bail!(
@@ -1575,13 +1575,13 @@ async fn main() -> Result<()> {
                 eprintln!("🔍 Finding callers of '{}' (depth: {})...\n", name, depth);
             }
 
-            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let store = ctx::symbols::SymbolStore::new(config.clone(), &index_name).await?;
             let call_graph = store.get_callers(&name, depth).await?;
 
             if json {
                 println!("{}", serde_json::to_string_pretty(&call_graph)?);
             } else {
-                print_call_graph(&call_graph, indexer::symbols::CallDirection::Callers);
+                print_call_graph(&call_graph, ctx::symbols::CallDirection::Callers);
             }
         }
 
@@ -1615,13 +1615,13 @@ async fn main() -> Result<()> {
                 eprintln!("🔍 Finding callees of '{}' (depth: {})...\n", name, depth);
             }
 
-            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let store = ctx::symbols::SymbolStore::new(config.clone(), &index_name).await?;
             let call_graph = store.get_callees(&name, depth).await?;
 
             if json {
                 println!("{}", serde_json::to_string_pretty(&call_graph)?);
             } else {
-                print_call_graph(&call_graph, indexer::symbols::CallDirection::Callees);
+                print_call_graph(&call_graph, ctx::symbols::CallDirection::Callees);
             }
         }
 
@@ -1655,7 +1655,7 @@ async fn main() -> Result<()> {
                 eprintln!("🔍 Finding references to '{}'...\n", name);
             }
 
-            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let store = ctx::symbols::SymbolStore::new(config.clone(), &index_name).await?;
             let references = store.find_references_to(&name, limit).await?;
 
             if json {
@@ -1696,7 +1696,7 @@ async fn main() -> Result<()> {
                 eprintln!("🔍 Finding definition of '{}'...\n", name);
             }
 
-            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let store = ctx::symbols::SymbolStore::new(config.clone(), &index_name).await?;
             let definition = store.find_definition(&name).await?;
 
             if json {
@@ -1738,7 +1738,7 @@ async fn main() -> Result<()> {
                 eprintln!("🔍 Finding implementations of '{}'...\n", name);
             }
 
-            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let store = ctx::symbols::SymbolStore::new(config.clone(), &index_name).await?;
             let implementations = store.find_implementations(&name, limit).await?;
 
             if json {
@@ -1780,7 +1780,7 @@ async fn main() -> Result<()> {
                 eprintln!("🔍 Analyzing impact of changes to '{}' (depth: {})...\n", name, depth);
             }
 
-            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let store = ctx::symbols::SymbolStore::new(config.clone(), &index_name).await?;
             let impact = store.impact_analysis(&name, depth).await?;
 
             if json {
@@ -1796,7 +1796,7 @@ async fn main() -> Result<()> {
             files_only,
             json,
         } => {
-            use indexer::git::GitRepo;
+            use ctx::git::GitRepo;
 
             let current_dir = std::env::current_dir()?;
 
@@ -1830,7 +1830,7 @@ async fn main() -> Result<()> {
                         .unwrap_or_else(|| "default".to_string())
                 });
 
-                let impact = indexer::git::analyze_diff_impact(&config, &index_name, &diff).await?;
+                let impact = ctx::git::analyze_diff_impact(&config, &index_name, &diff).await?;
 
                 if json {
                     println!("{}", serde_json::to_string_pretty(&serde_json::json!({
@@ -1852,7 +1852,7 @@ async fn main() -> Result<()> {
             limit,
             json,
         } => {
-            use indexer::git::GitRepo;
+            use ctx::git::GitRepo;
 
             let current_dir = std::env::current_dir()?;
 
@@ -1919,7 +1919,7 @@ async fn main() -> Result<()> {
             transitive: _,
             json,
         } => {
-            use indexer::git::GitRepo;
+            use ctx::git::GitRepo;
 
             let current_dir = std::env::current_dir()?;
 
@@ -1954,7 +1954,7 @@ async fn main() -> Result<()> {
                 eprintln!("🔍 Analyzing impact of changes to '{}'...\n", normalized_path);
             }
 
-            let impact = indexer::git::analyze_file_impact(&config, &index_name, &normalized_path).await?;
+            let impact = ctx::git::analyze_file_impact(&config, &index_name, &normalized_path).await?;
 
             if json {
                 println!("{}", serde_json::to_string_pretty(&impact)?);
@@ -1982,7 +1982,7 @@ async fn main() -> Result<()> {
                 eprintln!("🔍 Searching for type implementations matching '{}'...\n", pattern);
             }
 
-            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let store = ctx::symbols::SymbolStore::new(config.clone(), &index_name).await?;
             let results = store.find_type_implementations(&pattern, limit).await?;
 
             if json {
@@ -2012,13 +2012,13 @@ async fn main() -> Result<()> {
             });
 
             let direction = if subtypes && supertypes {
-                indexer::symbols::TypeHierarchyDirection::Both
+                ctx::symbols::TypeHierarchyDirection::Both
             } else if subtypes {
-                indexer::symbols::TypeHierarchyDirection::Subtypes
+                ctx::symbols::TypeHierarchyDirection::Subtypes
             } else if supertypes {
-                indexer::symbols::TypeHierarchyDirection::Supertypes
+                ctx::symbols::TypeHierarchyDirection::Supertypes
             } else {
-                indexer::symbols::TypeHierarchyDirection::Both
+                ctx::symbols::TypeHierarchyDirection::Both
             };
 
             if !json {
@@ -2030,7 +2030,7 @@ async fn main() -> Result<()> {
                 );
             }
 
-            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let store = ctx::symbols::SymbolStore::new(config.clone(), &index_name).await?;
             let hierarchy = store.get_type_hierarchy(&name, direction, depth).await?;
 
             if json {
@@ -2059,7 +2059,7 @@ async fn main() -> Result<()> {
                 eprintln!("🔍 Finding instantiations of generic type '{}'...\n", name);
             }
 
-            let store = indexer::symbols::SymbolStore::new(config.clone(), &index_name).await?;
+            let store = ctx::symbols::SymbolStore::new(config.clone(), &index_name).await?;
             let instantiations = store.find_generic_instantiations(&name, limit).await?;
 
             if json {
@@ -2072,7 +2072,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Session { action } => {
-            use indexer::mcp::{SessionManager, SessionAction as MpcSessionAction};
+            use ctx::mcp::{SessionManager, SessionAction as MpcSessionAction};
 
             // Create session manager with optional file persistence for CLI
             let session_manager = if let Some(ref persistence_dir) = config.sessions.persistence_dir {
@@ -2082,10 +2082,10 @@ async fn main() -> Result<()> {
                     persistence_dir,
                 )
             } else {
-                // Default to ~/.indexer/sessions for CLI if not configured
+                // Default to ~/.ctx/sessions for CLI if not configured
                 let default_dir = std::env::var("HOME")
                     .ok()
-                    .map(|h| format!("{}/.indexer/sessions", h));
+                    .map(|h| format!("{}/.ctx/sessions", h));
 
                 if let Some(dir) = default_dir {
                     SessionManager::with_persistence(
@@ -2176,7 +2176,7 @@ async fn main() -> Result<()> {
 }
 
 /// Print debug analysis summary without the main text (for streaming mode)
-fn print_debug_summary(analysis: &indexer::debug::DebugAnalysis) {
+fn print_debug_summary(analysis: &ctx::debug::DebugAnalysis) {
     use colored::Colorize;
 
     // Parsed error info
@@ -2249,7 +2249,7 @@ fn print_debug_summary(analysis: &indexer::debug::DebugAnalysis) {
 }
 
 /// Print log analysis summary info after streaming (without the analysis text)
-fn print_log_summary(analysis: &indexer::logs::LogAnalysis) {
+fn print_log_summary(analysis: &ctx::logs::LogAnalysis) {
     use colored::Colorize;
 
     // Timeline
@@ -2261,8 +2261,8 @@ fn print_log_summary(analysis: &indexer::logs::LogAnalysis) {
                 .unwrap_or_else(|| "??:??:??".to_string());
 
             let level_color = match event.level {
-                indexer::logs::LogLevel::Error | indexer::logs::LogLevel::Fatal => "red",
-                indexer::logs::LogLevel::Warn => "yellow",
+                ctx::logs::LogLevel::Error | ctx::logs::LogLevel::Fatal => "red",
+                ctx::logs::LogLevel::Warn => "yellow",
                 _ => "white",
             };
 
@@ -2369,7 +2369,7 @@ fn print_log_summary(analysis: &indexer::logs::LogAnalysis) {
 }
 
 /// Print evaluation results in a human-readable format
-fn print_eval_results(results: &[indexer::eval::EvalResult], aggregate: &indexer::eval::EvalMetrics) {
+fn print_eval_results(results: &[ctx::eval::EvalResult], aggregate: &ctx::eval::EvalMetrics) {
     use colored::Colorize;
 
     println!("{}", "═".repeat(60).bright_blue());
@@ -2397,7 +2397,7 @@ fn print_eval_results(results: &[indexer::eval::EvalResult], aggregate: &indexer
 }
 
 /// Print reasoning context (sources, sub-questions, HyDE info) without the answer
-fn print_reasoning_context(answer: &indexer::search::ReasoningAnswer) {
+fn print_reasoning_context(answer: &ctx::search::ReasoningAnswer) {
     use colored::Colorize;
 
     // Sub-questions (if any)
@@ -2471,7 +2471,7 @@ fn validate_rerank_config(config: &Config) {
             );
 
             // Check if provider is explicitly disabled
-            if config.embedding.rerank.provider == indexer::config::RerankProvider::Disabled {
+            if config.embedding.rerank.provider == ctx::config::RerankProvider::Disabled {
                 tracing::warn!(
                     "Reranking is enabled but provider is set to 'disabled'. \
                      Set provider to 'auto', 'openai-compatible', or 'native' to enable."
@@ -2511,13 +2511,13 @@ async fn check_symbol_index(config: &Config, index_name: &str, json: bool) -> Re
         if !json {
             eprintln!(
                 "⚠️  Symbol features are disabled in configuration.\n\
-                 To enable, set [symbols].enabled = true in indexer.toml"
+                 To enable, set [symbols].enabled = true in ctx.toml"
             );
         }
         return Ok(false);
     }
 
-    let store = indexer::symbols::SymbolStore::new(config.clone(), index_name).await?;
+    let store = ctx::symbols::SymbolStore::new(config.clone(), index_name).await?;
     let exists = store.collection_exists().await?;
 
     if !exists && !json {
@@ -2534,7 +2534,7 @@ async fn check_symbol_index(config: &Config, index_name: &str, json: bool) -> Re
 }
 
 /// Print web search answer in a human-readable format
-fn print_web_search_answer(answer: &indexer::web::WebSearchAnswer) {
+fn print_web_search_answer(answer: &ctx::web::WebSearchAnswer) {
     use colored::Colorize;
 
     println!("{}", "═".repeat(60).bright_blue());
@@ -2551,7 +2551,7 @@ fn print_web_search_answer(answer: &indexer::web::WebSearchAnswer) {
 }
 
 /// Print web search sources (used for streaming mode)
-fn print_web_search_sources(answer: &indexer::web::WebSearchAnswer) {
+fn print_web_search_sources(answer: &ctx::web::WebSearchAnswer) {
     use colored::Colorize;
 
     // Web sources
@@ -2581,7 +2581,7 @@ fn print_web_search_sources(answer: &indexer::web::WebSearchAnswer) {
 }
 
 /// Format web search answer as markdown
-fn format_web_search_markdown(answer: &indexer::web::WebSearchAnswer, query: &str) -> String {
+fn format_web_search_markdown(answer: &ctx::web::WebSearchAnswer, query: &str) -> String {
     let mut output = String::new();
 
     output.push_str(&format!("# Web Search: {}\n\n", query));
@@ -2609,7 +2609,7 @@ fn format_web_search_markdown(answer: &indexer::web::WebSearchAnswer, query: &st
 }
 
 /// Print research report in a human-readable format
-fn print_research_report(report: &indexer::web::ResearchReport) {
+fn print_research_report(report: &ctx::web::ResearchReport) {
     use colored::Colorize;
 
     println!("{}", "═".repeat(60).bright_blue());
@@ -2670,7 +2670,7 @@ fn print_research_report(report: &indexer::web::ResearchReport) {
 }
 
 /// Format research report as markdown
-fn format_research_markdown(report: &indexer::web::ResearchReport) -> String {
+fn format_research_markdown(report: &ctx::web::ResearchReport) -> String {
     let mut output = String::new();
 
     output.push_str(&format!("# Research Report: {}\n\n", report.topic));
@@ -2721,7 +2721,7 @@ fn extract_domain_name(url: &str) -> String {
 
 /// Print documentation summary in a human-readable format
 /// Print docs summary metadata after streaming (without the overview text)
-fn print_docs_summary_meta(summary: &indexer::docs::DocsSummary) {
+fn print_docs_summary_meta(summary: &ctx::docs::DocsSummary) {
     use colored::Colorize;
 
     // Table of Contents
@@ -2775,7 +2775,7 @@ fn parse_symbol_kind(kind: &str) -> Option<SymbolKind> {
 }
 
 /// Print symbol search results in a human-readable format
-fn print_symbol_results(results: &[indexer::symbols::SymbolSearchResult]) {
+fn print_symbol_results(results: &[ctx::symbols::SymbolSearchResult]) {
     use colored::Colorize;
 
     for result in results {
@@ -2808,13 +2808,13 @@ fn print_symbol_results(results: &[indexer::symbols::SymbolSearchResult]) {
 }
 
 /// Print call graph in a tree format
-fn print_call_graph(node: &indexer::symbols::CallGraphNode, direction: indexer::symbols::CallDirection) {
+fn print_call_graph(node: &ctx::symbols::CallGraphNode, direction: ctx::symbols::CallDirection) {
     use colored::Colorize;
 
     let direction_label = match direction {
-        indexer::symbols::CallDirection::Callers => "callers",
-        indexer::symbols::CallDirection::Callees => "callees",
-        indexer::symbols::CallDirection::Both => "call graph",
+        ctx::symbols::CallDirection::Callers => "callers",
+        ctx::symbols::CallDirection::Callees => "callees",
+        ctx::symbols::CallDirection::Both => "call graph",
     };
 
     println!("{} of {}:", direction_label.bold(), node.name.cyan().bold());
@@ -2839,7 +2839,7 @@ fn print_call_graph(node: &indexer::symbols::CallGraphNode, direction: indexer::
     }
 }
 
-fn print_call_graph_tree(nodes: &[indexer::symbols::CallGraphNode], prefix: &str, _is_last_set: bool) {
+fn print_call_graph_tree(nodes: &[ctx::symbols::CallGraphNode], prefix: &str, _is_last_set: bool) {
     use colored::Colorize;
 
     for (i, node) in nodes.iter().enumerate() {
@@ -2871,7 +2871,7 @@ fn print_call_graph_tree(nodes: &[indexer::symbols::CallGraphNode], prefix: &str
 }
 
 /// Print references to a symbol
-fn print_references(references: &[indexer::symbols::Symbol], symbol_name: &str) {
+fn print_references(references: &[ctx::symbols::Symbol], symbol_name: &str) {
     use colored::Colorize;
 
     println!("{} references to {}:\n", references.len(), symbol_name.cyan().bold());
@@ -2892,7 +2892,7 @@ fn print_references(references: &[indexer::symbols::Symbol], symbol_name: &str) 
 }
 
 /// Print a symbol definition
-fn print_definition(symbol: &indexer::symbols::Symbol) {
+fn print_definition(symbol: &ctx::symbols::Symbol) {
     use colored::Colorize;
 
     println!("{}", "Definition found:".bold());
@@ -2917,7 +2917,7 @@ fn print_definition(symbol: &indexer::symbols::Symbol) {
 }
 
 /// Print implementations of a trait/interface
-fn print_implementations(implementations: &[indexer::symbols::Symbol], trait_name: &str) {
+fn print_implementations(implementations: &[ctx::symbols::Symbol], trait_name: &str) {
     use colored::Colorize;
 
     println!("{} implementations of {}:\n", implementations.len(), trait_name.cyan().bold());
@@ -2938,7 +2938,7 @@ fn print_implementations(implementations: &[indexer::symbols::Symbol], trait_nam
 }
 
 /// Print impact analysis results
-fn print_impact_analysis(impact: &indexer::symbols::ImpactAnalysisResult) {
+fn print_impact_analysis(impact: &ctx::symbols::ImpactAnalysisResult) {
     use colored::Colorize;
 
     println!("{}", "═".repeat(60).bright_blue());
@@ -2997,7 +2997,7 @@ fn print_impact_analysis(impact: &indexer::symbols::ImpactAnalysisResult) {
 }
 
 /// Print diff analysis results
-fn print_diff_analysis(diff: &indexer::git::DiffAnalysis) {
+fn print_diff_analysis(diff: &ctx::git::DiffAnalysis) {
     use colored::Colorize;
 
     println!("{}", "═".repeat(60).bright_blue());
@@ -3023,11 +3023,11 @@ fn print_diff_analysis(diff: &indexer::git::DiffAnalysis) {
     println!("{}", "Changed Files".bold().underline());
     for file in &diff.changed_files {
         let change_indicator = match file.change_type {
-            indexer::git::ChangeType::Added => "+".green(),
-            indexer::git::ChangeType::Deleted => "-".red(),
-            indexer::git::ChangeType::Modified => "M".yellow(),
-            indexer::git::ChangeType::Renamed => "R".cyan(),
-            indexer::git::ChangeType::Copied => "C".cyan(),
+            ctx::git::ChangeType::Added => "+".green(),
+            ctx::git::ChangeType::Deleted => "-".red(),
+            ctx::git::ChangeType::Modified => "M".yellow(),
+            ctx::git::ChangeType::Renamed => "R".cyan(),
+            ctx::git::ChangeType::Copied => "C".cyan(),
         };
         println!(
             "  {} {} (+{} -{})",
@@ -3040,7 +3040,7 @@ fn print_diff_analysis(diff: &indexer::git::DiffAnalysis) {
 }
 
 /// Print file impact analysis results
-fn print_file_impact_analysis(impact: &indexer::git::FileImpactAnalysis) {
+fn print_file_impact_analysis(impact: &ctx::git::FileImpactAnalysis) {
     use colored::Colorize;
 
     println!("{}", "═".repeat(60).bright_blue());
@@ -3048,10 +3048,10 @@ fn print_file_impact_analysis(impact: &indexer::git::FileImpactAnalysis) {
     println!("{}", "═".repeat(60).bright_blue());
 
     let risk_color = match impact.risk_level {
-        indexer::git::RiskLevel::Low => "green",
-        indexer::git::RiskLevel::Medium => "yellow",
-        indexer::git::RiskLevel::High => "red",
-        indexer::git::RiskLevel::Critical => "bright_red",
+        ctx::git::RiskLevel::Low => "green",
+        ctx::git::RiskLevel::Medium => "yellow",
+        ctx::git::RiskLevel::High => "red",
+        ctx::git::RiskLevel::Critical => "bright_red",
     };
 
     println!(
@@ -3098,7 +3098,7 @@ fn print_file_impact_analysis(impact: &indexer::git::FileImpactAnalysis) {
 }
 
 /// Print blame search results
-fn print_blame_search_results(results: &[(String, indexer::git::BlameEntry)], query: &str) {
+fn print_blame_search_results(results: &[(String, ctx::git::BlameEntry)], query: &str) {
     use colored::Colorize;
 
     println!("{}", "═".repeat(60).bright_blue());
@@ -3137,7 +3137,7 @@ fn print_blame_search_results(results: &[(String, indexer::git::BlameEntry)], qu
 }
 
 /// Print single file impact
-fn print_file_impact(impact: &indexer::git::FileImpact) {
+fn print_file_impact(impact: &ctx::git::FileImpact) {
     use colored::Colorize;
 
     println!("{}", "═".repeat(60).bright_blue());
@@ -3193,7 +3193,7 @@ fn print_file_impact(impact: &indexer::git::FileImpact) {
 }
 
 /// Print type implementations (e.g., "impl Trait for Type")
-fn print_type_implementations(implementations: &[indexer::symbols::Symbol], pattern: &str) {
+fn print_type_implementations(implementations: &[ctx::symbols::Symbol], pattern: &str) {
     use colored::Colorize;
 
     println!("{}", "═".repeat(60).bright_blue());
@@ -3221,7 +3221,7 @@ fn print_type_implementations(implementations: &[indexer::symbols::Symbol], patt
 }
 
 /// Print type hierarchy tree
-fn print_type_hierarchy(node: &indexer::symbols::TypeHierarchyNode) {
+fn print_type_hierarchy(node: &ctx::symbols::TypeHierarchyNode) {
     use colored::Colorize;
 
     println!("{}", "═".repeat(60).bright_blue());
@@ -3255,7 +3255,7 @@ fn print_type_hierarchy(node: &indexer::symbols::TypeHierarchyNode) {
 }
 
 fn print_type_hierarchy_tree(
-    nodes: &[indexer::symbols::TypeHierarchyNode],
+    nodes: &[ctx::symbols::TypeHierarchyNode],
     prefix: &str,
     _is_last_set: bool,
 ) {
@@ -3295,7 +3295,7 @@ fn print_type_hierarchy_tree(
 
 /// Print generic type instantiations
 fn print_generic_instantiations(
-    instantiations: &[indexer::symbols::GenericInstantiation],
+    instantiations: &[ctx::symbols::GenericInstantiation],
     generic_name: &str,
 ) {
     use colored::Colorize;
@@ -3312,7 +3312,7 @@ fn print_generic_instantiations(
     println!("\nFound {} instantiations:\n", instantiations.len());
 
     // Group by type argument for clearer display
-    let mut by_type: std::collections::HashMap<&str, Vec<&indexer::symbols::GenericInstantiation>> =
+    let mut by_type: std::collections::HashMap<&str, Vec<&ctx::symbols::GenericInstantiation>> =
         std::collections::HashMap::new();
 
     for inst in instantiations {

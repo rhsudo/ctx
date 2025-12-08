@@ -1,5 +1,5 @@
 [package]
-name = "indexer"
+name = "ctx"
 version = "0.1.0"
 edition = "2021"
 description = "A codebase indexing tool with MCP server for LLM integration"

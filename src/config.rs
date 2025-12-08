@@ -570,7 +570,7 @@ fn default_qdrant_url() -> String {
 }
 
 fn default_collection_prefix() -> String {
-    "indexer".to_string()
+    "ctx".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -649,7 +649,7 @@ fn default_log_extensions() -> Vec<String> {
 }
 
 fn default_log_collection_prefix() -> String {
-    "indexer_logs".to_string()
+    "ctx_logs".to_string()
 }
 
 /// Web search and research configuration
@@ -905,7 +905,7 @@ fn default_docs_exclude_paths() -> Vec<String> {
 }
 
 fn default_docs_collection_prefix() -> String {
-    "indexer_docs".to_string()
+    "ctx_docs".to_string()
 }
 
 /// Symbol index configuration for code intelligence features
@@ -1002,7 +1002,7 @@ pub struct PdfConfig {
     pub image_format: String,
 
     /// Directory to store rendered page images
-    /// Default: ~/.indexer/pdf_images
+    /// Default: ~/.ctx/pdf_images
     #[serde(default = "default_pdf_image_dir")]
     pub image_dir: String,
 }
@@ -1028,7 +1028,7 @@ fn default_pdf_image_format() -> String {
 }
 
 fn default_pdf_image_dir() -> String {
-    "~/.indexer/pdf_images".to_string()
+    "~/.ctx/pdf_images".to_string()
 }
 
 /// Probe integration configuration for hybrid search and AST queries
@@ -1091,8 +1091,8 @@ impl Config {
         // Try default locations (home config first, then local, then XDG)
         let default_paths = [
             home_config_path(),
-            Some(PathBuf::from("indexer.toml")),
-            Some(PathBuf::from(".indexer.toml")),
+            Some(PathBuf::from("ctx.toml")),
+            Some(PathBuf::from(".ctx.toml")),
             dirs_config_path(),
         ];
 
@@ -1287,10 +1287,10 @@ impl Config {
         Ok(())
     }
 
-    /// Save configuration to ~/.indexer.toml (the default global location)
+    /// Save configuration to ~/.ctx.toml (the default global location)
     pub fn save(&self) -> Result<PathBuf> {
         let path = home_config_path()
-            .unwrap_or_else(|| PathBuf::from("indexer.toml"));
+            .unwrap_or_else(|| PathBuf::from("ctx.toml"));
         self.save_to(path)
     }
 
@@ -1566,14 +1566,14 @@ pub struct InitOptions {
     pub chat_api_key: Option<String>,
 }
 
-/// Returns the default config path: ~/.indexer.toml
+/// Returns the default config path: ~/.ctx.toml
 pub fn home_config_path() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".indexer.toml"))
+    dirs::home_dir().map(|h| h.join(".ctx.toml"))
 }
 
-/// Returns the legacy XDG config path: ~/.config/indexer/config.toml
+/// Returns the legacy XDG config path: ~/.config/ctx/config.toml
 fn dirs_config_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|p| p.join("indexer").join("config.toml"))
+    dirs::config_dir().map(|p| p.join("ctx").join("config.toml"))
 }
 
 // Re-export dirs for config path detection

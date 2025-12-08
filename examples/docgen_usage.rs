@@ -14,11 +14,11 @@
 //! Run with: cargo run --example docgen_usage
 
 use anyhow::Result;
-use indexer::config::Config;
-use indexer::docgen::{
+use ctx::config::Config;
+use ctx::docgen::{
     CodebaseAnalyzer, DocgenEngine, GitReview, GitStatus, MdbookProject, SectionType,
 };
-use indexer::search::SearchEngine;
+use ctx::search::SearchEngine;
 use std::env;
 use std::path::Path;
 use std::sync::Arc;

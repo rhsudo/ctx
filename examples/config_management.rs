@@ -12,7 +12,7 @@
 //! cargo run --example config_management
 //! ```
 
-use indexer::config::Config;
+use ctx::config::Config;
 
 fn main() -> anyhow::Result<()> {
     println!("=== Configuration Management Example ===\n");

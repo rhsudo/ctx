@@ -23,9 +23,9 @@
 //! cargo run --example basic_usage -- /path/to/index
 //! ```
 
-use indexer::config::Config;
-use indexer::indexer::{FileDiscovery, IndexingPipeline};
-use indexer::search::SearchEngine;
+use ctx::config::Config;
+use ctx::indexer::{FileDiscovery, IndexingPipeline};
+use ctx::search::SearchEngine;
 use std::env;
 use std::path::Path;
 

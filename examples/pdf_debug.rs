@@ -1,6 +1,6 @@
 //! Debug PDF text extraction
 use std::path::Path;
-use indexer::indexer::pdf::{PdfExtractor, PdfExtractionConfig};
+use ctx::indexer::pdf::{PdfExtractor, PdfExtractionConfig};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

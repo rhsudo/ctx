@@ -6,15 +6,15 @@ use tempfile::tempdir;
 #[test]
 fn test_init_quiet_fails_without_valid_embedding_config() {
     let dir = tempdir().unwrap();
-    let output_path = dir.path().join("indexer.toml");
+    let output_path = dir.path().join("ctx.toml");
 
-    let mut cmd = cargo_bin_cmd!("indexer");
+    let mut cmd = cargo_bin_cmd!("ctx");
     cmd.current_dir(dir.path())
         // Clear env vars that could provide embedding config
         .env_remove("OPENAI_API_KEY")
-        .env_remove("INDEXER_EMBEDDING_API_BASE")
-        .env_remove("INDEXER_EMBEDDING_MODEL")
-        .env_remove("INDEXER_EMBEDDING_API_KEY")
+        .env_remove("CTX_EMBEDDING_API_BASE")
+        .env_remove("CTX_EMBEDDING_MODEL")
+        .env_remove("CTX_EMBEDDING_API_KEY")
         .arg("init")
         .arg("--quiet")
         .arg("--output")
@@ -33,7 +33,7 @@ fn test_init_quiet_fails_without_valid_embedding_config() {
 #[test]
 fn test_init_quiet_with_all_flags_parses_correctly() {
     // We can at least verify the CLI parses correctly by checking --help
-    let mut cmd = cargo_bin_cmd!("indexer");
+    let mut cmd = cargo_bin_cmd!("ctx");
     cmd.arg("init").arg("--help");
 
     cmd.assert()
@@ -53,7 +53,7 @@ fn test_init_quiet_with_all_flags_parses_correctly() {
 /// Test that init command appears in main help
 #[test]
 fn test_init_in_main_help() {
-    let mut cmd = cargo_bin_cmd!("indexer");
+    let mut cmd = cargo_bin_cmd!("ctx");
     cmd.arg("--help");
 
     cmd.assert()
@@ -66,15 +66,15 @@ fn test_init_in_main_help() {
 #[test]
 fn test_init_quiet_partial_flags_fails() {
     let dir = tempdir().unwrap();
-    let output_path = dir.path().join("indexer.toml");
+    let output_path = dir.path().join("ctx.toml");
 
-    let mut cmd = cargo_bin_cmd!("indexer");
+    let mut cmd = cargo_bin_cmd!("ctx");
     cmd.current_dir(dir.path())
         // Clear env vars that could provide embedding config
         .env_remove("OPENAI_API_KEY")
-        .env_remove("INDEXER_EMBEDDING_API_BASE")
-        .env_remove("INDEXER_EMBEDDING_MODEL")
-        .env_remove("INDEXER_EMBEDDING_API_KEY")
+        .env_remove("CTX_EMBEDDING_API_BASE")
+        .env_remove("CTX_EMBEDDING_MODEL")
+        .env_remove("CTX_EMBEDDING_API_KEY")
         .arg("init")
         .arg("--quiet")
         .arg("--qdrant-url")
@@ -89,16 +89,16 @@ fn test_init_quiet_partial_flags_fails() {
     );
 }
 
-/// Test that the output flag is available (default is ~/.indexer.toml, handled at runtime)
+/// Test that the output flag is available (default is ~/.ctx.toml, handled at runtime)
 #[test]
 fn test_init_output_flag_available() {
-    let mut cmd = cargo_bin_cmd!("indexer");
+    let mut cmd = cargo_bin_cmd!("ctx");
     cmd.arg("init").arg("--help");
 
     cmd.assert()
         .success()
         .stdout(predicate::str::contains("--output"))
         .stdout(predicate::str::contains("Output path for configuration file"))
-        .stdout(predicate::str::contains("~/.indexer.toml"));
+        .stdout(predicate::str::contains("~/.ctx.toml"));
 }
 

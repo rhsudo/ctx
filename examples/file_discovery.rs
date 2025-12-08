@@ -15,8 +15,8 @@
 //! cargo run --example file_discovery
 //! ```
 
-use indexer::config::IndexingConfig;
-use indexer::indexer::FileDiscovery;
+use ctx::config::IndexingConfig;
+use ctx::indexer::FileDiscovery;
 use std::collections::HashMap;
 use std::env;
 use std::path::Path;

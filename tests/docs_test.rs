@@ -243,7 +243,7 @@ Final content.
 
 #[test]
 fn test_docs_config_defaults() {
-    let config = indexer::config::DocsConfig::default();
+    let config = ctx::config::DocsConfig::default();
 
     // Default chunk size should be larger than code chunks
     assert!(config.chunk_size >= 2000, "Docs should have larger chunks than code");
@@ -254,7 +254,7 @@ fn test_docs_config_defaults() {
 
 #[test]
 fn test_docs_config_file_patterns() {
-    let config = indexer::config::DocsConfig::default();
+    let config = ctx::config::DocsConfig::default();
 
     // Should support common documentation formats
     let patterns = &config.file_patterns;
@@ -266,7 +266,7 @@ fn test_docs_config_file_patterns() {
 
 #[test]
 fn test_docs_collection_prefix() {
-    let config = indexer::config::DocsConfig::default();
+    let config = ctx::config::DocsConfig::default();
 
     // Collection prefix should be set
     assert!(!config.collection_prefix.is_empty());
@@ -283,10 +283,10 @@ fn test_local_docs_discovery() {
     let temp_dir = create_test_docs();
 
     // Test file pattern matching for docs
-    let mut config = indexer::config::IndexingConfig::default();
+    let mut config = ctx::config::IndexingConfig::default();
     config.file_patterns = vec!["*.md".to_string()];
 
-    let discovery = indexer::indexer::FileDiscovery::new(config);
+    let discovery = ctx::indexer::FileDiscovery::new(config);
     let files = discovery.discover(temp_dir.path()).expect("Discovery failed");
 
     // Should find all .md files including in subdirectories
@@ -311,13 +311,13 @@ fn test_local_docs_indexing() {
 
     rt.block_on(async {
         let temp_dir = create_test_docs();
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
 
         // Disable sparse embeddings for docs tests to avoid vector name conflicts
         config.indexing.advanced.sparse_embeddings = false;
 
         // Create crawler for local files
-        let crawler = indexer::docs::DocsCrawler::new_local_only(config.docs.clone())
+        let crawler = ctx::docs::DocsCrawler::new_local_only(config.docs.clone())
             .expect("Failed to create crawler");
 
         // Crawl local documentation
@@ -335,7 +335,7 @@ fn test_local_docs_indexing() {
         }
 
         // Index the pages
-        let pipeline = indexer::docs::DocsIndexingPipeline::new(config.clone());
+        let pipeline = ctx::docs::DocsIndexingPipeline::new(config.clone());
         let summary = pipeline
             .index(pages, "test_local_docs", true)
             .await
@@ -349,7 +349,7 @@ fn test_local_docs_indexing() {
         );
 
         // Test search
-        let search_engine = indexer::docs::DocsSearchEngine::new(config.clone())
+        let search_engine = ctx::docs::DocsSearchEngine::new(config.clone())
             .await
             .expect("Failed to create search engine");
 
@@ -385,10 +385,10 @@ fn test_url_docs_indexing() {
     let rt = Runtime::new().expect("Failed to create runtime");
 
     rt.block_on(async {
-        let config = indexer::config::Config::default();
+        let config = ctx::config::Config::default();
 
         // Create crawler with URL support
-        let crawler = indexer::docs::DocsCrawler::new(
+        let crawler = ctx::docs::DocsCrawler::new(
             config.docs.clone(),
             &config.web.crawl4ai_url,
             config.web.crawl_timeout_secs,
@@ -396,9 +396,9 @@ fn test_url_docs_indexing() {
         .expect("Failed to create crawler");
 
         // Test URL detection
-        assert!(indexer::docs::DocsCrawler::is_url("https://docs.rs"));
-        assert!(indexer::docs::DocsCrawler::is_url("http://localhost:8080"));
-        assert!(!indexer::docs::DocsCrawler::is_url("/path/to/docs"));
+        assert!(ctx::docs::DocsCrawler::is_url("https://docs.rs"));
+        assert!(ctx::docs::DocsCrawler::is_url("http://localhost:8080"));
+        assert!(!ctx::docs::DocsCrawler::is_url("/path/to/docs"));
 
         // Discover from a known documentation URL (small site for testing)
         let discovery = crawler
@@ -423,7 +423,7 @@ fn test_url_docs_indexing() {
 /// Test URL discovery fallback chain
 #[test]
 fn test_discovery_source_enum() {
-    use indexer::docs::DiscoverySource;
+    use ctx::docs::DiscoverySource;
 
     // Test that discovery sources are properly defined
     let sources = [
@@ -446,7 +446,7 @@ fn test_discovery_source_enum() {
 
 #[test]
 fn test_docs_search_result_serialization() {
-    let result = indexer::docs::DocsSearchResult {
+    let result = ctx::docs::DocsSearchResult {
         source: "https://docs.example.com/getting-started".to_string(),
         content: "Install the library using cargo add...".to_string(),
         title: Some("Getting Started".to_string()),
@@ -468,7 +468,7 @@ fn test_docs_search_result_serialization() {
 
 #[test]
 fn test_docs_collection_info_serialization() {
-    let info = indexer::docs::DocsCollectionInfo {
+    let info = ctx::docs::DocsCollectionInfo {
         name: "indexer_docs_rust".to_string(),
         display_name: "rust".to_string(),
         chunk_count: Some(150),
@@ -538,7 +538,7 @@ fn test_search_docs_tool_parameters() {
 
 #[test]
 fn test_docs_summary_serialization() {
-    let summary = indexer::docs::DocsSummary {
+    let summary = ctx::docs::DocsSummary {
         name: "TestLib".to_string(),
         overview: "TestLib is a great library for testing.".to_string(),
         sections: vec![],
@@ -562,13 +562,13 @@ fn test_mcp_docs_tools_integration() {
 
     rt.block_on(async {
         let temp_dir = create_test_docs();
-        let mut config = indexer::config::Config::load(None).unwrap_or_default();
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
 
         // Disable sparse embeddings for docs tests to avoid vector name conflicts
         config.indexing.advanced.sparse_embeddings = false;
 
         // Step 1: Index local docs (simulating index_docs tool)
-        let crawler = indexer::docs::DocsCrawler::new_local_only(config.docs.clone())
+        let crawler = ctx::docs::DocsCrawler::new_local_only(config.docs.clone())
             .expect("Failed to create crawler");
 
         let pages = crawler
@@ -576,7 +576,7 @@ fn test_mcp_docs_tools_integration() {
             .await
             .expect("Failed to crawl");
 
-        let pipeline = indexer::docs::DocsIndexingPipeline::new(config.clone());
+        let pipeline = ctx::docs::DocsIndexingPipeline::new(config.clone());
         let summary = pipeline
             .index(pages, "mcp_test_docs", true)
             .await
@@ -585,7 +585,7 @@ fn test_mcp_docs_tools_integration() {
         println!("Indexed {} pages", summary.pages_processed);
 
         // Step 2: List collections (simulating list_docs tool)
-        let search_engine = indexer::docs::DocsSearchEngine::new(config.clone())
+        let search_engine = ctx::docs::DocsSearchEngine::new(config.clone())
             .await
             .expect("Failed to create search engine");
 
