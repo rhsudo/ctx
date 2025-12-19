@@ -1,0 +1,87 @@
+[package]
+name = "ctx"
+version.workspace = true
+edition.workspace = true
+description = "A codebase indexing tool with MCP server for LLM integration"
+license.workspace = true
+
+[dependencies]
+# Core library
+ctx-core = { path = "../ctx-core" }
+
+# CLI
+clap = { workspace = true }
+
+# Async runtime
+tokio = { workspace = true }
+
+# OpenAI (using Swiftide's version for consistency)
+async-openai = { workspace = true }
+
+# HTTP client (for custom timeouts and reranking)
+reqwest = { workspace = true }
+
+# Vector store
+qdrant-client = { workspace = true }
+
+# Swiftide for enhanced indexing pipeline
+# Note: Using version 0.30 which has stable async-openai compatibility
+swiftide = { workspace = true }
+
+# MCP server
+rmcp = { workspace = true }
+
+# Configuration
+serde = { workspace = true }
+toml = { workspace = true }
+
+# Error handling
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+
+# Utilities
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+indicatif = { workspace = true }
+ignore = { workspace = true }
+serde_json = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+uuid = { workspace = true }
+colored = { workspace = true }
+regex = { workspace = true }
+chrono = { workspace = true }
+walkdir = { workspace = true }
+rand = { workspace = true }
+
+# File watching
+notify = { workspace = true }
+notify-debouncer-mini = { workspace = true }
+ctrlc = { workspace = true }
+
+# PDF processing
+pdf-extract = { workspace = true }
+sha2 = { workspace = true }
+shellexpand = { workspace = true }
+
+# PDF image rendering (mupdf is AGPL-3.0 licensed, builds from source - no external deps)
+mupdf = { workspace = true }
+image = { workspace = true }
+
+# Interactive prompts
+dialoguer = { workspace = true }
+urlencoding = { workspace = true }
+quick-xml = { workspace = true }
+
+# Git operations
+git2 = { workspace = true }
+
+# probe_embedded is set dynamically by build.rs when probe binary is found
+[features]
+probe_embedded = []
+
+[dev-dependencies]
+tempfile = { workspace = true }
+assert_cmd = { workspace = true }
+predicates = { workspace = true }
+testcontainers = { workspace = true }

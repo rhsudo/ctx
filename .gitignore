@@ -1,3 +1,8 @@
+# Cargo workspace build artifacts
 /target
+
+# Local configuration (user-specific)
 ctx.toml
+
+# Reference implementations
 embed-rerank-reference

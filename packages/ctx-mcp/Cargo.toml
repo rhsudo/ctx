@@ -1,0 +1,24 @@
+[package]
+name = "ctx-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MCP server for ctx - core code intelligence tools"
+
+[[bin]]
+name = "ctx-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# Core library
+ctx-core = { path = "../ctx-core" }
+
+# MCP server
+rmcp = { workspace = true }
+
+# Error handling
+anyhow = { workspace = true }
+
+# Utilities
+tokio = { workspace = true }
+tracing = { workspace = true }
