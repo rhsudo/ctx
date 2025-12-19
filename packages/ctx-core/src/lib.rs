@@ -2,10 +2,15 @@
 //!
 //! This library contains shared configuration, storage abstractions, and types
 //! used across all ctx packages and plugins.
+//!
+//! # Modules
+//!
+//! - `config`: Configuration management and TOML parsing
+//! - `types`: Shared type definitions
+//! - `storage`: Storage abstraction layer
+//! - `plugin`: Plugin discovery and metadata
 
-// Placeholder for Phase 1, Task 1.1
-// Core modules will be extracted in Phase 1, Task 1.2
-
-pub fn placeholder() {
-    // This ensures the library compiles for workspace validation
-}
+pub mod config;
+pub mod plugin;
+pub mod storage;
+pub mod types;
