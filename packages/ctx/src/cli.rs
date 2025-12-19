@@ -218,6 +218,9 @@ pub enum Commands {
         output: Option<PathBuf>,
     },
 
+    /// List discovered plugins
+    ListPlugins,
+
     /// Ask a question about the codebase and get an AI-generated answer
     Ask {
         /// The question to ask about the codebase

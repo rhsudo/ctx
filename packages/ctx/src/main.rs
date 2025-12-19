@@ -521,6 +521,32 @@ async fn main() -> Result<()> {
             println!("\n✓ Configuration initialized successfully!");
         }
 
+        Commands::ListPlugins => {
+            let plugins = ctx_core::plugin::discover_command_plugins();
+            let mcp_plugins = ctx_core::plugin::discover_mcp_plugins();
+
+            if plugins.is_empty() && mcp_plugins.is_empty() {
+                println!("No plugins discovered in PATH");
+            } else {
+                if !plugins.is_empty() {
+                    println!("Command Plugins:");
+                    for plugin in &plugins {
+                        println!("  • ctx-{} ({})", plugin.name, plugin.path.display());
+                    }
+                }
+
+                if !mcp_plugins.is_empty() {
+                    if !plugins.is_empty() {
+                        println!();
+                    }
+                    println!("MCP Server Plugins:");
+                    for plugin in &mcp_plugins {
+                        println!("  • ctx-{}-mcp ({})", plugin.name, plugin.path.display());
+                    }
+                }
+            }
+        }
+
         Commands::Eval {
             eval_set,
             index,
