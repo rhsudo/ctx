@@ -1,27 +1,26 @@
 //! Symbol storage using Qdrant for persistence and semantic search
 
+use super::index::SymbolIndexStats;
 use super::{
     AffectedSymbol, GenericInstantiation, ImpactAnalysisResult, ImpactType, Symbol, SymbolKind,
     SymbolRelations, SymbolSearchResult, TypeHierarchyDirection, TypeHierarchyNode, Visibility,
 };
-use super::index::SymbolIndexStats;
 use crate::config::{Config, EmbeddingProvider};
 use anyhow::{Context, Result};
 use qdrant_client::qdrant::{
     Condition, CreateCollectionBuilder, Distance, Filter, PointStruct, ScrollPointsBuilder,
-    SearchPointsBuilder, UpsertPointsBuilder, VectorParamsBuilder, Value as QdrantValue,
+    SearchPointsBuilder, UpsertPointsBuilder, Value as QdrantValue, VectorParamsBuilder,
 };
 use qdrant_client::Qdrant;
 use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Error context for when symbol collection is not found
-const SYMBOL_COLLECTION_NOT_FOUND_HINT: &str =
-    "Symbol collection not found. This may indicate:\n\
+const SYMBOL_COLLECTION_NOT_FOUND_HINT: &str = "Symbol collection not found. This may indicate:\n\
      • The codebase was indexed before symbol extraction was enabled\n\
      • Symbol extraction is disabled in configuration\n\n\
      To enable symbol features, ensure [symbols].enabled = true in config and re-index:\n\
-       indexer index <path> --force";
+       ctx index <path> --force";
 
 /// Qdrant-backed symbol storage
 pub struct SymbolStore {
@@ -81,10 +80,7 @@ impl SymbolStore {
     /// Create the symbol collection with appropriate schema
     pub async fn create_collection(&self) -> Result<()> {
         if self.collection_exists().await? {
-            tracing::debug!(
-                "Symbol collection {} already exists",
-                self.collection_name
-            );
+            tracing::debug!("Symbol collection {} already exists", self.collection_name);
             return Ok(());
         }
 
@@ -129,7 +125,10 @@ impl SymbolStore {
             return Ok(0);
         }
 
-        tracing::info!("Building reverse call index for symbol collection: {}", self.collection_name);
+        tracing::info!(
+            "Building reverse call index for symbol collection: {}",
+            self.collection_name
+        );
 
         // Get all symbols
         let results = self
@@ -147,7 +146,10 @@ impl SymbolStore {
             .filter_map(|p| self.payload_to_symbol(&p.payload))
             .collect();
 
-        tracing::info!("Processing {} symbols for reverse call index", all_symbols.len());
+        tracing::info!(
+            "Processing {} symbols for reverse call index",
+            all_symbols.len()
+        );
 
         // Build callee -> callers map
         let mut callee_to_callers: std::collections::HashMap<String, Vec<String>> =
@@ -201,7 +203,11 @@ impl SymbolStore {
 
             // Progress logging every 100 symbols
             if (idx + 1) % 100 == 0 {
-                tracing::debug!("Reverse index progress: {}/{} symbols processed", idx + 1, total_symbols);
+                tracing::debug!(
+                    "Reverse index progress: {}/{} symbols processed",
+                    idx + 1,
+                    total_symbols
+                );
             }
         }
 
@@ -213,7 +219,11 @@ impl SymbolStore {
     }
 
     /// Insert or update symbols in batch
-    pub async fn upsert_symbols(&self, symbols: Vec<Symbol>, embeddings: Vec<Vec<f32>>) -> Result<u64> {
+    pub async fn upsert_symbols(
+        &self,
+        symbols: Vec<Symbol>,
+        embeddings: Vec<Vec<f32>>,
+    ) -> Result<u64> {
         if symbols.is_empty() {
             return Ok(0);
         }
@@ -352,7 +362,11 @@ impl SymbolStore {
     }
 
     /// Find symbols by kind
-    pub async fn find_by_kind(&self, kind: SymbolKind, limit: usize) -> Result<Vec<SymbolSearchResult>> {
+    pub async fn find_by_kind(
+        &self,
+        kind: SymbolKind,
+        limit: usize,
+    ) -> Result<Vec<SymbolSearchResult>> {
         if !self.collection_exists().await? {
             return Ok(vec![]);
         }
@@ -373,11 +387,12 @@ impl SymbolStore {
             .result
             .into_iter()
             .filter_map(|p| {
-                self.payload_to_symbol(&p.payload).map(|s| SymbolSearchResult {
-                    symbol: s,
-                    score: 1.0,
-                    context: None,
-                })
+                self.payload_to_symbol(&p.payload)
+                    .map(|s| SymbolSearchResult {
+                        symbol: s,
+                        score: 1.0,
+                        context: None,
+                    })
             })
             .collect();
 
@@ -414,7 +429,11 @@ impl SymbolStore {
     }
 
     /// Find references to a symbol (chunks that use it)
-    pub async fn find_references(&self, name: &str, limit: usize) -> Result<Vec<SymbolSearchResult>> {
+    pub async fn find_references(
+        &self,
+        name: &str,
+        limit: usize,
+    ) -> Result<Vec<SymbolSearchResult>> {
         // For Phase 1, we use semantic search to find related symbols
         // In Phase 2+, we'll use the called_by relation
         self.find_by_name(name, None, None, limit).await
@@ -476,11 +495,7 @@ impl SymbolStore {
     }
 
     /// Get callees of a symbol (what it calls), up to specified depth
-    pub async fn get_callees(
-        &self,
-        symbol_name: &str,
-        depth: u32,
-    ) -> Result<super::CallGraphNode> {
+    pub async fn get_callees(&self, symbol_name: &str, depth: u32) -> Result<super::CallGraphNode> {
         use super::CallGraphNode;
 
         let root_symbol = self.find_definition(symbol_name).await?;
@@ -509,7 +524,12 @@ impl SymbolStore {
 
         if depth > 0 {
             result.children = self
-                .build_callee_tree(&root.relations.calls, depth, 1, &mut std::collections::HashSet::new())
+                .build_callee_tree(
+                    &root.relations.calls,
+                    depth,
+                    1,
+                    &mut std::collections::HashSet::new(),
+                )
                 .await?;
         }
 
@@ -517,11 +537,7 @@ impl SymbolStore {
     }
 
     /// Get callers of a symbol (what calls it), up to specified depth
-    pub async fn get_callers(
-        &self,
-        symbol_name: &str,
-        depth: u32,
-    ) -> Result<super::CallGraphNode> {
+    pub async fn get_callers(&self, symbol_name: &str, depth: u32) -> Result<super::CallGraphNode> {
         use super::CallGraphNode;
 
         let root_symbol = self.find_definition(symbol_name).await?;
@@ -696,7 +712,12 @@ impl SymbolStore {
             .result
             .into_iter()
             .filter_map(|p| self.payload_to_symbol(&p.payload))
-            .filter(|s| s.relations.calls.iter().any(|c| c == callee_name || c.ends_with(&format!("::{}", callee_name))))
+            .filter(|s| {
+                s.relations
+                    .calls
+                    .iter()
+                    .any(|c| c == callee_name || c.ends_with(&format!("::{}", callee_name)))
+            })
             .collect();
 
         Ok(callers)
@@ -725,7 +746,9 @@ impl SymbolStore {
         }
 
         // Fallback: Scroll through symbols if reverse index is not populated
-        tracing::debug!("Using fallback scroll for find_references_to (reverse index not populated)");
+        tracing::debug!(
+            "Using fallback scroll for find_references_to (reverse index not populated)"
+        );
         let results = self
             .client
             .scroll(
@@ -754,7 +777,11 @@ impl SymbolStore {
     }
 
     /// Find implementations of a trait or interface
-    pub async fn find_implementations(&self, trait_name: &str, limit: usize) -> Result<Vec<Symbol>> {
+    pub async fn find_implementations(
+        &self,
+        trait_name: &str,
+        limit: usize,
+    ) -> Result<Vec<Symbol>> {
         if !self.collection_exists().await? {
             return Ok(vec![]);
         }
@@ -861,9 +888,11 @@ impl SymbolStore {
 
                 let matches_name = s.qualified_name.to_lowercase().contains(&pattern_lower);
 
-                let matches_implements = s.relations.implements.iter().any(|i| {
-                    i.to_lowercase().contains(&pattern_lower)
-                });
+                let matches_implements = s
+                    .relations
+                    .implements
+                    .iter()
+                    .any(|i| i.to_lowercase().contains(&pattern_lower));
 
                 matches_signature || matches_name || matches_implements
             })
@@ -910,20 +939,42 @@ impl SymbolStore {
             match direction {
                 TypeHierarchyDirection::Subtypes => {
                     result.children = self
-                        .build_subtype_tree(type_name, depth, 1, &mut std::collections::HashSet::new())
+                        .build_subtype_tree(
+                            type_name,
+                            depth,
+                            1,
+                            &mut std::collections::HashSet::new(),
+                        )
                         .await?;
                 }
                 TypeHierarchyDirection::Supertypes => {
                     result.children = self
-                        .build_supertype_tree(type_name, root_symbol.as_ref(), depth, 1, &mut std::collections::HashSet::new())
+                        .build_supertype_tree(
+                            type_name,
+                            root_symbol.as_ref(),
+                            depth,
+                            1,
+                            &mut std::collections::HashSet::new(),
+                        )
                         .await?;
                 }
                 TypeHierarchyDirection::Both => {
                     let mut supertypes = self
-                        .build_supertype_tree(type_name, root_symbol.as_ref(), depth, 1, &mut std::collections::HashSet::new())
+                        .build_supertype_tree(
+                            type_name,
+                            root_symbol.as_ref(),
+                            depth,
+                            1,
+                            &mut std::collections::HashSet::new(),
+                        )
                         .await?;
                     let subtypes = self
-                        .build_subtype_tree(type_name, depth, 1, &mut std::collections::HashSet::new())
+                        .build_subtype_tree(
+                            type_name,
+                            depth,
+                            1,
+                            &mut std::collections::HashSet::new(),
+                        )
                         .await?;
                     supertypes.extend(subtypes);
                     result.children = supertypes;
@@ -1099,7 +1150,11 @@ impl SymbolStore {
     }
 
     /// Find generic type instantiations (e.g., find all uses of Vec<T> with specific T)
-    pub async fn find_generic_instantiations(&self, generic_type: &str, limit: usize) -> Result<Vec<GenericInstantiation>> {
+    pub async fn find_generic_instantiations(
+        &self,
+        generic_type: &str,
+        limit: usize,
+    ) -> Result<Vec<GenericInstantiation>> {
         if !self.collection_exists().await? {
             return Ok(vec![]);
         }
@@ -1398,10 +1453,7 @@ impl SymbolStore {
             payload.insert("containing_type".to_string(), ct.clone().into());
         }
 
-        payload.insert(
-            "visibility".to_string(),
-            symbol.visibility.as_str().into(),
-        );
+        payload.insert("visibility".to_string(), symbol.visibility.as_str().into());
 
         // Store chunk_ids as JSON array string
         let chunk_ids_json = serde_json::to_string(&symbol.chunk_ids).unwrap_or_default();

@@ -131,7 +131,10 @@ fn test_search_with_sparse_embeddings() {
         println!("Found {} results", results.len());
 
         // Verify we got some results
-        assert!(!results.is_empty(), "Should find results for 'helper function'");
+        assert!(
+            !results.is_empty(),
+            "Should find results for 'helper function'"
+        );
 
         for result in &results {
             println!("  - {} (score: {:.3})", result.file_path, result.score);
@@ -278,7 +281,10 @@ fn test_sparse_embeddings_toggle() {
             .await
             .expect("Search without sparse should work");
 
-        println!("✅ Step 2: Search works without sparse embeddings ({} results)", results.len());
+        println!(
+            "✅ Step 2: Search works without sparse embeddings ({} results)",
+            results.len()
+        );
 
         // Step 3: Re-index WITH sparse embeddings (force=true recreates collection)
         config.indexing.advanced.sparse_embeddings = true;
@@ -301,6 +307,9 @@ fn test_sparse_embeddings_toggle() {
             .await
             .expect("Search WITH sparse should work after re-indexing");
 
-        println!("✅ Step 4: Search works with sparse embeddings ({} results)", results2.len());
+        println!(
+            "✅ Step 4: Search works with sparse embeddings ({} results)",
+            results2.len()
+        );
     });
 }

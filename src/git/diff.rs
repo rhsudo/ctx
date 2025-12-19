@@ -106,7 +106,9 @@ impl GitRepo {
         let mut opts = DiffOptions::new();
         opts.context_lines(3);
 
-        let diff = self.inner().diff_tree_to_tree(Some(&base_tree), Some(&head_tree), Some(&mut opts))?;
+        let diff =
+            self.inner()
+                .diff_tree_to_tree(Some(&base_tree), Some(&head_tree), Some(&mut opts))?;
 
         let mut changed_files: Vec<ChangedFile> = Vec::new();
         let mut file_lines: HashMap<String, Vec<LineChange>> = HashMap::new();
@@ -122,7 +124,9 @@ impl GitRepo {
         // First pass: collect file-level changes
         diff.foreach(
             &mut |delta, _| {
-                let path = delta.new_file().path()
+                let path = delta
+                    .new_file()
+                    .path()
                     .or_else(|| delta.old_file().path())
                     .map(|p| p.to_string_lossy().to_string())
                     .unwrap_or_default();
@@ -201,13 +205,15 @@ impl GitRepo {
                 match line.origin() {
                     '+' => {
                         total_additions += 1;
-                        if let Some(cf) = changed_files.iter_mut().find(|f| f.path == current_file) {
+                        if let Some(cf) = changed_files.iter_mut().find(|f| f.path == current_file)
+                        {
                             cf.additions += 1;
                         }
                     }
                     '-' => {
                         total_deletions += 1;
-                        if let Some(cf) = changed_files.iter_mut().find(|f| f.path == current_file) {
+                        if let Some(cf) = changed_files.iter_mut().find(|f| f.path == current_file)
+                        {
                             cf.deletions += 1;
                         }
                     }
@@ -246,7 +252,12 @@ impl GitRepo {
     }
 
     /// Get changed lines for a specific file between two refs
-    pub fn changed_lines(&self, file: &str, base_ref: &str, head_ref: &str) -> Result<Vec<ChangedLine>> {
+    pub fn changed_lines(
+        &self,
+        file: &str,
+        base_ref: &str,
+        head_ref: &str,
+    ) -> Result<Vec<ChangedLine>> {
         let base_oid = self.resolve_ref(base_ref)?;
         let head_oid = self.resolve_ref(head_ref)?;
 
@@ -259,7 +270,9 @@ impl GitRepo {
         let mut opts = DiffOptions::new();
         opts.pathspec(file);
 
-        let diff = self.inner().diff_tree_to_tree(Some(&base_tree), Some(&head_tree), Some(&mut opts))?;
+        let diff =
+            self.inner()
+                .diff_tree_to_tree(Some(&base_tree), Some(&head_tree), Some(&mut opts))?;
 
         let mut changed_lines = Vec::new();
 
@@ -305,8 +318,16 @@ impl GitRepo {
             let head = range[idx + 2..].to_string();
 
             // Default empty parts to HEAD
-            let base = if base.is_empty() { "HEAD".to_string() } else { base };
-            let head = if head.is_empty() { "HEAD".to_string() } else { head };
+            let base = if base.is_empty() {
+                "HEAD".to_string()
+            } else {
+                base
+            };
+            let head = if head.is_empty() {
+                "HEAD".to_string()
+            } else {
+                head
+            };
 
             Ok((base, head))
         } else {

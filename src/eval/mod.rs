@@ -5,5 +5,4 @@
 
 mod ragas;
 
-pub use ragas::{EvalMetrics, EvalResult, EvalSet, EvalSample, RagasEvaluator};
-
+pub use ragas::{EvalMetrics, EvalResult, EvalSample, EvalSet, RagasEvaluator};

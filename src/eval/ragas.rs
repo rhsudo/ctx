@@ -251,9 +251,17 @@ impl RagasEvaluator {
         // Calculate aggregate metrics
         let n = results.len() as f64;
         let aggregate = EvalMetrics {
-            context_relevance: results.iter().map(|r| r.metrics.context_relevance).sum::<f64>() / n,
+            context_relevance: results
+                .iter()
+                .map(|r| r.metrics.context_relevance)
+                .sum::<f64>()
+                / n,
             faithfulness: results.iter().map(|r| r.metrics.faithfulness).sum::<f64>() / n,
-            answer_relevance: results.iter().map(|r| r.metrics.answer_relevance).sum::<f64>() / n,
+            answer_relevance: results
+                .iter()
+                .map(|r| r.metrics.answer_relevance)
+                .sum::<f64>()
+                / n,
             overall: results.iter().map(|r| r.metrics.overall).sum::<f64>() / n,
         };
 
@@ -342,4 +350,3 @@ mod tests {
         assert_eq!(parsed.samples.len(), 1);
     }
 }
-

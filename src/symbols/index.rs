@@ -118,7 +118,11 @@ impl SymbolIndex {
     }
 
     /// Find all references to a symbol
-    pub async fn find_references(&self, name: &str, limit: usize) -> Result<Vec<SymbolSearchResult>> {
+    pub async fn find_references(
+        &self,
+        name: &str,
+        limit: usize,
+    ) -> Result<Vec<SymbolSearchResult>> {
         self.store.find_references(name, limit).await
     }
 

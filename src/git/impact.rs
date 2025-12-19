@@ -110,7 +110,11 @@ pub async fn analyze_file_impact(
 
         // Get transitive callers (depth 3)
         let deep_callers = store.get_callers(&symbol.name, 3).await?;
-        fn collect_callers(node: &crate::symbols::CallGraphNode, callers: &mut HashSet<String>, files: &mut HashSet<String>) {
+        fn collect_callers(
+            node: &crate::symbols::CallGraphNode,
+            callers: &mut HashSet<String>,
+            files: &mut HashSet<String>,
+        ) {
             for child in &node.children {
                 callers.insert(child.name.clone());
                 if !child.file_path.is_empty() {
@@ -208,10 +212,12 @@ fn generate_recommendations(impacts: &[FileImpact], risk_level: RiskLevel) -> Ve
         RiskLevel::Critical => {
             recommendations.push("⚠️ This change affects many parts of the codebase. Consider splitting into smaller PRs.".to_string());
             recommendations.push("🔍 Review all dependent files for breaking changes.".to_string());
-            recommendations.push("✅ Ensure comprehensive test coverage before merging.".to_string());
+            recommendations
+                .push("✅ Ensure comprehensive test coverage before merging.".to_string());
         }
         RiskLevel::High => {
-            recommendations.push("🔍 Review callers of modified symbols for compatibility.".to_string());
+            recommendations
+                .push("🔍 Review callers of modified symbols for compatibility.".to_string());
             recommendations.push("✅ Run full test suite before merging.".to_string());
         }
         RiskLevel::Medium => {
@@ -223,14 +229,13 @@ fn generate_recommendations(impacts: &[FileImpact], risk_level: RiskLevel) -> Ve
     }
 
     // Add file-specific recommendations
-    let high_impact_files: Vec<_> = impacts.iter()
-        .filter(|i| i.impact_score > 0.5)
-        .collect();
+    let high_impact_files: Vec<_> = impacts.iter().filter(|i| i.impact_score > 0.5).collect();
 
     if !high_impact_files.is_empty() {
         recommendations.push(format!(
             "📄 High-impact files to review carefully: {}",
-            high_impact_files.iter()
+            high_impact_files
+                .iter()
                 .map(|i| i.file.clone())
                 .collect::<Vec<_>>()
                 .join(", ")

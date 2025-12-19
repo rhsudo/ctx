@@ -15,9 +15,13 @@ use swiftide::traits::EmbeddingModel;
 
 use crate::config::{Config, EmbeddingProvider};
 
-use super::strategy::{CollectionTarget, QueryContext, QuerySource, QueryStrategy, determine_strategy};
-use super::{CollectionInfo, CollectionType, FileContent, MultiSearchResult, SearchFilter, SearchResult};
 use super::rerank::RerankService;
+use super::strategy::{
+    determine_strategy, CollectionTarget, QueryContext, QuerySource, QueryStrategy,
+};
+use super::{
+    CollectionInfo, CollectionType, FileContent, MultiSearchResult, SearchFilter, SearchResult,
+};
 
 /// Search engine using Swiftide's query pipeline
 pub struct SwiftideSearchEngine {
@@ -55,7 +59,10 @@ impl SwiftideSearchEngine {
             match RerankService::from_config(config.embedding.rerank.clone(), embedding_api_base) {
                 Ok(service) => Some(service),
                 Err(e) => {
-                    tracing::warn!("Failed to initialize reranking service: {}. Reranking will be disabled.", e);
+                    tracing::warn!(
+                        "Failed to initialize reranking service: {}. Reranking will be disabled.",
+                        e
+                    );
                     None
                 }
             }
@@ -93,7 +100,10 @@ impl SwiftideSearchEngine {
             match RerankService::from_config(config.embedding.rerank.clone(), embedding_api_base) {
                 Ok(service) => Some(service),
                 Err(e) => {
-                    tracing::warn!("Failed to initialize reranking service: {}. Reranking will be disabled.", e);
+                    tracing::warn!(
+                        "Failed to initialize reranking service: {}. Reranking will be disabled.",
+                        e
+                    );
                     None
                 }
             }
@@ -159,24 +169,35 @@ impl SwiftideSearchEngine {
     /// was created with the same settings (sparse embeddings, vector size, etc.)
     async fn validate_collection_schema(&self, collection_name: &str) -> Result<()> {
         // Get collection info from Qdrant
-        let collection_info = self.qdrant.collection_info(collection_name).await
-            .with_context(|| format!("Collection '{}' does not exist or cannot be accessed", collection_name))?;
+        let collection_info = self
+            .qdrant
+            .collection_info(collection_name)
+            .await
+            .with_context(|| {
+                format!(
+                    "Collection '{}' does not exist or cannot be accessed",
+                    collection_name
+                )
+            })?;
 
-        let collection_config = collection_info.result
+        let collection_config = collection_info
+            .result
             .ok_or_else(|| anyhow!("Collection info missing result"))?
             .config
             .ok_or_else(|| anyhow!("Collection config missing"))?;
 
         // Extract collection params
-        let params = collection_config.params
+        let params = collection_config
+            .params
             .ok_or_else(|| anyhow!("Collection params missing"))?;
 
         // Check if sparse vectors are configured in the collection
-        let has_sparse_vectors = if let Some(ref sparse_vectors_config) = params.sparse_vectors_config {
-            !sparse_vectors_config.map.is_empty()
-        } else {
-            false
-        };
+        let has_sparse_vectors =
+            if let Some(ref sparse_vectors_config) = params.sparse_vectors_config {
+                !sparse_vectors_config.map.is_empty()
+            } else {
+                false
+            };
 
         // Check if config expects sparse vectors
         let config_expects_sparse = self.config.indexing.advanced.sparse_embeddings;
@@ -207,7 +228,8 @@ impl SwiftideSearchEngine {
                 Some(VectorsConfigEnum::Params(params)) => params.size,
                 Some(VectorsConfigEnum::ParamsMap(map)) => {
                     // Get the default dense vector size
-                    map.map.get("")
+                    map.map
+                        .get("")
                         .or_else(|| map.map.values().next())
                         .map(|p| p.size)
                         .unwrap_or(0)
@@ -215,13 +237,15 @@ impl SwiftideSearchEngine {
                 None => 0,
             };
 
-            if collection_vector_size > 0 && collection_vector_size != self.config.embedding.vector_size {
+            if collection_vector_size > 0
+                && collection_vector_size != self.config.embedding.vector_size
+            {
                 return Err(anyhow!(
                     "Schema mismatch: Config has vector_size={} but collection '{}' was created with vector_size={}.\n\
                      \n\
                      To fix this, re-index with --force to recreate the collection:\n\
                      \n\
-                     indexer index <path> --index {} --force\n\
+                     ctx index <path> --index {} --force\n\
                      \n\
                      This is required because the codebase is unreleased and schema changes are breaking.",
                     self.config.embedding.vector_size,
@@ -236,8 +260,14 @@ impl SwiftideSearchEngine {
     }
 
     /// Perform semantic search over the indexed codebase
-    pub async fn search(&self, index_name: &str, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
-        self.search_with_context(index_name, query, limit, &QueryContext::default()).await
+    pub async fn search(
+        &self,
+        index_name: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<SearchResult>> {
+        self.search_with_context(index_name, query, limit, &QueryContext::default())
+            .await
     }
 
     /// Perform semantic search with explicit query context
@@ -248,7 +278,8 @@ impl SwiftideSearchEngine {
         limit: usize,
         context: &QueryContext,
     ) -> Result<Vec<SearchResult>> {
-        self.search_with_filters(index_name, query, limit, context, &SearchFilter::default()).await
+        self.search_with_filters(index_name, query, limit, context, &SearchFilter::default())
+            .await
     }
 
     /// Perform semantic search with filters for content type, language, and file patterns
@@ -261,7 +292,9 @@ impl SwiftideSearchEngine {
         filter: &SearchFilter,
     ) -> Result<Vec<SearchResult>> {
         // Perform search without reranking first
-        let results = self.search_with_filters_internal(index_name, query, limit, context, filter).await?;
+        let results = self
+            .search_with_filters_internal(index_name, query, limit, context, filter)
+            .await?;
 
         // Apply reranking for codebase search if enabled
         if self.config.query.rerank.codebase_search {
@@ -321,8 +354,9 @@ impl SwiftideSearchEngine {
         // When collections have named vectors (due to sparse embeddings), we need to specify the vector name
         // For now, try default unnamed vector first, then fallback to "Combined" if that fails
         let query_embedding_clone = query_embedding.clone();
-        let mut search_builder = SearchPointsBuilder::new(&collection_name, query_embedding, limit as u64)
-            .with_payload(true);
+        let mut search_builder =
+            SearchPointsBuilder::new(&collection_name, query_embedding, limit as u64)
+                .with_payload(true);
 
         if let Some(ref f) = qdrant_filter {
             search_builder = search_builder.filter(f.clone());
@@ -334,9 +368,10 @@ impl SwiftideSearchEngine {
             Err(e) if e.to_string().contains("Not existing vector name") => {
                 // Fallback: try with named vector "Combined" (used when sparse embeddings are enabled)
                 tracing::debug!("Default vector not found, trying named vector 'Combined'");
-                let mut search_builder_named = SearchPointsBuilder::new(&collection_name, query_embedding_clone, limit as u64)
-                    .with_payload(true)
-                    .vector_name("Combined");
+                let mut search_builder_named =
+                    SearchPointsBuilder::new(&collection_name, query_embedding_clone, limit as u64)
+                        .with_payload(true)
+                        .vector_name("Combined");
 
                 if let Some(f) = qdrant_filter {
                     search_builder_named = search_builder_named.filter(f);
@@ -359,7 +394,11 @@ impl SwiftideSearchEngine {
     }
 
     /// Apply reranking to search results if reranking service is available
-    async fn apply_reranking(&self, query: &str, results: Vec<SearchResult>) -> Result<Vec<SearchResult>> {
+    async fn apply_reranking(
+        &self,
+        query: &str,
+        results: Vec<SearchResult>,
+    ) -> Result<Vec<SearchResult>> {
         match &self.rerank_service {
             Some(service) if service.is_enabled() => {
                 use super::hybrid::HybridSearch;
@@ -431,7 +470,13 @@ impl SwiftideSearchEngine {
         query: &str,
         limit_per_collection: usize,
     ) -> Result<Vec<MultiSearchResult>> {
-        self.search_multi_with_context(index_names, query, limit_per_collection, &QueryContext::default()).await
+        self.search_multi_with_context(
+            index_names,
+            query,
+            limit_per_collection,
+            &QueryContext::default(),
+        )
+        .await
     }
 
     /// Search across multiple collections with explicit query context
@@ -453,7 +498,8 @@ impl SwiftideSearchEngine {
         let search_futures: Vec<_> = index_names
             .iter()
             .map(|index_name| {
-                let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
+                let collection_name =
+                    format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
                 let embedding = query_embedding.clone();
                 let limit = limit_per_collection;
                 async move {
@@ -492,7 +538,10 @@ impl SwiftideSearchEngine {
 
         // Sort by score descending
         all_results.sort_by(|a, b| {
-            b.result.score.partial_cmp(&a.result.score).unwrap_or(std::cmp::Ordering::Equal)
+            b.result
+                .score
+                .partial_cmp(&a.result.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
 
         Ok(all_results)
@@ -507,13 +556,20 @@ impl SwiftideSearchEngine {
     ///
     /// # Returns
     /// A tuple of (content, total_lines, start_line, end_line) where start/end are the actual lines returned
-    pub async fn get_file(&self, path: &str, start_line: Option<u32>, end_line: Option<u32>) -> Result<FileContent> {
+    pub async fn get_file(
+        &self,
+        path: &str,
+        start_line: Option<u32>,
+        end_line: Option<u32>,
+    ) -> Result<FileContent> {
         let content = tokio::fs::read_to_string(path).await?;
         let lines: Vec<&str> = content.lines().collect();
         let total_lines = lines.len() as u32;
 
         // Convert to 0-based indices, defaulting to full file
-        let start = start_line.map(|l| (l.saturating_sub(1)) as usize).unwrap_or(0);
+        let start = start_line
+            .map(|l| (l.saturating_sub(1)) as usize)
+            .unwrap_or(0);
         let end = end_line.map(|l| l as usize).unwrap_or(lines.len());
 
         // Clamp to valid range
@@ -526,13 +582,16 @@ impl SwiftideSearchEngine {
         Ok(FileContent {
             content: selected_content,
             total_lines,
-            start_line: (start + 1) as u32,  // Back to 1-based
-            end_line: end as u32,            // 1-based inclusive
+            start_line: (start + 1) as u32, // Back to 1-based
+            end_line: end as u32,           // 1-based inclusive
         })
     }
 
     /// List all available collections (indexes)
-    pub async fn list_collections(&self, filter_type: Option<CollectionType>) -> Result<Vec<CollectionInfo>> {
+    pub async fn list_collections(
+        &self,
+        filter_type: Option<CollectionType>,
+    ) -> Result<Vec<CollectionInfo>> {
         let collections = self.qdrant.list_collections().await?;
         let code_prefix = format!("{}_", self.config.qdrant.collection_prefix);
         let logs_prefix = format!("{}_", self.config.logs.collection_prefix);
@@ -542,9 +601,15 @@ impl SwiftideSearchEngine {
             let name = &collection.name;
 
             let (index_name, collection_type) = if name.starts_with(&logs_prefix) {
-                (name.strip_prefix(&logs_prefix).unwrap_or(name).to_string(), CollectionType::Logs)
+                (
+                    name.strip_prefix(&logs_prefix).unwrap_or(name).to_string(),
+                    CollectionType::Logs,
+                )
             } else if name.starts_with(&code_prefix) {
-                (name.strip_prefix(&code_prefix).unwrap_or(name).to_string(), CollectionType::Code)
+                (
+                    name.strip_prefix(&code_prefix).unwrap_or(name).to_string(),
+                    CollectionType::Code,
+                )
             } else {
                 continue; // Skip unknown collections
             };
@@ -616,8 +681,14 @@ impl SwiftideSearchEngine {
     }
 
     /// Convert Qdrant search results to SearchResult structs
-    fn convert_search_results(&self, points: Vec<qdrant_client::qdrant::ScoredPoint>) -> Vec<SearchResult> {
-        points.iter().map(|p| self.convert_single_result(p)).collect()
+    fn convert_search_results(
+        &self,
+        points: Vec<qdrant_client::qdrant::ScoredPoint>,
+    ) -> Vec<SearchResult> {
+        points
+            .iter()
+            .map(|p| self.convert_single_result(p))
+            .collect()
     }
 
     fn convert_single_result(&self, point: &qdrant_client::qdrant::ScoredPoint) -> SearchResult {
@@ -756,4 +827,3 @@ impl QueryContext {
         }
     }
 }
-

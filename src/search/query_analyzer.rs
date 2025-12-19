@@ -135,7 +135,11 @@ impl QueryAnalyzer {
     }
 
     /// Parse the LLM response into QueryAnalysis
-    fn parse_analysis_response(&self, content: &str, original_query: &str) -> Result<QueryAnalysis> {
+    fn parse_analysis_response(
+        &self,
+        content: &str,
+        original_query: &str,
+    ) -> Result<QueryAnalysis> {
         // Try to extract JSON from the response
         let json_str = extract_json(content);
 
@@ -150,7 +154,9 @@ impl QueryAnalyzer {
 
         // Fallback to heuristic analysis if JSON parsing fails
         tracing::warn!("Failed to parse LLM response, using heuristic fallback");
-        Ok(super::strategy::detect_query_intent_heuristic(original_query))
+        Ok(super::strategy::detect_query_intent_heuristic(
+            original_query,
+        ))
     }
 }
 
@@ -231,11 +237,17 @@ mod tests {
 
     #[test]
     fn test_query_intent_parse() {
-        assert_eq!(QueryIntent::parse("implementation"), QueryIntent::Implementation);
+        assert_eq!(
+            QueryIntent::parse("implementation"),
+            QueryIntent::Implementation
+        );
         assert_eq!(QueryIntent::parse("usage"), QueryIntent::Usage);
         assert_eq!(QueryIntent::parse("debugging"), QueryIntent::Debugging);
         assert_eq!(QueryIntent::parse("testing"), QueryIntent::Testing);
-        assert_eq!(QueryIntent::parse("configuration"), QueryIntent::Configuration);
+        assert_eq!(
+            QueryIntent::parse("configuration"),
+            QueryIntent::Configuration
+        );
         assert_eq!(QueryIntent::parse("exploration"), QueryIntent::Exploration);
         assert_eq!(QueryIntent::parse("unknown"), QueryIntent::Implementation);
     }

@@ -112,7 +112,7 @@ impl ContentTypeClassifier {
             ],
             generated_patterns: vec![
                 "/vendor/".to_string(),
-                "vendor/".to_string(),   // Also match at start of path
+                "vendor/".to_string(), // Also match at start of path
                 "/node_modules/".to_string(),
                 "node_modules/".to_string(),
                 "/dist/".to_string(),
@@ -338,18 +338,36 @@ mod tests {
         assert_eq!(classifier.classify_str("lib/auth.py"), ContentType::Code);
         assert_eq!(classifier.classify_str("app/handler.ts"), ContentType::Code);
         assert_eq!(classifier.classify_str("pkg/server.go"), ContentType::Code);
-        assert_eq!(classifier.classify_str("src/Service.java"), ContentType::Code);
+        assert_eq!(
+            classifier.classify_str("src/Service.java"),
+            ContentType::Code
+        );
     }
 
     #[test]
     fn test_classify_test_files() {
         let classifier = ContentTypeClassifier::new();
 
-        assert_eq!(classifier.classify_str("src/auth_test.rs"), ContentType::Test);
-        assert_eq!(classifier.classify_str("tests/integration_test.rs"), ContentType::Test);
-        assert_eq!(classifier.classify_str("test/auth_spec.py"), ContentType::Test);
-        assert_eq!(classifier.classify_str("src/__tests__/auth.test.ts"), ContentType::Test);
-        assert_eq!(classifier.classify_str("spec/models/user_spec.rb"), ContentType::Test);
+        assert_eq!(
+            classifier.classify_str("src/auth_test.rs"),
+            ContentType::Test
+        );
+        assert_eq!(
+            classifier.classify_str("tests/integration_test.rs"),
+            ContentType::Test
+        );
+        assert_eq!(
+            classifier.classify_str("test/auth_spec.py"),
+            ContentType::Test
+        );
+        assert_eq!(
+            classifier.classify_str("src/__tests__/auth.test.ts"),
+            ContentType::Test
+        );
+        assert_eq!(
+            classifier.classify_str("spec/models/user_spec.rb"),
+            ContentType::Test
+        );
     }
 
     #[test]
@@ -358,9 +376,15 @@ mod tests {
 
         assert_eq!(classifier.classify_str("README.md"), ContentType::Docs);
         assert_eq!(classifier.classify_str("docs/guide.md"), ContentType::Docs);
-        assert_eq!(classifier.classify_str("CONTRIBUTING.md"), ContentType::Docs);
+        assert_eq!(
+            classifier.classify_str("CONTRIBUTING.md"),
+            ContentType::Docs
+        );
         assert_eq!(classifier.classify_str("doc/api.rst"), ContentType::Docs);
-        assert_eq!(classifier.classify_str("documentation/setup.txt"), ContentType::Docs);
+        assert_eq!(
+            classifier.classify_str("documentation/setup.txt"),
+            ContentType::Docs
+        );
     }
 
     #[test]
@@ -368,8 +392,14 @@ mod tests {
         let classifier = ContentTypeClassifier::new();
 
         assert_eq!(classifier.classify_str("config.toml"), ContentType::Config);
-        assert_eq!(classifier.classify_str("settings.yaml"), ContentType::Config);
-        assert_eq!(classifier.classify_str("config/database.yml"), ContentType::Config);
+        assert_eq!(
+            classifier.classify_str("settings.yaml"),
+            ContentType::Config
+        );
+        assert_eq!(
+            classifier.classify_str("config/database.yml"),
+            ContentType::Config
+        );
         assert_eq!(classifier.classify_str("package.json"), ContentType::Config);
         assert_eq!(classifier.classify_str("Dockerfile"), ContentType::Config);
         assert_eq!(classifier.classify_str("Makefile"), ContentType::Config);
@@ -381,13 +411,34 @@ mod tests {
     fn test_classify_generated_files() {
         let classifier = ContentTypeClassifier::new();
 
-        assert_eq!(classifier.classify_str("vendor/lib/auth.go"), ContentType::Generated);
-        assert_eq!(classifier.classify_str("node_modules/lodash/index.js"), ContentType::Generated);
-        assert_eq!(classifier.classify_str("dist/bundle.js"), ContentType::Generated);
-        assert_eq!(classifier.classify_str("target/debug/main"), ContentType::Generated);
-        assert_eq!(classifier.classify_str("src/proto.generated.ts"), ContentType::Generated);
-        assert_eq!(classifier.classify_str("api_pb2.py"), ContentType::Generated);
-        assert_eq!(classifier.classify_str("app.min.js"), ContentType::Generated);
+        assert_eq!(
+            classifier.classify_str("vendor/lib/auth.go"),
+            ContentType::Generated
+        );
+        assert_eq!(
+            classifier.classify_str("node_modules/lodash/index.js"),
+            ContentType::Generated
+        );
+        assert_eq!(
+            classifier.classify_str("dist/bundle.js"),
+            ContentType::Generated
+        );
+        assert_eq!(
+            classifier.classify_str("target/debug/main"),
+            ContentType::Generated
+        );
+        assert_eq!(
+            classifier.classify_str("src/proto.generated.ts"),
+            ContentType::Generated
+        );
+        assert_eq!(
+            classifier.classify_str("api_pb2.py"),
+            ContentType::Generated
+        );
+        assert_eq!(
+            classifier.classify_str("app.min.js"),
+            ContentType::Generated
+        );
     }
 
     #[test]
@@ -395,7 +446,10 @@ mod tests {
         let classifier = ContentTypeClassifier::new();
 
         assert_eq!(classifier.classify_str("data/users.csv"), ContentType::Data);
-        assert_eq!(classifier.classify_str("migrations/001_init.sql"), ContentType::Data);
+        assert_eq!(
+            classifier.classify_str("migrations/001_init.sql"),
+            ContentType::Data
+        );
         assert_eq!(classifier.classify_str("schema.graphql"), ContentType::Data);
     }
 
@@ -404,8 +458,14 @@ mod tests {
         let classifier = ContentTypeClassifier::new();
 
         // Code examples in docs folder should still be code
-        assert_eq!(classifier.classify_str("docs/examples/auth.rs"), ContentType::Code);
-        assert_eq!(classifier.classify_str("documentation/samples/api.py"), ContentType::Code);
+        assert_eq!(
+            classifier.classify_str("docs/examples/auth.rs"),
+            ContentType::Code
+        );
+        assert_eq!(
+            classifier.classify_str("documentation/samples/api.py"),
+            ContentType::Code
+        );
     }
 
     #[test]
@@ -416,7 +476,10 @@ mod tests {
         assert_eq!(ContentType::parse("docs"), Some(ContentType::Docs));
         assert_eq!(ContentType::parse("doc"), Some(ContentType::Docs));
         assert_eq!(ContentType::parse("config"), Some(ContentType::Config));
-        assert_eq!(ContentType::parse("generated"), Some(ContentType::Generated));
+        assert_eq!(
+            ContentType::parse("generated"),
+            Some(ContentType::Generated)
+        );
         assert_eq!(ContentType::parse("vendor"), Some(ContentType::Generated));
         assert_eq!(ContentType::parse("data"), Some(ContentType::Data));
         assert_eq!(ContentType::parse("unknown"), None);

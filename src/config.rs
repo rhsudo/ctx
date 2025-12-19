@@ -4,7 +4,7 @@ use async_openai::{
     types::{CreateEmbeddingRequestArgs, EmbeddingInput},
     Client,
 };
-use dialoguer::{Input, theme::ColorfulTheme};
+use dialoguer::{theme::ColorfulTheme, Input};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -52,8 +52,6 @@ pub struct Config {
     #[serde(default)]
     pub probe: ProbeConfig,
 }
-
-
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexingConfig {
@@ -1162,8 +1160,8 @@ impl Config {
         }
 
         // Check if we have an API base URL (either in rerank config or embedding config)
-        let has_api_base = self.embedding.rerank.api_base.is_some()
-            || self.embedding.api_base.is_some();
+        let has_api_base =
+            self.embedding.rerank.api_base.is_some() || self.embedding.api_base.is_some();
 
         // Validate URL format if present
         if let Some(ref url_str) = self.embedding.rerank.api_base {
@@ -1267,11 +1265,10 @@ impl Config {
             .input(EmbeddingInput::String("test".to_string()))
             .build()?;
 
-        let response = client
-            .embeddings()
-            .create(request)
-            .await
-            .context("Failed to call embeddings API - check your API base URL and model name")?;
+        let response =
+            client.embeddings().create(request).await.context(
+                "Failed to call embeddings API - check your API base URL and model name",
+            )?;
 
         let embedding = response
             .data
@@ -1289,8 +1286,7 @@ impl Config {
 
     /// Save configuration to ~/.ctx.toml (the default global location)
     pub fn save(&self) -> Result<PathBuf> {
-        let path = home_config_path()
-            .unwrap_or_else(|| PathBuf::from("ctx.toml"));
+        let path = home_config_path().unwrap_or_else(|| PathBuf::from("ctx.toml"));
         self.save_to(path)
     }
 
@@ -1352,7 +1348,9 @@ impl Config {
             "embedding.rerank.api_base" => self.embedding.rerank.api_base.clone(),
             "embedding.rerank.model" => Some(self.embedding.rerank.model.clone()),
             "embedding.rerank.top_k" => Some(self.embedding.rerank.top_k.to_string()),
-            "embedding.rerank.score_threshold" => Some(self.embedding.rerank.score_threshold.to_string()),
+            "embedding.rerank.score_threshold" => {
+                Some(self.embedding.rerank.score_threshold.to_string())
+            }
             "embedding.rerank.timeout_secs" => Some(self.embedding.rerank.timeout_secs.to_string()),
             // Workflow rerank config getters
             "query.rerank.codebase_search" => Some(self.query.rerank.codebase_search.to_string()),
@@ -1489,33 +1487,33 @@ impl Config {
         if let Some(ref api_base) = options.embedding_api_base {
             self.embedding.api_base = Some(api_base.clone());
             embeddings_from_cli_or_env = true;
-        } else if let Ok(api_base) = std::env::var("INDEXER_EMBEDDING_API_BASE") {
+        } else if let Ok(api_base) = std::env::var("CTX_EMBEDDING_API_BASE") {
             self.embedding.api_base = Some(api_base);
             embeddings_from_cli_or_env = true;
         }
 
         if let Some(ref model) = options.embedding_model {
             self.embedding.model = model.clone();
-        } else if let Ok(model) = std::env::var("INDEXER_EMBEDDING_MODEL") {
+        } else if let Ok(model) = std::env::var("CTX_EMBEDDING_MODEL") {
             self.embedding.model = model;
         }
 
         if let Some(ref api_key) = options.embedding_api_key {
             self.embedding.api_key = Some(api_key.clone());
-        } else if let Ok(api_key) = std::env::var("INDEXER_EMBEDDING_API_KEY") {
+        } else if let Ok(api_key) = std::env::var("CTX_EMBEDDING_API_KEY") {
             self.embedding.api_key = Some(api_key);
         }
 
         // Apply qdrant options: CLI > env var > existing
         if let Some(ref url) = options.qdrant_url {
             self.qdrant.url = url.clone();
-        } else if let Ok(url) = std::env::var("INDEXER_QDRANT_URL") {
+        } else if let Ok(url) = std::env::var("CTX_QDRANT_URL") {
             self.qdrant.url = url;
         }
 
         if let Some(ref prefix) = options.qdrant_collection_prefix {
             self.qdrant.collection_prefix = prefix.clone();
-        } else if let Ok(prefix) = std::env::var("INDEXER_QDRANT_COLLECTION_PREFIX") {
+        } else if let Ok(prefix) = std::env::var("CTX_QDRANT_COLLECTION_PREFIX") {
             self.qdrant.collection_prefix = prefix;
         }
 
@@ -1523,28 +1521,28 @@ impl Config {
         let has_chat_options = options.chat_api_base.is_some()
             || options.chat_model.is_some()
             || options.chat_api_key.is_some()
-            || std::env::var("INDEXER_CHAT_API_BASE").is_ok()
-            || std::env::var("INDEXER_CHAT_MODEL").is_ok()
-            || std::env::var("INDEXER_CHAT_API_KEY").is_ok();
+            || std::env::var("CTX_CHAT_API_BASE").is_ok()
+            || std::env::var("CTX_CHAT_MODEL").is_ok()
+            || std::env::var("CTX_CHAT_API_KEY").is_ok();
 
         if has_chat_options {
             let chat = self.chat.get_or_insert_with(ChatConfig::default);
 
             if let Some(ref api_base) = options.chat_api_base {
                 chat.api_base = Some(api_base.clone());
-            } else if let Ok(api_base) = std::env::var("INDEXER_CHAT_API_BASE") {
+            } else if let Ok(api_base) = std::env::var("CTX_CHAT_API_BASE") {
                 chat.api_base = Some(api_base);
             }
 
             if let Some(ref model) = options.chat_model {
                 chat.model = model.clone();
-            } else if let Ok(model) = std::env::var("INDEXER_CHAT_MODEL") {
+            } else if let Ok(model) = std::env::var("CTX_CHAT_MODEL") {
                 chat.model = model;
             }
 
             if let Some(ref api_key) = options.chat_api_key {
                 chat.api_key = Some(api_key.clone());
-            } else if let Ok(api_key) = std::env::var("INDEXER_CHAT_API_KEY") {
+            } else if let Ok(api_key) = std::env::var("CTX_CHAT_API_KEY") {
                 chat.api_key = Some(api_key);
             }
         }

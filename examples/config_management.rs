@@ -42,7 +42,10 @@ fn main() -> anyhow::Result<()> {
     println!("  Embedding model: {}", custom_config.embedding.model);
     println!("  API base: {:?}", custom_config.embedding.api_base);
     println!("  Vector size: {}", custom_config.embedding.vector_size);
-    println!("  File patterns: {:?}", custom_config.indexing.file_patterns);
+    println!(
+        "  File patterns: {:?}",
+        custom_config.indexing.file_patterns
+    );
     println!();
 
     // Example 3: Using get/set methods
@@ -50,7 +53,10 @@ fn main() -> anyhow::Result<()> {
     let mut config = Config::default();
 
     // Get values
-    println!("  Getting 'embedding.model': {:?}", config.get("embedding.model"));
+    println!(
+        "  Getting 'embedding.model': {:?}",
+        config.get("embedding.model")
+    );
     println!("  Getting 'qdrant.url': {:?}", config.get("qdrant.url"));
     println!("  Getting 'unknown.key': {:?}", config.get("unknown.key"));
 
@@ -58,8 +64,14 @@ fn main() -> anyhow::Result<()> {
     config.set("embedding.model", "text-embedding-ada-002")?;
     config.set("indexing.chunk_size", "2000")?;
 
-    println!("  After setting 'embedding.model': {:?}", config.get("embedding.model"));
-    println!("  After setting 'indexing.chunk_size': {:?}", config.get("indexing.chunk_size"));
+    println!(
+        "  After setting 'embedding.model': {:?}",
+        config.get("embedding.model")
+    );
+    println!(
+        "  After setting 'indexing.chunk_size': {:?}",
+        config.get("indexing.chunk_size")
+    );
     println!();
 
     // Example 4: Configuration validation
@@ -67,17 +79,26 @@ fn main() -> anyhow::Result<()> {
 
     // Default config without API key is not configured for OpenAI
     let unconfigured = Config::default();
-    println!("  Is embeddings configured (default): {}", unconfigured.is_embeddings_configured());
+    println!(
+        "  Is embeddings configured (default): {}",
+        unconfigured.is_embeddings_configured()
+    );
 
     // Config with API base (local endpoint) is configured
     let mut local_config = Config::default();
     local_config.embedding.api_base = Some("http://localhost:11434/v1".to_string());
-    println!("  Is embeddings configured (local): {}", local_config.is_embeddings_configured());
+    println!(
+        "  Is embeddings configured (local): {}",
+        local_config.is_embeddings_configured()
+    );
 
     // Config with API key is configured
     let mut openai_config = Config::default();
     openai_config.embedding.api_key = Some("sk-test-key".to_string());
-    println!("  Is embeddings configured (with key): {}", openai_config.is_embeddings_configured());
+    println!(
+        "  Is embeddings configured (with key): {}",
+        openai_config.is_embeddings_configured()
+    );
     println!();
 
     // Example 5: Serialize to TOML
@@ -110,4 +131,3 @@ collection_prefix = "myapp"
     println!("\n=== Example complete ===");
     Ok(())
 }
-

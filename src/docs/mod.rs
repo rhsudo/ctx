@@ -14,8 +14,8 @@ mod search;
 mod summarizer;
 
 pub use crawler::{DocsCrawler, ProgressCallback};
-pub use discovery::{DocsDiscovery, DiscoveryResult, DiscoverySource};
+pub use discovery::{DiscoveryResult, DiscoverySource, DocsDiscovery};
 pub use indexer::{DocsIndexingPipeline, DocsIndexingSummary};
-pub use models::{DocPage, DocsMetadata, CrawlProgress};
-pub use search::{DocsSearchEngine, DocsSearchResult, DocsCollectionInfo, format_docs_results};
+pub use models::{CrawlProgress, DocPage, DocsMetadata};
+pub use search::{format_docs_results, DocsCollectionInfo, DocsSearchEngine, DocsSearchResult};
 pub use summarizer::{DocsSummarizer, DocsSummary};

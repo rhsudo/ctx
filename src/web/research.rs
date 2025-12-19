@@ -21,8 +21,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::config::Config;
-use crate::search::SearchEngine;
 use crate::search::rerank::{RerankRequest, RerankService};
+use crate::search::SearchEngine;
 
 use super::client::{Crawl4AIClient, SearXNGClient};
 use super::models::{
@@ -117,7 +117,8 @@ impl ResearchEngine {
         let client = Client::with_config(openai_config).with_http_client(http_client);
 
         // Initialize rerank service if enabled
-        let rerank_service = if config.embedding.rerank.enabled && config.query.rerank.web_research {
+        let rerank_service = if config.embedding.rerank.enabled && config.query.rerank.web_research
+        {
             match RerankService::from_config(
                 config.embedding.rerank.clone(),
                 config.embedding.api_base.as_deref(),
@@ -162,7 +163,15 @@ impl ResearchEngine {
         stream: bool,
         terse: bool,
     ) -> Result<ResearchReport> {
-        self.research_internal(topic, include_code_index, index_name, manager, stream, terse).await
+        self.research_internal(
+            topic,
+            include_code_index,
+            index_name,
+            manager,
+            stream,
+            terse,
+        )
+        .await
     }
 
     /// Conduct comprehensive research on a topic
@@ -174,7 +183,15 @@ impl ResearchEngine {
         manager: &SessionManager,
         stream: bool,
     ) -> Result<ResearchReport> {
-        self.research_internal(topic, include_code_index, index_name, manager, stream, false).await
+        self.research_internal(
+            topic,
+            include_code_index,
+            index_name,
+            manager,
+            stream,
+            false,
+        )
+        .await
     }
 
     /// Internal research implementation with terse mode support
@@ -720,11 +737,7 @@ impl ResearchEngine {
             })
             .collect();
 
-        tracing::debug!(
-            "Reranking {} pages for topic: {}",
-            documents.len(),
-            topic
-        );
+        tracing::debug!("Reranking {} pages for topic: {}", documents.len(), topic);
 
         // Rerank the documents
         let rerank_request = RerankRequest {
@@ -749,8 +762,7 @@ impl ResearchEngine {
 
         // If reranking returned fewer results than requested, append remaining pages
         if reordered_pages.len() < top_k {
-            let reranked_indices: HashSet<usize> =
-                rerank_results.iter().map(|r| r.index).collect();
+            let reranked_indices: HashSet<usize> = rerank_results.iter().map(|r| r.index).collect();
 
             for (idx, page) in pages.iter().enumerate() {
                 if !reranked_indices.contains(&idx) && reordered_pages.len() < top_k {

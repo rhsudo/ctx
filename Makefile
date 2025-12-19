@@ -73,7 +73,7 @@ probe-info:
 		PROBE_SIZE=$$(du -h "$$REAL_PATH" | cut -f1); \
 		echo "Binary size: $$PROBE_SIZE"; \
 		echo ""; \
-		echo "Embedding will add ~$$PROBE_SIZE to the indexer binary."; \
+		echo "Embedding will add ~$$PROBE_SIZE to the ctx binary."; \
 		echo ""; \
 		echo "To build with embedded probe:"; \
 		echo "  make build-with-probe"; \
@@ -208,7 +208,7 @@ crawl4ai-logs:
 	docker compose logs -f crawl4ai
 
 # =============================================================================
-# INDEXER WORKFLOW TARGETS
+# CTX WORKFLOW TARGETS
 # =============================================================================
 
 ## Index current directory (requires OPENAI_API_KEY or local endpoint)
@@ -217,7 +217,7 @@ index:
 		echo "Usage: make index PATH_TO_INDEX=/path/to/project"; \
 		exit 1; \
 	fi
-	./target/release/indexer index $(PATH_TO_INDEX) $(ARGS)
+	./target/release/ctx index $(PATH_TO_INDEX) $(ARGS)
 
 ## Search indexed codebase
 search:
@@ -225,15 +225,15 @@ search:
 		echo "Usage: make search QUERY='your search query'"; \
 		exit 1; \
 	fi
-	./target/release/indexer search "$(QUERY)" $(ARGS)
+	./target/release/ctx search "$(QUERY)" $(ARGS)
 
 ## Start MCP server (stdio mode)
 serve:
-	./target/release/indexer serve --stdio $(ARGS)
+	./target/release/ctx serve --stdio $(ARGS)
 
 ## Start MCP server (SSE mode)
 serve-sse:
-	./target/release/indexer serve --sse --port $(or $(PORT),8080) $(ARGS)
+	./target/release/ctx serve --sse --port $(or $(PORT),8080) $(ARGS)
 
 # =============================================================================
 # QUICK START WORKFLOW
@@ -246,7 +246,7 @@ setup: release docker-start
 	@echo ""
 	@echo "Next steps:"
 	@echo "  1. Set your OpenAI API key:  export OPENAI_API_KEY='sk-...'"
-	@echo "     OR configure a local endpoint in indexer.toml"
+	@echo "     OR configure a local endpoint in ctx.toml"
 	@echo ""
 	@echo "  2. Index a project:  make index PATH_TO_INDEX=/path/to/project"
 	@echo "  3. Search:           make search QUERY='your query'"
@@ -254,36 +254,36 @@ setup: release docker-start
 
 ## Create example config file
 config:
-	@if [ -f indexer.toml ]; then \
-		echo "indexer.toml already exists"; \
+	@if [ -f ctx.toml ]; then \
+		echo "ctx.toml already exists"; \
 	else \
-		echo '# Indexer Configuration' > indexer.toml; \
-		echo '' >> indexer.toml; \
-		echo '[indexing]' >> indexer.toml; \
-		echo 'chunk_size = 1000' >> indexer.toml; \
-		echo 'chunk_overlap = 200' >> indexer.toml; \
-		echo 'file_patterns = ["*.rs", "*.py", "*.ts", "*.js", "*.go", "*.java", "*.md"]' >> indexer.toml; \
-		echo 'ignore_patterns = ["target/", "node_modules/", ".git/", "dist/", "build/"]' >> indexer.toml; \
-		echo '' >> indexer.toml; \
-		echo '[embedding]' >> indexer.toml; \
-		echo '# OpenAI (default)' >> indexer.toml; \
-		echo 'model = "text-embedding-3-small"' >> indexer.toml; \
-		echo 'vector_size = 1536' >> indexer.toml; \
-		echo '' >> indexer.toml; \
-		echo '# For local OpenAI-compatible endpoint (e.g., Ollama, LM Studio, vLLM):' >> indexer.toml; \
-		echo '# api_base = "http://localhost:11434/v1"' >> indexer.toml; \
-		echo '# api_key = "ollama"  # Some endpoints require any non-empty key' >> indexer.toml; \
-		echo '# model = "nomic-embed-text"' >> indexer.toml; \
-		echo '# vector_size = 768' >> indexer.toml; \
-		echo '' >> indexer.toml; \
-		echo '[qdrant]' >> indexer.toml; \
-		echo 'url = "http://localhost:6334"' >> indexer.toml; \
-		echo 'collection_prefix = "indexer"' >> indexer.toml; \
-		echo '' >> indexer.toml; \
-		echo '[mcp]' >> indexer.toml; \
-		echo 'transport = "stdio"' >> indexer.toml; \
-		echo 'sse_port = 8080' >> indexer.toml; \
-		echo "✓ Created indexer.toml"; \
+		echo '# ctx Configuration' > ctx.toml; \
+		echo '' >> ctx.toml; \
+		echo '[indexing]' >> ctx.toml; \
+		echo 'chunk_size = 1000' >> ctx.toml; \
+		echo 'chunk_overlap = 200' >> ctx.toml; \
+		echo 'file_patterns = ["*.rs", "*.py", "*.ts", "*.js", "*.go", "*.java", "*.md"]' >> ctx.toml; \
+		echo 'ignore_patterns = ["target/", "node_modules/", ".git/", "dist/", "build/"]' >> ctx.toml; \
+		echo '' >> ctx.toml; \
+		echo '[embedding]' >> ctx.toml; \
+		echo '# OpenAI (default)' >> ctx.toml; \
+		echo 'model = "text-embedding-3-small"' >> ctx.toml; \
+		echo 'vector_size = 1536' >> ctx.toml; \
+		echo '' >> ctx.toml; \
+		echo '# For local OpenAI-compatible endpoint (e.g., Ollama, LM Studio, vLLM):' >> ctx.toml; \
+		echo '# api_base = "http://localhost:11434/v1"' >> ctx.toml; \
+		echo '# api_key = "ollama"  # Some endpoints require any non-empty key' >> ctx.toml; \
+		echo '# model = "nomic-embed-text"' >> ctx.toml; \
+		echo '# vector_size = 768' >> ctx.toml; \
+		echo '' >> ctx.toml; \
+		echo '[qdrant]' >> ctx.toml; \
+		echo 'url = "http://localhost:6334"' >> ctx.toml; \
+		echo 'collection_prefix = "ctx"' >> ctx.toml; \
+		echo '' >> ctx.toml; \
+		echo '[mcp]' >> ctx.toml; \
+		echo 'transport = "stdio"' >> ctx.toml; \
+		echo 'sse_port = 8080' >> ctx.toml; \
+		echo "✓ Created ctx.toml"; \
 	fi
 
 # =============================================================================
@@ -292,7 +292,7 @@ config:
 
 ## Show this help
 help:
-	@echo "Indexer - Codebase Indexing Tool with MCP Server"
+	@echo "ctx - Codebase Context Tool with MCP Server"
 	@echo ""
 	@echo "Usage: make [target]"
 	@echo ""

@@ -871,4 +871,3 @@ pub enum ConfigAction {
         value: String,
     },
 }
-

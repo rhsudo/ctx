@@ -15,9 +15,7 @@
 
 use anyhow::Result;
 use ctx::config::{Config, DocsConfig};
-use ctx::docs::{
-    CrawlProgress, DocsCrawler, DocsIndexingPipeline, DocsSearchEngine,
-};
+use ctx::docs::{CrawlProgress, DocsCrawler, DocsIndexingPipeline, DocsSearchEngine};
 use std::env;
 use std::path::Path;
 use std::sync::Arc;
@@ -34,10 +32,7 @@ async fn main() -> Result<()> {
     println!("Configuration:");
     println!("  Chunk size: {} chars", docs_config.chunk_size);
     println!("  Max pages: {}", docs_config.max_pages);
-    println!(
-        "  Collection prefix: {}",
-        &config.qdrant.collection_prefix
-    );
+    println!("  Collection prefix: {}", &config.qdrant.collection_prefix);
     println!();
 
     let args: Vec<String> = env::args().collect();
@@ -68,10 +63,7 @@ async fn main() -> Result<()> {
             search_docs(&config, query).await?;
         }
         source => {
-            let name = args
-                .get(2)
-                .cloned()
-                .unwrap_or_else(|| extract_name(source));
+            let name = args.get(2).cloned().unwrap_or_else(|| extract_name(source));
             index_docs(&config, &docs_config, source, &name).await?;
         }
     }
@@ -179,15 +171,17 @@ async fn index_local_docs(
 
     if pages.is_empty() {
         println!("⚠️  No documentation files found");
-        println!(
-            "   Supported extensions: {:?}",
-            docs_config.file_patterns
-        );
+        println!("   Supported extensions: {:?}", docs_config.file_patterns);
         return Ok(());
     }
 
     for (i, page) in pages.iter().take(5).enumerate() {
-        println!("   {}. {} ({} chars)", i + 1, page.source, page.content.len());
+        println!(
+            "   {}. {} ({} chars)",
+            i + 1,
+            page.source,
+            page.content.len()
+        );
     }
     if pages.len() > 5 {
         println!("   ... and {} more files", pages.len() - 5);

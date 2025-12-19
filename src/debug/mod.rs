@@ -3,9 +3,8 @@
 //! This module provides functionality for analyzing error messages, stack traces,
 //! and symptom descriptions to identify root causes in the codebase.
 
-mod error_parser;
 mod engine;
+mod error_parser;
 
-pub use engine::{DebugEngine, DebugAnalysis, LikelyCause, InvestigationStep};
-pub use error_parser::{ErrorParser, ParsedError, ErrorType};
-
+pub use engine::{DebugAnalysis, DebugEngine, InvestigationStep, LikelyCause};
+pub use error_parser::{ErrorParser, ErrorType, ParsedError};

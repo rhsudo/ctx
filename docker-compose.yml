@@ -1,7 +1,7 @@
 services:
   qdrant:
     image: qdrant/qdrant:latest
-    container_name: indexer-qdrant
+    container_name: ctx-qdrant
     ports:
       - "6333:6333"  # REST API
       - "6334:6334"  # gRPC API

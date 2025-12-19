@@ -31,8 +31,8 @@ impl Default for ParserConfig {
                 "%Y-%m-%d %H:%M:%S%.f".to_string(),
                 "%Y-%m-%d %H:%M:%S".to_string(),
                 // Common log formats
-                "%d/%b/%Y:%H:%M:%S %z".to_string(),  // Apache
-                "%b %d %H:%M:%S".to_string(),         // Syslog (no year)
+                "%d/%b/%Y:%H:%M:%S %z".to_string(), // Apache
+                "%b %d %H:%M:%S".to_string(),       // Syslog (no year)
             ],
             custom_patterns: Vec::new(),
             default_service: None,
@@ -119,7 +119,9 @@ impl LogParser {
 
             // Apply service from path if not extracted
             if entry.service.is_none() {
-                entry.service = service.clone().or_else(|| self.config.default_service.clone());
+                entry.service = service
+                    .clone()
+                    .or_else(|| self.config.default_service.clone());
             }
 
             entries.push(entry);
@@ -151,7 +153,9 @@ impl LogParser {
             })
             .and_then(|v| match v {
                 serde_json::Value::String(s) => LogLevel::parse(s),
-                serde_json::Value::Number(n) => n.as_u64().and_then(|n| LogLevel::from_numeric(n as u8)),
+                serde_json::Value::Number(n) => {
+                    n.as_u64().and_then(|n| LogLevel::from_numeric(n as u8))
+                }
                 _ => None,
             })
             .unwrap_or_default();
@@ -193,10 +197,29 @@ impl LogParser {
         if let Some(o) = obj {
             for (k, v) in o {
                 let key = k.to_string();
-                if !["timestamp", "time", "@timestamp", "ts", "level", "severity",
-                     "lvl", "message", "msg", "body", "service", "service_name",
-                     "app", "application", "trace_id", "traceId", "request_id",
-                     "requestId", "correlation_id"].contains(&key.as_str()) {
+                if ![
+                    "timestamp",
+                    "time",
+                    "@timestamp",
+                    "ts",
+                    "level",
+                    "severity",
+                    "lvl",
+                    "message",
+                    "msg",
+                    "body",
+                    "service",
+                    "service_name",
+                    "app",
+                    "application",
+                    "trace_id",
+                    "traceId",
+                    "request_id",
+                    "requestId",
+                    "correlation_id",
+                ]
+                .contains(&key.as_str())
+                {
                     if let Some(s) = v.as_str() {
                         fields.insert(key, s.to_string());
                     } else if !v.is_object() && !v.is_array() {
@@ -225,7 +248,8 @@ impl LogParser {
         let timestamp = self.extract_timestamp(line);
 
         // Extract log level
-        let level = self.level_pattern
+        let level = self
+            .level_pattern
             .find(line)
             .and_then(|m| LogLevel::parse(m.as_str()))
             .unwrap_or_default();
@@ -325,13 +349,16 @@ impl LogParser {
     /// Try to extract service name from log content
     fn extract_service_from_content(&self, line: &str) -> Option<String> {
         // Look for common service patterns in brackets
-        let bracket_pattern = Regex::new(r"\[([a-zA-Z][a-zA-Z0-9_-]*(?:[-_][a-zA-Z0-9]+)*)\]").ok()?;
+        let bracket_pattern =
+            Regex::new(r"\[([a-zA-Z][a-zA-Z0-9_-]*(?:[-_][a-zA-Z0-9]+)*)\]").ok()?;
         if let Some(caps) = bracket_pattern.captures(line) {
             if let Some(m) = caps.get(1) {
                 let candidate = m.as_str();
                 // Filter out obvious non-service names
-                if !["main", "thread", "INFO", "DEBUG", "WARN", "ERROR", "TRACE", "FATAL"]
-                    .contains(&candidate.to_uppercase().as_str())
+                if ![
+                    "main", "thread", "INFO", "DEBUG", "WARN", "ERROR", "TRACE", "FATAL",
+                ]
+                .contains(&candidate.to_uppercase().as_str())
                 {
                     return Some(candidate.to_string());
                 }
@@ -354,8 +381,16 @@ impl LogParser {
             .trim_end_matches("-logs");
 
         // If the result is too generic, try parent directory
-        if ["app", "application", "server", "service", "main", "log", "logs"]
-            .contains(&service.to_lowercase().as_str())
+        if [
+            "app",
+            "application",
+            "server",
+            "service",
+            "main",
+            "log",
+            "logs",
+        ]
+        .contains(&service.to_lowercase().as_str())
         {
             if let Some(parent) = path.parent() {
                 if let Some(parent_name) = parent.file_name() {
@@ -408,4 +443,3 @@ mod tests {
         assert_eq!(LogLevel::parse("INF"), Some(LogLevel::Info));
     }
 }
-

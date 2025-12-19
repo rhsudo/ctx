@@ -182,11 +182,11 @@ impl ResultSynthesizer {
         prompt.push_str("Search Results:\n\n");
 
         for (idx, result) in results.iter().enumerate() {
+            prompt.push_str(&format!("--- Result {} ---\n", idx));
             prompt.push_str(&format!(
-                "--- Result {} ---\n",
-                idx
+                "File: {} (lines {}-{})\n",
+                result.file_path, result.start_line, result.end_line
             ));
-            prompt.push_str(&format!("File: {} (lines {}-{})\n", result.file_path, result.start_line, result.end_line));
 
             if let Some(ref lang) = result.language {
                 prompt.push_str(&format!("Language: {}\n", lang));
@@ -209,7 +209,12 @@ impl ResultSynthesizer {
     }
 
     /// Parse the LLM response into SearchSynthesis
-    fn parse_synthesis_response(&self, content: &str, result_count: usize, raw_response: &str) -> Result<SearchSynthesis> {
+    fn parse_synthesis_response(
+        &self,
+        content: &str,
+        result_count: usize,
+        raw_response: &str,
+    ) -> Result<SearchSynthesis> {
         let json_str = extract_json(content);
 
         match serde_json::from_str::<SynthesisResponse>(&json_str) {
@@ -232,7 +237,11 @@ impl ResultSynthesizer {
             }
             Err(e) => {
                 // Log the parse error for debugging
-                tracing::debug!("Failed to parse synthesis JSON: {}. Extracted: {}", e, &json_str[..json_str.len().min(200)]);
+                tracing::debug!(
+                    "Failed to parse synthesis JSON: {}. Extracted: {}",
+                    e,
+                    &json_str[..json_str.len().min(200)]
+                );
 
                 // Fallback: use the raw LLM response as the summary
                 Ok(SearchSynthesis {
@@ -409,7 +418,8 @@ mod tests {
         };
 
         let json = serde_json::to_string(&synthesis).expect("Should serialize");
-        let deserialized: SearchSynthesis = serde_json::from_str(&json).expect("Should deserialize");
+        let deserialized: SearchSynthesis =
+            serde_json::from_str(&json).expect("Should deserialize");
 
         assert_eq!(deserialized.summary, synthesis.summary);
         assert_eq!(deserialized.key_findings.len(), 2);

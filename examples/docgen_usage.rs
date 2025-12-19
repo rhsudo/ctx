@@ -9,7 +9,7 @@
 //! Prerequisites:
 //! - Qdrant running (make qdrant-start)
 //! - OpenAI API key or compatible LLM endpoint configured
-//! - A codebase indexed with `indexer index`
+//! - A codebase indexed with `ctx index`
 //!
 //! Run with: cargo run --example docgen_usage
 
@@ -40,15 +40,15 @@ async fn main() -> Result<()> {
 
     match args[1].as_str() {
         "analyze" => {
-            let index_name = args.get(2).map(|s| s.as_str()).unwrap_or("indexer");
+            let index_name = args.get(2).map(|s| s.as_str()).unwrap_or("ctx");
             analyze_codebase(&config, index_name).await?;
         }
         "plan" => {
-            let index_name = args.get(2).map(|s| s.as_str()).unwrap_or("indexer");
+            let index_name = args.get(2).map(|s| s.as_str()).unwrap_or("ctx");
             show_plan(&config, index_name).await?;
         }
         "generate" => {
-            let index_name = args.get(2).map(|s| s.as_str()).unwrap_or("indexer");
+            let index_name = args.get(2).map(|s| s.as_str()).unwrap_or("ctx");
             let output = args.get(3).map(|s| s.as_str()).unwrap_or("./docs");
             generate_docs(&config, index_name, output).await?;
         }
@@ -153,7 +153,7 @@ async fn show_plan(config: &Config, index_name: &str) -> Result<()> {
     println!("📝 Documentation Plan for: {}\n", index_name);
 
     if !config.is_chat_configured() {
-        println!("⚠️  Chat/LLM not configured. Add [chat] section to indexer.toml");
+        println!("⚠️  Chat/LLM not configured. Add [chat] section to ctx.toml");
         println!("   Example:");
         println!("   [chat]");
         println!("   model = \"gpt-4o-mini\"");
@@ -200,7 +200,7 @@ async fn generate_docs(config: &Config, index_name: &str, output: &str) -> Resul
     println!("   Output: {}\n", output);
 
     if !config.is_chat_configured() {
-        println!("⚠️  Chat/LLM not configured. Add [chat] section to indexer.toml");
+        println!("⚠️  Chat/LLM not configured. Add [chat] section to ctx.toml");
         return Ok(());
     }
 
@@ -295,7 +295,7 @@ fn list_section_types() {
 
     println!("Custom sections can also be specified with any name.");
     println!("\nUsage with CLI:");
-    println!("  indexer docgen --sections overview,getting-started,api-reference");
+    println!("  ctx docgen --sections overview,getting-started,api-reference");
 }
 
 /// Check git repository status
@@ -314,7 +314,7 @@ fn check_git_status(path: &str) {
             }
             println!("\nOptions:");
             println!("  1. Commit or stash your changes first");
-            println!("  2. Use `indexer docgen --autoaccept` to skip git review");
+            println!("  2. Use `ctx docgen --autoaccept` to skip git review");
         }
         GitStatus::NotARepo => {
             println!("ℹ️  Not a git repository");
@@ -331,7 +331,10 @@ async fn demo_mdbook(path: &str) -> Result<()> {
 
     if project.exists() {
         println!("ℹ️  mdbook project already exists");
-        println!("   Chapters: {:?}", project.chapter_paths().keys().collect::<Vec<_>>());
+        println!(
+            "   Chapters: {:?}",
+            project.chapter_paths().keys().collect::<Vec<_>>()
+        );
         return Ok(());
     }
 

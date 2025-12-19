@@ -51,11 +51,13 @@ impl SymbolExtractor {
     }
 
     /// Extract symbols from a code chunk based on file extension
-    pub fn extract_symbols(&self, content: &str, file_path: &Path, start_line_offset: u32) -> Vec<Symbol> {
-        let extension = file_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("");
+    pub fn extract_symbols(
+        &self,
+        content: &str,
+        file_path: &Path,
+        start_line_offset: u32,
+    ) -> Vec<Symbol> {
+        let extension = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
         match extension {
             "rs" => self.extract_rust_symbols(content, file_path, start_line_offset),
@@ -85,7 +87,9 @@ impl SymbolExtractor {
             } else if line_num == 0 && !line.is_empty() {
                 // Check if this is a continuation of a function signature from previous chunk
                 // e.g., chunk starts with "render_pages_to_images(" after "fn" was in previous chunk
-                if let Some(symbol) = self.parse_rust_fn_continuation(line, &file_path_str, absolute_line) {
+                if let Some(symbol) =
+                    self.parse_rust_fn_continuation(line, &file_path_str, absolute_line)
+                {
                     symbols.push(symbol);
                 }
             }
@@ -128,12 +132,22 @@ impl SymbolExtractor {
 
     /// Parse a function continuation where the chunk starts with just the function name
     /// This handles cases where AST chunking splits "fn" from "function_name("
-    fn parse_rust_fn_continuation(&self, line: &str, file_path: &str, line_num: u32) -> Option<Symbol> {
+    fn parse_rust_fn_continuation(
+        &self,
+        line: &str,
+        file_path: &str,
+        line_num: u32,
+    ) -> Option<Symbol> {
         // Line should look like: "function_name(" or " function_name("
         let line = line.trim();
 
         // Must start with an identifier (letter or underscore) and contain opening paren
-        if !line.chars().next().map(|c| c.is_ascii_alphabetic() || c == '_').unwrap_or(false) {
+        if !line
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_alphabetic() || c == '_')
+            .unwrap_or(false)
+        {
             return None;
         }
 
@@ -147,7 +161,10 @@ impl SymbolExtractor {
 
         // Must be a valid identifier (alphanumeric + underscore, possibly with generics)
         let name_without_generics = name.split('<').next().unwrap_or(name);
-        if !name_without_generics.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if !name_without_generics
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
             return None;
         }
 
@@ -391,9 +408,7 @@ impl SymbolExtractor {
         }
 
         // Strip trailing whitespace and punctuation
-        result
-            .trim_end_matches(['{', ' ', '\t'])
-            .to_string()
+        result.trim_end_matches(['{', ' ', '\t']).to_string()
     }
 
     /// Find matching closing bracket, handling nested brackets
@@ -610,7 +625,12 @@ impl SymbolExtractor {
         })
     }
 
-    fn extract_typescript_symbols(&self, content: &str, file_path: &Path, offset: u32) -> Vec<Symbol> {
+    fn extract_typescript_symbols(
+        &self,
+        content: &str,
+        file_path: &Path,
+        offset: u32,
+    ) -> Vec<Symbol> {
         let mut symbols = vec![];
         let file_path_str = file_path.to_string_lossy().to_string();
 
@@ -926,10 +946,7 @@ impl SymbolExtractor {
 
             // Extract receiver type
             let receiver = &rest[1..receiver_end];
-            let type_name = receiver
-                .split_whitespace()
-                .last()?
-                .trim_start_matches('*');
+            let type_name = receiver.split_whitespace().last()?.trim_start_matches('*');
 
             (name, Some(type_name.to_string()))
         } else {
@@ -1032,7 +1049,8 @@ impl SymbolExtractor {
             }
 
             // Interfaces: public interface Name
-            if let Some(symbol) = self.parse_java_interface(trimmed, &file_path_str, absolute_line) {
+            if let Some(symbol) = self.parse_java_interface(trimmed, &file_path_str, absolute_line)
+            {
                 symbols.push(symbol);
             }
 
@@ -1108,8 +1126,12 @@ impl SymbolExtractor {
 
     fn parse_java_method(&self, line: &str, file_path: &str, line_num: u32) -> Option<Symbol> {
         // Skip lines that don't look like method declarations
-        if !line.contains('(') || line.contains("new ") || line.starts_with("if ")
-            || line.starts_with("for ") || line.starts_with("while ") {
+        if !line.contains('(')
+            || line.contains("new ")
+            || line.starts_with("if ")
+            || line.starts_with("for ")
+            || line.starts_with("while ")
+        {
             return None;
         }
 
@@ -1232,7 +1254,9 @@ impl Transformer for SymbolExtractor {
 
         // Phase 2: Extract function calls and populate relations
         if self.extract_calls {
-            let calls = self.call_extractor.extract_calls(content, &file_path, start_line_offset);
+            let calls = self
+                .call_extractor
+                .extract_calls(content, &file_path, start_line_offset);
 
             // Associate calls with the symbols that contain them
             for symbol in &mut symbols {
@@ -1253,8 +1277,10 @@ impl Transformer for SymbolExtractor {
             // Store extracted calls for later processing (building reverse index)
             if !calls.is_empty() {
                 let calls_json = serde_json::to_string(&calls)?;
-                node.metadata
-                    .insert("extracted_calls".to_string(), serde_json::Value::String(calls_json));
+                node.metadata.insert(
+                    "extracted_calls".to_string(),
+                    serde_json::Value::String(calls_json),
+                );
 
                 tracing::debug!(
                     "Extracted {} calls from {}",
@@ -1267,8 +1293,10 @@ impl Transformer for SymbolExtractor {
         if !symbols.is_empty() {
             // Store symbols as JSON in metadata for later processing
             let symbols_json = serde_json::to_string(&symbols)?;
-            node.metadata
-                .insert("extracted_symbols".to_string(), serde_json::Value::String(symbols_json));
+            node.metadata.insert(
+                "extracted_symbols".to_string(),
+                serde_json::Value::String(symbols_json),
+            );
 
             tracing::debug!(
                 "Extracted {} symbols from {}",
@@ -1459,24 +1487,37 @@ impl<T: Clone> Iterator for MyIter<T> {
         let symbols = extractor.extract_rust_symbols(content, &PathBuf::from("src/display.rs"), 0);
 
         // Should find impl blocks
-        let impl_symbols: Vec<_> = symbols.iter()
+        let impl_symbols: Vec<_> = symbols
+            .iter()
             .filter(|s| s.qualified_name.starts_with("impl"))
             .collect();
 
-        assert!(impl_symbols.len() >= 3, "Should extract at least 3 impl blocks");
+        assert!(
+            impl_symbols.len() >= 3,
+            "Should extract at least 3 impl blocks"
+        );
 
         // Check Display impl
-        let display_impl = impl_symbols.iter()
+        let display_impl = impl_symbols
+            .iter()
             .find(|s| s.qualified_name.contains("Display"))
             .expect("Should find Display impl");
-        assert!(display_impl.relations.implements.contains(&"Display".to_string()));
+        assert!(display_impl
+            .relations
+            .implements
+            .contains(&"Display".to_string()));
         assert_eq!(display_impl.containing_type, Some("User".to_string()));
 
         // Check From impl
-        let from_impl = impl_symbols.iter()
+        let from_impl = impl_symbols
+            .iter()
             .find(|s| s.qualified_name.contains("From"))
             .expect("Should find From impl");
-        assert!(from_impl.relations.implements.iter().any(|i| i.contains("From")));
+        assert!(from_impl
+            .relations
+            .implements
+            .iter()
+            .any(|i| i.contains("From")));
     }
 
     #[test]
@@ -1490,14 +1531,20 @@ impl<T> From<Vec<T>> for MyCollection<T> {
 }
 "#;
 
-        let symbols = extractor.extract_rust_symbols(content, &PathBuf::from("src/collection.rs"), 0);
+        let symbols =
+            extractor.extract_rust_symbols(content, &PathBuf::from("src/collection.rs"), 0);
 
-        let impl_symbol = symbols.iter()
+        let impl_symbol = symbols
+            .iter()
             .find(|s| s.qualified_name.contains("From"))
             .expect("Should find impl From");
 
         // Should capture the generic trait name
-        assert!(impl_symbol.relations.implements.iter().any(|i| i.contains("From")));
+        assert!(impl_symbol
+            .relations
+            .implements
+            .iter()
+            .any(|i| i.contains("From")));
     }
 
     #[test]
@@ -1528,13 +1575,25 @@ class DataModel(BaseModel, Generic[T]):
 
         // ServiceDog extends Dog, implements Trainable
         let service_dog = symbols.iter().find(|s| s.name == "ServiceDog").unwrap();
-        assert!(service_dog.relations.implements.contains(&"Dog".to_string()));
-        assert!(service_dog.relations.implements.contains(&"Trainable".to_string()));
+        assert!(service_dog
+            .relations
+            .implements
+            .contains(&"Dog".to_string()));
+        assert!(service_dog
+            .relations
+            .implements
+            .contains(&"Trainable".to_string()));
 
         // DataModel - Generic base class should have Generic stripped
         let data_model = symbols.iter().find(|s| s.name == "DataModel").unwrap();
-        assert!(data_model.relations.implements.contains(&"BaseModel".to_string()));
-        assert!(data_model.relations.implements.contains(&"Generic".to_string()));
+        assert!(data_model
+            .relations
+            .implements
+            .contains(&"BaseModel".to_string()));
+        assert!(data_model
+            .relations
+            .implements
+            .contains(&"Generic".to_string()));
     }
 
     #[test]
@@ -1554,21 +1613,37 @@ export interface IUserService extends IService {
 }
 "#;
 
-        let symbols = extractor.extract_typescript_symbols(content, &PathBuf::from("services.ts"), 0);
+        let symbols =
+            extractor.extract_typescript_symbols(content, &PathBuf::from("services.ts"), 0);
 
         // UserService
         let user_service = symbols.iter().find(|s| s.name == "UserService").unwrap();
-        assert_eq!(user_service.relations.extends, Some("BaseService".to_string()));
-        assert!(user_service.relations.implements.contains(&"IUserService".to_string()));
-        assert!(user_service.relations.implements.contains(&"ILoggable".to_string()));
+        assert_eq!(
+            user_service.relations.extends,
+            Some("BaseService".to_string())
+        );
+        assert!(user_service
+            .relations
+            .implements
+            .contains(&"IUserService".to_string()));
+        assert!(user_service
+            .relations
+            .implements
+            .contains(&"ILoggable".to_string()));
 
         // AdminService
         let admin_service = symbols.iter().find(|s| s.name == "AdminService").unwrap();
-        assert_eq!(admin_service.relations.extends, Some("UserService".to_string()));
+        assert_eq!(
+            admin_service.relations.extends,
+            Some("UserService".to_string())
+        );
 
         // IUserService interface
         let i_user_service = symbols.iter().find(|s| s.name == "IUserService").unwrap();
-        assert_eq!(i_user_service.relations.extends, Some("IService".to_string()));
+        assert_eq!(
+            i_user_service.relations.extends,
+            Some("IService".to_string())
+        );
     }
 
     #[test]
@@ -1587,10 +1662,14 @@ pub fn helper() {}
         let symbols = extractor.extract_rust_symbols(content, &PathBuf::from("src/lib.rs"), 0);
 
         // Should not extract impl blocks when extract_types is false
-        let impl_count = symbols.iter()
+        let impl_count = symbols
+            .iter()
             .filter(|s| s.qualified_name.starts_with("impl"))
             .count();
-        assert_eq!(impl_count, 0, "Should not extract impl blocks when extract_types is false");
+        assert_eq!(
+            impl_count, 0,
+            "Should not extract impl blocks when extract_types is false"
+        );
 
         // Should still extract functions
         assert!(symbols.iter().any(|s| s.name == "helper"));

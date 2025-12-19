@@ -3,10 +3,13 @@
 //! This module implements Reciprocal Rank Fusion (RRF) to merge results from
 //! multiple search strategies into a unified ranked list.
 
+use super::{
+    ProbeSearch, QueryContext, RerankRequest, RerankService, SearchFilter, SearchResult,
+    SwiftideSearchEngine,
+};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::path::Path;
-use super::{ProbeSearch, SearchResult, SwiftideSearchEngine, SearchFilter, QueryContext, RerankService, RerankRequest};
 
 /// RRF constant - higher values give more weight to lower-ranked results
 const DEFAULT_RRF_K: f64 = 60.0;
@@ -51,7 +54,10 @@ impl HybridSearch {
         limit: usize,
         file_pattern: Option<&str>,
     ) -> Result<Vec<SearchResult>> {
-        let results = self.probe.lexical_search(query, limit, file_pattern).await?;
+        let results = self
+            .probe
+            .lexical_search(query, limit, file_pattern)
+            .await?;
         Ok(results.into_iter().map(|r| r.to_search_result()).collect())
     }
 
@@ -70,7 +76,9 @@ impl HybridSearch {
         // If probe isn't available, fall back to semantic-only
         if !self.is_lexical_available() {
             tracing::debug!("Probe not available, falling back to semantic-only search");
-            return search_engine.search_with_filters(index_name, query, limit, context, filter).await;
+            return search_engine
+                .search_with_filters(index_name, query, limit, context, filter)
+                .await;
         }
 
         // Run semantic and lexical search in parallel
@@ -113,15 +121,22 @@ impl HybridSearch {
     ) -> Result<Vec<SearchResult>> {
         // If probe isn't available, fall back to regular search
         if !self.is_lexical_available() {
-            return search_engine.search_with_filters(index_name, query, limit, context, filter).await;
+            return search_engine
+                .search_with_filters(index_name, query, limit, context, filter)
+                .await;
         }
 
         // Get candidate files from lexical search
-        let lexical_results = self.probe.lexical_search(query, prefilter_limit, None).await?;
+        let lexical_results = self
+            .probe
+            .lexical_search(query, prefilter_limit, None)
+            .await?;
 
         if lexical_results.is_empty() {
             // No lexical matches, fall back to regular search
-            return search_engine.search_with_filters(index_name, query, limit, context, filter).await;
+            return search_engine
+                .search_with_filters(index_name, query, limit, context, filter)
+                .await;
         }
 
         // Extract unique file paths
@@ -132,14 +147,19 @@ impl HybridSearch {
             .into_iter()
             .collect();
 
-        tracing::debug!("Pre-filter narrowed to {} candidate files", candidate_files.len());
+        tracing::debug!(
+            "Pre-filter narrowed to {} candidate files",
+            candidate_files.len()
+        );
 
         // Create filter with file paths
         let mut prefilter = filter.clone();
         prefilter.file_patterns = Some(candidate_files);
 
         // Run semantic search on filtered files
-        search_engine.search_with_filters(index_name, query, limit, context, &prefilter).await
+        search_engine
+            .search_with_filters(index_name, query, limit, context, &prefilter)
+            .await
     }
 
     /// Merge semantic and lexical results using Reciprocal Rank Fusion
@@ -269,11 +289,13 @@ impl HybridSearch {
                 0.0
             };
 
-            let entry = combined.entry(key.clone()).or_insert_with(|| WeightedEntry {
-                result: result.clone(),
-                semantic_score: None,
-                lexical_score: None,
-            });
+            let entry = combined
+                .entry(key.clone())
+                .or_insert_with(|| WeightedEntry {
+                    result: result.clone(),
+                    semantic_score: None,
+                    lexical_score: None,
+                });
             entry.lexical_score = Some(norm_score);
 
             if entry.semantic_score.is_none() {
@@ -292,9 +314,7 @@ impl HybridSearch {
             })
             .collect();
 
-        entries.sort_by(|a, b| {
-            b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
-        });
+        entries.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
 
         entries
             .into_iter()
@@ -330,10 +350,7 @@ impl HybridSearch {
         }
 
         // Extract document texts from results
-        let documents: Vec<String> = results
-            .iter()
-            .map(|r| r.content.clone())
-            .collect();
+        let documents: Vec<String> = results.iter().map(|r| r.content.clone()).collect();
 
         // Determine top_k (use all results if not specified)
         let top_k = top_k.unwrap_or(results.len());
@@ -436,7 +453,11 @@ mod tests {
 
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].file_path, "a.rs");
-        assert!(results[0].match_reason.as_ref().unwrap().contains("Semantic"));
+        assert!(results[0]
+            .match_reason
+            .as_ref()
+            .unwrap()
+            .contains("Semantic"));
     }
 
     #[test]
@@ -449,7 +470,11 @@ mod tests {
         let results = hybrid.merge_rrf(vec![], lexical, 10);
 
         assert_eq!(results.len(), 2);
-        assert!(results[0].match_reason.as_ref().unwrap().contains("Lexical"));
+        assert!(results[0]
+            .match_reason
+            .as_ref()
+            .unwrap()
+            .contains("Lexical"));
     }
 
     #[test]
@@ -470,11 +495,7 @@ mod tests {
 
         // Common file should be ranked first due to appearing in both
         assert_eq!(results[0].file_path, "common.rs");
-        assert!(results[0]
-            .match_reason
-            .as_ref()
-            .unwrap()
-            .contains("Hybrid"));
+        assert!(results[0].match_reason.as_ref().unwrap().contains("Hybrid"));
     }
 
     #[test]

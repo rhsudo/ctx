@@ -13,18 +13,18 @@
 //!
 //! # Setup
 //!
-//! 1. Build and install the indexer:
+//! 1. Build and install ctx:
 //!    ```bash
 //!    cargo build --release
 //!    ```
 //!
-//! 2. Configure Claude Desktop to use the indexer MCP server.
+//! 2. Configure Claude Desktop to use the ctx MCP server.
 //!    Add to your Claude Desktop config (`~/Library/Application Support/Claude/claude_desktop_config.json`):
 //!    ```json
 //!    {
 //!      "mcpServers": {
-//!        "indexer": {
-//!          "command": "/path/to/indexer",
+//!        "ctx": {
+//!          "command": "/path/to/ctx",
 //!          "args": ["mcp"]
 //!        }
 //!      }
@@ -33,7 +33,7 @@
 //!
 //! 3. Index your codebase first:
 //!    ```bash
-//!    indexer index /path/to/your/project
+//!    ctx index /path/to/your/project
 //!    ```
 //!
 //! # Test Scenarios
@@ -99,22 +99,22 @@
 //!
 //! ```bash
 //! # Create a session
-//! indexer session create "Investigating memory leak"
+//! ctx session create "Investigating memory leak"
 //!
 //! # List sessions
-//! indexer session list
+//! ctx session list
 //!
 //! # Add insight
-//! indexer session insight <session_id> "Leak occurs after 1000 requests"
+//! ctx session insight <session_id> "Leak occurs after 1000 requests"
 //!
 //! # Show session details
-//! indexer session show <session_id>
+//! ctx session show <session_id>
 //!
 //! # Use session with ask command
-//! indexer ask "What causes memory leaks?" --session <session_id>
+//! ctx ask "What causes memory leaks?" --session <session_id>
 //!
 //! # Clear session when done
-//! indexer session clear <session_id>
+//! ctx session clear <session_id>
 //! ```
 //!
 //! ## Scenario 6: Multi-Session Management
@@ -196,6 +196,6 @@ fn main() {
     println!("See the module documentation for session testing instructions.");
     println!();
     println!("Quick CLI test:");
-    println!("  indexer session create \"Test session\"");
-    println!("  indexer session list");
+    println!("  ctx session create \"Test session\"");
+    println!("  ctx session list");
 }

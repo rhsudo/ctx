@@ -32,9 +32,7 @@ use std::path::Path;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Initialize logging
-    tracing_subscriber::fmt()
-        .with_env_filter("info")
-        .init();
+    tracing_subscriber::fmt().with_env_filter("info").init();
 
     // Get path from command line args
     let args: Vec<String> = env::args().collect();
@@ -138,4 +136,3 @@ async fn main() -> anyhow::Result<()> {
     println!("\n=== Example complete ===");
     Ok(())
 }
-

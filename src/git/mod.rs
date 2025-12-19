@@ -6,12 +6,16 @@
 //! - Blame information (commit history for lines)
 //! - Impact analysis based on file changes
 
-mod repo;
-mod diff;
 mod blame;
+mod diff;
 mod impact;
+mod repo;
 
-pub use repo::{GitRepo, GitStatus, CommitInfo};
-pub use diff::{ChangedFile, ChangedLine, DiffAnalysis, LineChange, ChangeType, LineChangeType, DiffSummary};
-pub use blame::{BlameInfo, BlameEntry};
-pub use impact::{FileImpact, FileImpactAnalysis, RiskLevel, analyze_file_impact, analyze_diff_impact};
+pub use blame::{BlameEntry, BlameInfo};
+pub use diff::{
+    ChangeType, ChangedFile, ChangedLine, DiffAnalysis, DiffSummary, LineChange, LineChangeType,
+};
+pub use impact::{
+    analyze_diff_impact, analyze_file_impact, FileImpact, FileImpactAnalysis, RiskLevel,
+};
+pub use repo::{CommitInfo, GitRepo, GitStatus};

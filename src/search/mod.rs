@@ -24,9 +24,9 @@ pub use probe_search::{ProbeAstMatch, ProbeCapture, ProbeSearch, ProbeSearchResu
 
 // Re-export strategy types
 pub use strategy::{
-    CollectionTarget, QueryContext, QuerySource, QueryStrategy, QueryType,
     classify_query_type, contains_error_patterns, detect_query_intent_heuristic,
-    determine_strategy, is_question,
+    determine_strategy, is_question, CollectionTarget, QueryContext, QuerySource, QueryStrategy,
+    QueryType,
 };
 
 // Re-export query analyzer types
@@ -96,15 +96,17 @@ pub fn group_results_by_file(results: &[SearchResult]) -> Vec<FileGroup> {
     let mut groups: HashMap<String, FileGroup> = HashMap::new();
 
     for (idx, result) in results.iter().enumerate() {
-        let group = groups.entry(result.file_path.clone()).or_insert_with(|| FileGroup {
-            file_path: result.file_path.clone(),
-            chunk_count: 0,
-            line_range: (u32::MAX, 0),
-            symbols_found: Vec::new(),
-            chunk_indices: Vec::new(),
-            language: result.language.clone(),
-            content_type: result.content_type.clone(),
-        });
+        let group = groups
+            .entry(result.file_path.clone())
+            .or_insert_with(|| FileGroup {
+                file_path: result.file_path.clone(),
+                chunk_count: 0,
+                line_range: (u32::MAX, 0),
+                symbols_found: Vec::new(),
+                chunk_indices: Vec::new(),
+                language: result.language.clone(),
+                content_type: result.content_type.clone(),
+            });
 
         group.chunk_count += 1;
         group.line_range.0 = group.line_range.0.min(result.start_line);
@@ -277,7 +279,9 @@ fn glob_matches(pattern: &str, path: &str) -> bool {
                 path.contains(suffix) || path.ends_with(suffix)
             } else {
                 // Simple suffix
-                path.ends_with(suffix) || path.contains(&format!("/{}/", suffix)) || path.contains(&format!("{}/", suffix))
+                path.ends_with(suffix)
+                    || path.contains(&format!("/{}/", suffix))
+                    || path.contains(&format!("{}/", suffix))
             };
 
             if !suffix_ok {
@@ -286,7 +290,7 @@ fn glob_matches(pattern: &str, path: &str) -> bool {
 
             // For patterns like "**/test/**" with middle parts, verify they exist
             if parts.len() > 2 {
-                for middle in &parts[1..parts.len()-1] {
+                for middle in &parts[1..parts.len() - 1] {
                     let m = middle.trim_matches('/');
                     if !m.is_empty() {
                         let middle_exists = path.contains(&format!("/{}/", m))
@@ -416,7 +420,10 @@ mod tests {
     fn test_search_filter_exclude_generated() {
         let filter = SearchFilter::exclude_generated();
         assert!(!filter.is_empty());
-        assert_eq!(filter.exclude_content_types, Some(vec!["generated".to_string()]));
+        assert_eq!(
+            filter.exclude_content_types,
+            Some(vec!["generated".to_string()])
+        );
     }
 
     #[test]
@@ -427,9 +434,15 @@ mod tests {
             .with_exclude_patterns(vec!["**/target/**".to_string()]);
 
         assert!(!filter.is_empty());
-        assert_eq!(filter.content_types, Some(vec!["code".to_string(), "test".to_string()]));
+        assert_eq!(
+            filter.content_types,
+            Some(vec!["code".to_string(), "test".to_string()])
+        );
         assert_eq!(filter.languages, Some(vec!["rust".to_string()]));
-        assert_eq!(filter.exclude_patterns, Some(vec!["**/target/**".to_string()]));
+        assert_eq!(
+            filter.exclude_patterns,
+            Some(vec!["**/target/**".to_string()])
+        );
     }
 
     #[test]
@@ -443,7 +456,10 @@ mod tests {
     #[test]
     fn test_glob_matches_double_star() {
         assert!(glob_matches("**/test/**", "src/test/mod.rs"));
-        assert!(glob_matches("**/test/**", "/project/test/integration/test.rs"));
+        assert!(glob_matches(
+            "**/test/**",
+            "/project/test/integration/test.rs"
+        ));
         assert!(glob_matches("src/**/*.rs", "src/foo/bar.rs"));
         assert!(!glob_matches("**/test/**", "src/main.rs"));
     }
@@ -476,18 +492,16 @@ mod tests {
         assert!(empty_filter.matches_result(&result));
 
         // Filter with matching pattern
-        let pattern_filter = SearchFilter::new()
-            .with_file_patterns(vec!["*.rs".to_string()]);
+        let pattern_filter = SearchFilter::new().with_file_patterns(vec!["*.rs".to_string()]);
         assert!(pattern_filter.matches_result(&result));
 
         // Filter with non-matching pattern
-        let non_match_filter = SearchFilter::new()
-            .with_file_patterns(vec!["*.py".to_string()]);
+        let non_match_filter = SearchFilter::new().with_file_patterns(vec!["*.py".to_string()]);
         assert!(!non_match_filter.matches_result(&result));
 
         // Filter with exclude pattern
-        let exclude_filter = SearchFilter::new()
-            .with_exclude_patterns(vec!["**/src/**".to_string()]);
+        let exclude_filter =
+            SearchFilter::new().with_exclude_patterns(vec!["**/src/**".to_string()]);
         assert!(!exclude_filter.matches_result(&result));
     }
 

@@ -129,7 +129,8 @@ impl LogAnalysisEngine {
         let correlations = self.extract_correlations(entries);
 
         // Build the analysis prompt
-        let user_message = self.build_analysis_prompt(entries, &error_entries, &timeline, &correlations);
+        let user_message =
+            self.build_analysis_prompt(entries, &error_entries, &timeline, &correlations);
 
         let mut messages: Vec<ChatCompletionRequestMessage> = vec![
             ChatCompletionRequestSystemMessageArgs::default()
@@ -182,8 +183,12 @@ impl LogAnalysisEngine {
 
                     let result = match tool_call.function.name.as_str() {
                         "search_code" => {
-                            let query = args.get("query").and_then(|v| v.as_str()).unwrap_or_default();
-                            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+                            let query = args
+                                .get("query")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default();
+                            let limit =
+                                args.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
                             let index = args.get("index").and_then(|v| v.as_str());
 
                             tracing::debug!("Log analysis search: \"{}\"", query);
@@ -198,12 +203,17 @@ impl LogAnalysisEngine {
                             self.format_search_results(&results)
                         }
                         "get_file" => {
-                            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or_default();
+                            let path = args
+                                .get("path")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default();
 
                             tracing::debug!("Log analysis get_file: \"{}\"", path);
 
                             match self.search_engine.get_file(path, None, None).await {
-                                Ok(file_content) => format!("File: {}\n\n{}", path, file_content.content),
+                                Ok(file_content) => {
+                                    format!("File: {}\n\n{}", path, file_content.content)
+                                }
                                 Err(e) => format!("Error reading file: {}", e),
                             }
                         }
@@ -273,7 +283,11 @@ impl LogAnalysisEngine {
     }
 
     /// Analyze logs from a file or directory with streaming output
-    pub async fn analyze_path_streaming(&self, path: &Path, writer: &mut dyn Write) -> Result<LogAnalysis> {
+    pub async fn analyze_path_streaming(
+        &self,
+        path: &Path,
+        writer: &mut dyn Write,
+    ) -> Result<LogAnalysis> {
         let entries = if path.is_dir() {
             self.parse_directory(path)?
         } else {
@@ -284,13 +298,22 @@ impl LogAnalysisEngine {
     }
 
     /// Analyze log content from a string with streaming output
-    pub async fn analyze_content_streaming(&self, content: &str, source: &str, writer: &mut dyn Write) -> Result<LogAnalysis> {
+    pub async fn analyze_content_streaming(
+        &self,
+        content: &str,
+        source: &str,
+        writer: &mut dyn Write,
+    ) -> Result<LogAnalysis> {
         let entries = self.parser.parse_content(content, source, None)?;
         self.analyze_entries_streaming(&entries, writer).await
     }
 
     /// Analyze parsed log entries with streaming output
-    pub async fn analyze_entries_streaming(&self, entries: &[LogEntry], writer: &mut dyn Write) -> Result<LogAnalysis> {
+    pub async fn analyze_entries_streaming(
+        &self,
+        entries: &[LogEntry],
+        writer: &mut dyn Write,
+    ) -> Result<LogAnalysis> {
         if entries.is_empty() {
             return Ok(LogAnalysis {
                 summary: "No log entries to analyze".to_string(),
@@ -302,7 +325,8 @@ impl LogAnalysisEngine {
         let timeline = self.build_preliminary_timeline(entries);
         let correlations = self.extract_correlations(entries);
 
-        let user_message = self.build_analysis_prompt(entries, &error_entries, &timeline, &correlations);
+        let user_message =
+            self.build_analysis_prompt(entries, &error_entries, &timeline, &correlations);
 
         let mut messages: Vec<ChatCompletionRequestMessage> = vec![
             ChatCompletionRequestSystemMessageArgs::default()
@@ -355,8 +379,12 @@ impl LogAnalysisEngine {
 
                     let result = match tool_call.function.name.as_str() {
                         "search_code" => {
-                            let query = args.get("query").and_then(|v| v.as_str()).unwrap_or_default();
-                            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+                            let query = args
+                                .get("query")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default();
+                            let limit =
+                                args.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
                             let index = args.get("index").and_then(|v| v.as_str());
 
                             tracing::debug!("Log analysis search: \"{}\"", query);
@@ -370,12 +398,17 @@ impl LogAnalysisEngine {
                             self.format_search_results(&results)
                         }
                         "get_file" => {
-                            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or_default();
+                            let path = args
+                                .get("path")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default();
 
                             tracing::debug!("Log analysis get_file: \"{}\"", path);
 
                             match self.search_engine.get_file(path, None, None).await {
-                                Ok(file_content) => format!("File: {}\n\n{}", path, file_content.content),
+                                Ok(file_content) => {
+                                    format!("File: {}\n\n{}", path, file_content.content)
+                                }
                                 Err(e) => format!("Error reading file: {}", e),
                             }
                         }
@@ -406,7 +439,13 @@ impl LogAnalysisEngine {
                 let _ = writer.write_all(answer.as_bytes());
                 let _ = writer.flush();
 
-                return self.build_analysis_result(&answer, entries, all_code_refs, timeline, correlations);
+                return self.build_analysis_result(
+                    &answer,
+                    entries,
+                    all_code_refs,
+                    timeline,
+                    correlations,
+                );
             }
         }
 
@@ -478,7 +517,11 @@ impl LogAnalysisEngine {
                             Err(e) => tracing::warn!("Failed to parse {}: {}", path.display(), e),
                         }
                     }
-                } else if path.file_name().map(|n| n.to_string_lossy().contains("log")).unwrap_or(false) {
+                } else if path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().contains("log"))
+                    .unwrap_or(false)
+                {
                     match self.parser.parse_file(path) {
                         Ok(entries) => all_entries.extend(entries),
                         Err(e) => tracing::warn!("Failed to parse {}: {}", path.display(), e),
@@ -488,13 +531,11 @@ impl LogAnalysisEngine {
         }
 
         // Sort by timestamp if available
-        all_entries.sort_by(|a, b| {
-            match (&a.timestamp, &b.timestamp) {
-                (Some(ta), Some(tb)) => ta.cmp(tb),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => std::cmp::Ordering::Equal,
-            }
+        all_entries.sort_by(|a, b| match (&a.timestamp, &b.timestamp) {
+            (Some(ta), Some(tb)) => ta.cmp(tb),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
         });
 
         Ok(all_entries)
@@ -524,7 +565,10 @@ impl LogAnalysisEngine {
         let mut trace_groups: HashMap<String, Vec<&LogEntry>> = HashMap::new();
         for entry in entries {
             if let Some(ref trace_id) = entry.trace_id {
-                trace_groups.entry(trace_id.clone()).or_default().push(entry);
+                trace_groups
+                    .entry(trace_id.clone())
+                    .or_default()
+                    .push(entry);
             }
         }
 
@@ -539,10 +583,7 @@ impl LogAnalysisEngine {
                         correlation_type: "trace_id".to_string(),
                         key: trace_id,
                         entries: group.iter().map(|e| LogReference::from(*e)).collect(),
-                        description: format!(
-                            "Request spanning {} services",
-                            unique_services.len()
-                        ),
+                        description: format!("Request spanning {} services", unique_services.len()),
                     });
                 }
             }
@@ -568,14 +609,22 @@ impl LogAnalysisEngine {
         let context = QueryContext::for_log_analysis();
         let mut all_results = Vec::new();
         for index_name in &indexes {
-            match self.search_engine.search_with_context(index_name, query, limit, &context).await {
+            match self
+                .search_engine
+                .search_with_context(index_name, query, limit, &context)
+                .await
+            {
                 Ok(results) => all_results.extend(results),
                 Err(e) => tracing::warn!("Search in {} failed: {}", index_name, e),
             }
         }
 
         // Sort by score and deduplicate
-        all_results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        all_results.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
 
         // Deduplicate by file_path + start_line
         let mut seen = std::collections::HashSet::new();
@@ -603,12 +652,13 @@ impl LogAnalysisEngine {
         prompt.push_str(&format!("Total entries: {}\n", entries.len()));
         prompt.push_str(&format!("Error entries: {}\n", errors.len()));
 
-        let services: std::collections::HashSet<_> = entries
-            .iter()
-            .filter_map(|e| e.service.as_ref())
-            .collect();
+        let services: std::collections::HashSet<_> =
+            entries.iter().filter_map(|e| e.service.as_ref()).collect();
         if !services.is_empty() {
-            prompt.push_str(&format!("Services: {}\n", services.into_iter().cloned().collect::<Vec<_>>().join(", ")));
+            prompt.push_str(&format!(
+                "Services: {}\n",
+                services.into_iter().cloned().collect::<Vec<_>>().join(", ")
+            ));
         }
         prompt.push('\n');
 
@@ -624,7 +674,10 @@ impl LogAnalysisEngine {
                     prompt.push_str(&format!("[{}] ", svc));
                 }
                 prompt.push_str(&format!("{}: {}\n", entry.level, entry.message));
-                prompt.push_str(&format!("   Source: {}:{}\n", entry.source_file, entry.line_number));
+                prompt.push_str(&format!(
+                    "   Source: {}:{}\n",
+                    entry.source_file, entry.line_number
+                ));
             }
             prompt.push('\n');
         }
@@ -648,7 +701,10 @@ impl LogAnalysisEngine {
         if !correlations.is_empty() {
             prompt.push_str("## Cross-Service Correlations\n\n");
             for corr in correlations.iter().take(10) {
-                prompt.push_str(&format!("- {} ({}): {}\n", corr.correlation_type, corr.key, corr.description));
+                prompt.push_str(&format!(
+                    "- {} ({}): {}\n",
+                    corr.correlation_type, corr.key, corr.description
+                ));
             }
             prompt.push('\n');
         }
@@ -805,7 +861,8 @@ impl LogAnalysisEngine {
                     .map(|s| s.trim().to_string())
                     .unwrap_or_else(|| trimmed.to_string());
             }
-            if !trimmed.starts_with('-') && !trimmed.starts_with('*') && !trimmed.starts_with("1.") {
+            if !trimmed.starts_with('-') && !trimmed.starts_with('*') && !trimmed.starts_with("1.")
+            {
                 return trimmed.to_string();
             }
         }
@@ -848,7 +905,11 @@ impl LogAnalysisEngine {
             if in_causes_section {
                 if trimmed.starts_with('-')
                     || trimmed.starts_with('*')
-                    || trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+                    || trimmed
+                        .chars()
+                        .next()
+                        .map(|c| c.is_ascii_digit())
+                        .unwrap_or(false)
                 {
                     if let Some((desc, evidence)) = current_cause.take() {
                         causes.push(LikelyCause {
@@ -908,7 +969,11 @@ impl LogAnalysisEngine {
             }
 
             if in_steps_section
-                && (trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+                && (trimmed
+                    .chars()
+                    .next()
+                    .map(|c| c.is_ascii_digit())
+                    .unwrap_or(false)
                     || trimmed.starts_with('-')
                     || trimmed.starts_with('*'))
             {
@@ -950,4 +1015,3 @@ impl LogAnalysisEngine {
         steps
     }
 }
-

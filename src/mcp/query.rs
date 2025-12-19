@@ -2,8 +2,8 @@ use anyhow::{Context, Result};
 use async_openai::{
     config::OpenAIConfig,
     types::{
-        ChatCompletionRequestMessage, ChatCompletionRequestSystemMessageArgs,
-        ChatCompletionRequestUserMessageArgs, ChatCompletionRequestAssistantMessageArgs,
+        ChatCompletionRequestAssistantMessageArgs, ChatCompletionRequestMessage,
+        ChatCompletionRequestSystemMessageArgs, ChatCompletionRequestUserMessageArgs,
         ChatCompletionTool, ChatCompletionToolArgs, ChatCompletionToolType,
         CreateChatCompletionRequestArgs, FunctionObjectArgs,
     },
@@ -162,16 +162,14 @@ impl QueryEngine {
             if let Some(tool_calls) = choice.message.tool_calls {
                 for tool_call in tool_calls {
                     if tool_call.function.name == "search_code" {
-                        let args: Value = serde_json::from_str(&tool_call.function.arguments)
-                            .unwrap_or_default();
+                        let args: Value =
+                            serde_json::from_str(&tool_call.function.arguments).unwrap_or_default();
                         let query = args
                             .get("query")
                             .and_then(|v| v.as_str())
                             .unwrap_or_default();
-                        let limit = args
-                            .get("limit")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(5) as usize;
+                        let limit =
+                            args.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
 
                         reasoning_steps.push(format!("Searching for: \"{}\"", query));
 
@@ -203,7 +201,7 @@ impl QueryEngine {
                             async_openai::types::ChatCompletionRequestToolMessageArgs::default()
                                 .tool_call_id(tool_call.id)
                                 .content(formatted_results)
-                                .build()?
+                                .build()?,
                         ));
                     }
                 }
@@ -322,4 +320,3 @@ impl QueryEngine {
         output
     }
 }
-

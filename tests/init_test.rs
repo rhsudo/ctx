@@ -98,7 +98,8 @@ fn test_init_output_flag_available() {
     cmd.assert()
         .success()
         .stdout(predicate::str::contains("--output"))
-        .stdout(predicate::str::contains("Output path for configuration file"))
+        .stdout(predicate::str::contains(
+            "Output path for configuration file",
+        ))
         .stdout(predicate::str::contains("~/.ctx.toml"));
 }
-

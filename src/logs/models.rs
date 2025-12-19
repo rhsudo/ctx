@@ -7,7 +7,9 @@ use crate::debug::{InvestigationStep, LikelyCause};
 use crate::mcp::CodeReference;
 
 /// Log severity levels
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum LogLevel {
     Trace,
@@ -36,11 +38,11 @@ impl LogLevel {
     /// Parse numeric severity (syslog-style, lower = more severe)
     pub fn from_numeric(n: u8) -> Option<Self> {
         match n {
-            0..=2 => Some(Self::Fatal),         // Emergency, Alert, Critical
-            3 => Some(Self::Error),             // Error
-            4 => Some(Self::Warn),              // Warning
-            5 | 6 => Some(Self::Info),          // Notice, Informational
-            7 => Some(Self::Debug),             // Debug
+            0..=2 => Some(Self::Fatal), // Emergency, Alert, Critical
+            3 => Some(Self::Error),     // Error
+            4 => Some(Self::Warn),      // Warning
+            5 | 6 => Some(Self::Info),  // Notice, Informational
+            7 => Some(Self::Debug),     // Debug
             _ => None,
         }
     }
@@ -181,4 +183,3 @@ pub struct LogAnalysis {
     /// Suggested investigation steps
     pub investigation_steps: Vec<InvestigationStep>,
 }
-

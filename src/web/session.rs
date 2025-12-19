@@ -211,11 +211,26 @@ impl SessionManager {
     pub fn progress_summary(&self) -> ProgressSummary {
         let tasks = self.tasks.read().unwrap();
         let total = tasks.len();
-        let completed = tasks.iter().filter(|t| t.status == TaskStatus::Completed).count();
-        let failed = tasks.iter().filter(|t| t.status == TaskStatus::Failed).count();
-        let running = tasks.iter().filter(|t| t.status == TaskStatus::Running).count();
-        let pending = tasks.iter().filter(|t| t.status == TaskStatus::Pending).count();
-        let skipped = tasks.iter().filter(|t| t.status == TaskStatus::Skipped).count();
+        let completed = tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Completed)
+            .count();
+        let failed = tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Failed)
+            .count();
+        let running = tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Running)
+            .count();
+        let pending = tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Pending)
+            .count();
+        let skipped = tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Skipped)
+            .count();
 
         ProgressSummary {
             total,
@@ -240,9 +255,7 @@ impl SessionManager {
 
             output.push_str(&format!(
                 "{} {}{}\n",
-                task.status,
-                task.description,
-                duration
+                task.status, task.description, duration
             ));
 
             if let Some(ref error) = task.error {

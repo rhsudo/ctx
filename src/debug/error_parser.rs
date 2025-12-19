@@ -96,78 +96,60 @@ impl ErrorParser {
         Self {
             // Rust panic: "thread 'main' panicked at '...', src/main.rs:42:5"
             rust_panic_pattern: Regex::new(
-                r"thread '.*' panicked at (?:'(.+?)'|(.+?)),?\s*([^:]+):(\d+)(?::(\d+))?"
-            ).unwrap(),
+                r"thread '.*' panicked at (?:'(.+?)'|(.+?)),?\s*([^:]+):(\d+)(?::(\d+))?",
+            )
+            .unwrap(),
 
             // Rust compiler: "error[E0382]: borrow of moved value"
-            rust_compiler_pattern: Regex::new(
-                r"(?m)^(error|warning)\[([A-Z]\d+)\]:\s*(.+)$"
-            ).unwrap(),
+            rust_compiler_pattern: Regex::new(r"(?m)^(error|warning)\[([A-Z]\d+)\]:\s*(.+)$")
+                .unwrap(),
 
             // Rust location: "  --> src/main.rs:42:5"
-            rust_location_pattern: Regex::new(
-                r"-->\s*([^:]+):(\d+):(\d+)"
-            ).unwrap(),
+            rust_location_pattern: Regex::new(r"-->\s*([^:]+):(\d+):(\d+)").unwrap(),
 
             // Python traceback header
-            python_traceback_pattern: Regex::new(
-                r"Traceback \(most recent call last\):"
-            ).unwrap(),
+            python_traceback_pattern: Regex::new(r"Traceback \(most recent call last\):").unwrap(),
 
             // Python frame: File "foo.py", line 42, in function_name
-            python_frame_pattern: Regex::new(
-                r#"File "([^"]+)", line (\d+)(?:, in (\w+))?"#
-            ).unwrap(),
+            python_frame_pattern: Regex::new(r#"File "([^"]+)", line (\d+)(?:, in (\w+))?"#)
+                .unwrap(),
 
             // JavaScript error: "TypeError: Cannot read property 'x' of undefined"
-            js_error_pattern: Regex::new(
-                r"^(\w*Error):\s*(.+)$"
-            ).unwrap(),
+            js_error_pattern: Regex::new(r"^(\w*Error):\s*(.+)$").unwrap(),
 
             // JS frame: "    at functionName (file.js:10:5)" or "    at file.js:10:5"
-            js_frame_pattern: Regex::new(
-                r"at\s+(?:(\S+)\s+\()?([^:)]+):(\d+):(\d+)\)?"
-            ).unwrap(),
+            js_frame_pattern: Regex::new(r"at\s+(?:(\S+)\s+\()?([^:)]+):(\d+):(\d+)\)?").unwrap(),
 
             // Java exception: "java.lang.NullPointerException: message"
-            java_exception_pattern: Regex::new(
-                r"^([\w.]+(?:Exception|Error)):\s*(.*)$"
-            ).unwrap(),
+            java_exception_pattern: Regex::new(r"^([\w.]+(?:Exception|Error)):\s*(.*)$").unwrap(),
 
             // Java frame: "    at com.example.Class.method(File.java:42)"
-            java_frame_pattern: Regex::new(
-                r"at\s+([\w.$]+)\(([\w.]+):(\d+)\)"
-            ).unwrap(),
+            java_frame_pattern: Regex::new(r"at\s+([\w.$]+)\(([\w.]+):(\d+)\)").unwrap(),
 
             // TypeScript compiler: "src/file.ts(10,5): error TS2322: Type..."
             tsc_error_pattern: Regex::new(
-                r"([^(]+)\((\d+),(\d+)\):\s*(error|warning)\s+(TS\d+):\s*(.+)"
-            ).unwrap(),
+                r"([^(]+)\((\d+),(\d+)\):\s*(error|warning)\s+(TS\d+):\s*(.+)",
+            )
+            .unwrap(),
 
             // C compiler: "file.c:42:5: error: expected ';'"
-            c_compiler_pattern: Regex::new(
-                r"([^:]+):(\d+):(\d+):\s*(error|warning):\s*(.+)"
-            ).unwrap(),
+            c_compiler_pattern: Regex::new(r"([^:]+):(\d+):(\d+):\s*(error|warning):\s*(.+)")
+                .unwrap(),
 
             // Go panic: "panic: runtime error: index out of range"
-            go_panic_pattern: Regex::new(
-                r"^panic:\s*(.+)$"
-            ).unwrap(),
+            go_panic_pattern: Regex::new(r"^panic:\s*(.+)$").unwrap(),
 
             // Go frame: "    /path/to/file.go:42 +0x..."
-            go_frame_pattern: Regex::new(
-                r"^\s*(/[^\s:]+\.go):(\d+)"
-            ).unwrap(),
+            go_frame_pattern: Regex::new(r"^\s*(/[^\s:]+\.go):(\d+)").unwrap(),
 
             // Log line: "[ERROR] 2024-01-01 12:00:00 message" or "ERROR: message"
             log_line_pattern: Regex::new(
-                r"(?i)^\[?(ERROR|WARN(?:ING)?|INFO|DEBUG|FATAL|CRITICAL)\]?[:\s]"
-            ).unwrap(),
+                r"(?i)^\[?(ERROR|WARN(?:ING)?|INFO|DEBUG|FATAL|CRITICAL)\]?[:\s]",
+            )
+            .unwrap(),
 
             // Generic file:line:col pattern
-            generic_file_location_pattern: Regex::new(
-                r"([/\w.-]+\.\w+):(\d+)(?::(\d+))?"
-            ).unwrap(),
+            generic_file_location_pattern: Regex::new(r"([/\w.-]+\.\w+):(\d+)(?::(\d+))?").unwrap(),
         }
     }
 
@@ -219,7 +201,9 @@ impl ErrorParser {
 
         // Extract panic message and location
         if let Some(caps) = self.rust_panic_pattern.captures(input) {
-            message = caps.get(1).or(caps.get(2))
+            message = caps
+                .get(1)
+                .or(caps.get(2))
                 .map(|m| m.as_str().to_string())
                 .unwrap_or_default();
 
@@ -239,7 +223,10 @@ impl ErrorParser {
             if line.trim().starts_with("at ") || line.contains("at /") || line.contains("at src/") {
                 if let Some(caps) = self.generic_file_location_pattern.captures(line) {
                     let location = FileLocation {
-                        file_path: caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default(),
+                        file_path: caps
+                            .get(1)
+                            .map(|m| m.as_str().to_string())
+                            .unwrap_or_default(),
                         line: caps.get(2).and_then(|m| m.as_str().parse().ok()),
                         column: caps.get(3).and_then(|m| m.as_str().parse().ok()),
                     };
@@ -268,24 +255,36 @@ impl ErrorParser {
         let caps = self.rust_compiler_pattern.captures(input)?;
 
         let error_code = caps.get(2).map(|m| m.as_str().to_string());
-        let message = caps.get(3).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let message = caps
+            .get(3)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
 
         let mut locations = Vec::new();
 
         // Extract all file locations from "  --> file:line:col" patterns
         for caps in self.rust_location_pattern.captures_iter(input) {
             locations.push(FileLocation {
-                file_path: caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default(),
+                file_path: caps
+                    .get(1)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default(),
                 line: caps.get(2).and_then(|m| m.as_str().parse().ok()),
                 column: caps.get(3).and_then(|m| m.as_str().parse().ok()),
             });
         }
 
         // Extract context lines (lines starting with numbers for code snippets)
-        let context: Vec<String> = input.lines()
+        let context: Vec<String> = input
+            .lines()
             .filter(|line| {
                 let trimmed = line.trim();
-                trimmed.starts_with('|') || trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+                trimmed.starts_with('|')
+                    || trimmed
+                        .chars()
+                        .next()
+                        .map(|c| c.is_ascii_digit())
+                        .unwrap_or(false)
             })
             .map(|s| s.to_string())
             .collect();
@@ -316,7 +315,10 @@ impl ErrorParser {
 
         for line in &lines {
             if let Some(caps) = self.python_frame_pattern.captures(line) {
-                let file_path = caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+                let file_path = caps
+                    .get(1)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default();
                 let line_num = caps.get(2).and_then(|m| m.as_str().parse().ok());
                 let function = caps.get(3).map(|m| m.as_str().to_string());
 
@@ -344,7 +346,10 @@ impl ErrorParser {
         // e.g., "ValueError: invalid literal for int()"
         for line in lines.iter().rev() {
             let trimmed = line.trim();
-            if !trimmed.is_empty() && !trimmed.starts_with("File ") && !trimmed.starts_with("Traceback") {
+            if !trimmed.is_empty()
+                && !trimmed.starts_with("File ")
+                && !trimmed.starts_with("Traceback")
+            {
                 if message.is_empty() {
                     message = trimmed.to_string();
                 }
@@ -370,7 +375,10 @@ impl ErrorParser {
         let caps = self.js_error_pattern.captures(first_line)?;
 
         let error_type_name = caps.get(1).map(|m| m.as_str()).unwrap_or("Error");
-        let message = caps.get(2).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let message = caps
+            .get(2)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
 
         let mut stack_frames = Vec::new();
         let mut locations = Vec::new();
@@ -379,7 +387,10 @@ impl ErrorParser {
         for line in input.lines().skip(1) {
             if let Some(caps) = self.js_frame_pattern.captures(line) {
                 let function = caps.get(1).map(|m| m.as_str().to_string());
-                let file_path = caps.get(2).map(|m| m.as_str().to_string()).unwrap_or_default();
+                let file_path = caps
+                    .get(2)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default();
                 let line_num = caps.get(3).and_then(|m| m.as_str().parse().ok());
                 let col_num = caps.get(4).and_then(|m| m.as_str().parse().ok());
 
@@ -426,8 +437,14 @@ impl ErrorParser {
         let first_line = input.lines().next()?;
         let caps = self.java_exception_pattern.captures(first_line)?;
 
-        let exception_type = caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
-        let message = caps.get(2).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let exception_type = caps
+            .get(1)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
+        let message = caps
+            .get(2)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
 
         let mut stack_frames = Vec::new();
         let mut locations = Vec::new();
@@ -436,7 +453,10 @@ impl ErrorParser {
         for line in input.lines().skip(1) {
             if let Some(caps) = self.java_frame_pattern.captures(line) {
                 let function = caps.get(1).map(|m| m.as_str().to_string());
-                let file_path = caps.get(2).map(|m| m.as_str().to_string()).unwrap_or_default();
+                let file_path = caps
+                    .get(2)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default();
                 let line_num = caps.get(3).and_then(|m| m.as_str().parse().ok());
 
                 let location = FileLocation {
@@ -474,11 +494,17 @@ impl ErrorParser {
     fn try_parse_typescript_compiler(&self, input: &str) -> Option<ParsedError> {
         let caps = self.tsc_error_pattern.captures(input)?;
 
-        let file_path = caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let file_path = caps
+            .get(1)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
         let line = caps.get(2).and_then(|m| m.as_str().parse().ok());
         let column = caps.get(3).and_then(|m| m.as_str().parse().ok());
         let error_code = caps.get(5).map(|m| m.as_str().to_string());
-        let message = caps.get(6).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let message = caps
+            .get(6)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
 
         let locations = vec![FileLocation {
             file_path,
@@ -501,10 +527,16 @@ impl ErrorParser {
     fn try_parse_c_compiler(&self, input: &str) -> Option<ParsedError> {
         let caps = self.c_compiler_pattern.captures(input)?;
 
-        let file_path = caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let file_path = caps
+            .get(1)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
         let line = caps.get(2).and_then(|m| m.as_str().parse().ok());
         let column = caps.get(3).and_then(|m| m.as_str().parse().ok());
-        let message = caps.get(5).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let message = caps
+            .get(5)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
 
         let locations = vec![FileLocation {
             file_path,
@@ -527,14 +559,20 @@ impl ErrorParser {
     fn try_parse_go_error(&self, input: &str) -> Option<ParsedError> {
         // Check for Go panic
         let caps = self.go_panic_pattern.captures(input)?;
-        let message = caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let message = caps
+            .get(1)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
 
         let mut stack_frames = Vec::new();
         let mut locations = Vec::new();
 
         for line in input.lines() {
             if let Some(caps) = self.go_frame_pattern.captures(line) {
-                let file_path = caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+                let file_path = caps
+                    .get(1)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default();
                 let line_num = caps.get(2).and_then(|m| m.as_str().parse().ok());
 
                 let location = FileLocation {
@@ -575,7 +613,10 @@ impl ErrorParser {
         // Extract any file locations from the log
         for caps in self.generic_file_location_pattern.captures_iter(input) {
             locations.push(FileLocation {
-                file_path: caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default(),
+                file_path: caps
+                    .get(1)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default(),
                 line: caps.get(2).and_then(|m| m.as_str().parse().ok()),
                 column: caps.get(3).and_then(|m| m.as_str().parse().ok()),
             });
@@ -599,7 +640,10 @@ impl ErrorParser {
         // Try to extract any file locations even from natural language
         for caps in self.generic_file_location_pattern.captures_iter(input) {
             locations.push(FileLocation {
-                file_path: caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default(),
+                file_path: caps
+                    .get(1)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default(),
                 line: caps.get(2).and_then(|m| m.as_str().parse().ok()),
                 column: caps.get(3).and_then(|m| m.as_str().parse().ok()),
             });
@@ -690,4 +734,3 @@ ValueError: invalid literal for int() with base 10: 'abc'"#;
         assert_eq!(parsed.message, input);
     }
 }
-

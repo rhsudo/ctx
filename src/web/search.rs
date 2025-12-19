@@ -12,10 +12,10 @@ use async_openai::{
     },
     Client,
 };
+use futures::StreamExt;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
-use futures::StreamExt;
 
 use crate::config::Config;
 use crate::search::SearchEngine;
@@ -99,7 +99,8 @@ impl WebSearchEngine {
     /// Create a new web search engine
     pub fn new(config: Config) -> Result<Self> {
         let searxng = SearXNGClient::new(&config.web.searxng_url)?;
-        let crawl4ai = Crawl4AIClient::new(&config.web.crawl4ai_url, config.web.crawl_timeout_secs)?;
+        let crawl4ai =
+            Crawl4AIClient::new(&config.web.crawl4ai_url, config.web.crawl_timeout_secs)?;
 
         // Create LLM client if chat is configured
         let client = if let Some(ref chat_config) = config.chat {
@@ -206,7 +207,8 @@ impl WebSearchEngine {
         include_code_index: bool,
         index_name: Option<&str>,
     ) -> Result<WebSearchAnswer> {
-        self.search_with_progress(query, include_code_index, index_name, None).await
+        self.search_with_progress(query, include_code_index, index_name, None)
+            .await
     }
 
     /// Perform a web search with options including terse mode
@@ -217,7 +219,8 @@ impl WebSearchEngine {
         index_name: Option<&str>,
         terse: bool,
     ) -> Result<WebSearchAnswer> {
-        self.search_internal(query, include_code_index, index_name, None, terse).await
+        self.search_internal(query, include_code_index, index_name, None, terse)
+            .await
     }
 
     /// Perform a web search with progress callback (used by CLI)
@@ -228,7 +231,8 @@ impl WebSearchEngine {
         index_name: Option<&str>,
         progress: Option<&ProgressCallback>,
     ) -> Result<WebSearchAnswer> {
-        self.search_internal(query, include_code_index, index_name, progress, false).await
+        self.search_internal(query, include_code_index, index_name, progress, false)
+            .await
     }
 
     /// Perform a web search with progress callback and terse mode (used by CLI)
@@ -240,7 +244,8 @@ impl WebSearchEngine {
         progress: Option<&ProgressCallback>,
         terse: bool,
     ) -> Result<WebSearchAnswer> {
-        self.search_internal(query, include_code_index, index_name, progress, terse).await
+        self.search_internal(query, include_code_index, index_name, progress, terse)
+            .await
     }
 
     /// Internal search implementation with all options
@@ -318,7 +323,10 @@ impl WebSearchEngine {
             });
         }
 
-        report_progress(&format!("✅ {} results passed relevance filter", filtered_results.len()));
+        report_progress(&format!(
+            "✅ {} results passed relevance filter",
+            filtered_results.len()
+        ));
 
         // Crawl URLs to get full content
         report_progress(&format!("🕷️  Crawling {} URLs...", filtered_results.len()));
@@ -328,9 +336,17 @@ impl WebSearchEngine {
         // Report individual URL crawling
         let mut crawled_pages = Vec::new();
         for (i, url) in urls.iter().enumerate() {
-            report_progress(&format!("   [{}/{}] {}", i + 1, urls.len(), truncate_url(url, 60)));
-            let page = self.crawl4ai.crawl_to_markdown(url).await.unwrap_or_else(|e| {
-                CrawledPage {
+            report_progress(&format!(
+                "   [{}/{}] {}",
+                i + 1,
+                urls.len(),
+                truncate_url(url, 60)
+            ));
+            let page = self
+                .crawl4ai
+                .crawl_to_markdown(url)
+                .await
+                .unwrap_or_else(|e| CrawledPage {
                     url: url.clone(),
                     title: None,
                     markdown: String::new(),
@@ -338,8 +354,7 @@ impl WebSearchEngine {
                     crawled_at: chrono::Utc::now(),
                     success: false,
                     error: Some(e.to_string()),
-                }
-            });
+                });
             crawled_pages.push(page);
         }
         manager.complete_task("crawl");
@@ -352,7 +367,10 @@ impl WebSearchEngine {
         if failed_count > 0 {
             report_progress(&format!("⚠️  {} URLs failed to crawl", failed_count));
         }
-        report_progress(&format!("✅ {} pages crawled successfully", successful_pages.len()));
+        report_progress(&format!(
+            "✅ {} pages crawled successfully",
+            successful_pages.len()
+        ));
 
         if successful_pages.is_empty() {
             // Fall back to snippets from search results
@@ -505,7 +523,10 @@ impl WebSearchEngine {
             });
         }
 
-        report_progress(&format!("✅ {} results passed relevance filter", filtered_results.len()));
+        report_progress(&format!(
+            "✅ {} results passed relevance filter",
+            filtered_results.len()
+        ));
 
         // Crawl URLs to get full content
         report_progress(&format!("🕷️  Crawling {} URLs...", filtered_results.len()));
@@ -515,9 +536,17 @@ impl WebSearchEngine {
         // Report individual URL crawling
         let mut crawled_pages = Vec::new();
         for (i, url) in urls.iter().enumerate() {
-            report_progress(&format!("   [{}/{}] {}", i + 1, urls.len(), truncate_url(url, 60)));
-            let page = self.crawl4ai.crawl_to_markdown(url).await.unwrap_or_else(|e| {
-                CrawledPage {
+            report_progress(&format!(
+                "   [{}/{}] {}",
+                i + 1,
+                urls.len(),
+                truncate_url(url, 60)
+            ));
+            let page = self
+                .crawl4ai
+                .crawl_to_markdown(url)
+                .await
+                .unwrap_or_else(|e| CrawledPage {
                     url: url.clone(),
                     title: None,
                     markdown: String::new(),
@@ -525,8 +554,7 @@ impl WebSearchEngine {
                     crawled_at: chrono::Utc::now(),
                     success: false,
                     error: Some(e.to_string()),
-                }
-            });
+                });
             crawled_pages.push(page);
         }
         manager.complete_task("crawl");
@@ -539,7 +567,10 @@ impl WebSearchEngine {
         if failed_count > 0 {
             report_progress(&format!("⚠️  {} URLs failed to crawl", failed_count));
         }
-        report_progress(&format!("✅ {} pages crawled successfully", successful_pages.len()));
+        report_progress(&format!(
+            "✅ {} pages crawled successfully",
+            successful_pages.len()
+        ));
 
         if successful_pages.is_empty() {
             // Fall back to snippets from search results
@@ -614,9 +645,10 @@ impl WebSearchEngine {
         code_refs: &[CodeReference],
         terse: bool,
     ) -> Result<String> {
-        let client = self.client.as_ref().ok_or_else(|| {
-            anyhow::anyhow!("Chat configuration required for answer synthesis")
-        })?;
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Chat configuration required for answer synthesis"))?;
 
         let chat_config = self.config.chat.as_ref().unwrap();
 
@@ -698,9 +730,10 @@ impl WebSearchEngine {
         code_refs: &[CodeReference],
         mut writer: Option<&mut dyn std::io::Write>,
     ) -> Result<String> {
-        let client = self.client.as_ref().ok_or_else(|| {
-            anyhow::anyhow!("Chat configuration required for answer synthesis")
-        })?;
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Chat configuration required for answer synthesis"))?;
 
         let chat_config = self.config.chat.as_ref().unwrap();
 
@@ -798,9 +831,10 @@ impl WebSearchEngine {
             }
         };
 
-        let client = self.client.as_ref().ok_or_else(|| {
-            anyhow::anyhow!("Chat configuration required for answer synthesis")
-        })?;
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Chat configuration required for answer synthesis"))?;
 
         let chat_config = self.config.chat.as_ref().unwrap();
 
@@ -821,7 +855,10 @@ impl WebSearchEngine {
             report_progress("📚 Searching local code index...");
             if let (Some(search_engine), Some(name)) = (&self.search_engine, index_name) {
                 let search_results = search_engine.search(name, query, 5).await?;
-                report_progress(&format!("   Found {} code references", search_results.len()));
+                report_progress(&format!(
+                    "   Found {} code references",
+                    search_results.len()
+                ));
                 search_results
                     .into_iter()
                     .map(|r| CodeReference {
@@ -912,9 +949,10 @@ impl WebSearchEngine {
             }
         };
 
-        let client = self.client.as_ref().ok_or_else(|| {
-            anyhow::anyhow!("Chat configuration required for answer synthesis")
-        })?;
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Chat configuration required for answer synthesis"))?;
 
         let chat_config = self.config.chat.as_ref().unwrap();
 
@@ -935,7 +973,10 @@ impl WebSearchEngine {
             report_progress("📚 Searching local code index...");
             if let (Some(search_engine), Some(name)) = (&self.search_engine, index_name) {
                 let search_results = search_engine.search(name, query, 5).await?;
-                report_progress(&format!("   Found {} code references", search_results.len()));
+                report_progress(&format!(
+                    "   Found {} code references",
+                    search_results.len()
+                ));
                 search_results
                     .into_iter()
                     .map(|r| CodeReference {

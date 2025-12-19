@@ -387,10 +387,7 @@ mod tests {
 
         assert_eq!(
             parse_summary_link("[API Reference](api/index.md)"),
-            Some((
-                "API Reference".to_string(),
-                "api/index.md".to_string()
-            ))
+            Some(("API Reference".to_string(), "api/index.md".to_string()))
         );
     }
 

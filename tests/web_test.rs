@@ -1,9 +1,8 @@
 //! Tests for web search and research functionality
 
 use ctx::web::{
-    CrawledPage, ResearchReport, ResearchSection, WebSearchAnswer, WebSearchResult,
-    WebSession, WebSessionConfig, WebSource,
-    Crawl4AIClient, SearXNGClient,
+    Crawl4AIClient, CrawledPage, ResearchReport, ResearchSection, SearXNGClient, WebSearchAnswer,
+    WebSearchResult, WebSession, WebSessionConfig, WebSource,
 };
 use testcontainers::{runners::AsyncRunner, GenericImage, ImageExt};
 
@@ -164,8 +163,7 @@ mod model_tests {
         };
 
         let json = serde_json::to_string(&report).expect("Should serialize");
-        let deserialized: ResearchReport =
-            serde_json::from_str(&json).expect("Should deserialize");
+        let deserialized: ResearchReport = serde_json::from_str(&json).expect("Should deserialize");
 
         assert_eq!(deserialized.topic, report.topic);
         assert_eq!(deserialized.coverage_score, 0.85);
@@ -216,8 +214,7 @@ mod client_tests {
 mod searxng_integration {
     use super::*;
 
-    async fn start_searxng_container(
-    ) -> testcontainers::ContainerAsync<GenericImage> {
+    async fn start_searxng_container() -> testcontainers::ContainerAsync<GenericImage> {
         GenericImage::new("searxng/searxng", "latest")
             .with_exposed_port(8080.into())
             .with_env_var("SEARXNG_BASE_URL", "http://localhost:8080")
@@ -281,8 +278,7 @@ mod searxng_integration {
 mod crawl4ai_integration {
     use super::*;
 
-    async fn start_crawl4ai_container(
-    ) -> testcontainers::ContainerAsync<GenericImage> {
+    async fn start_crawl4ai_container() -> testcontainers::ContainerAsync<GenericImage> {
         GenericImage::new("unclecode/crawl4ai", "latest")
             .with_exposed_port(11235.into())
             .start()
@@ -482,7 +478,9 @@ mod session_tracking_tests {
 
         assert_eq!(session.queries.len(), 3);
         assert!(session.queries.contains(&"tokio async await".to_string()));
-        assert!(session.queries.contains(&"rust futures explained".to_string()));
+        assert!(session
+            .queries
+            .contains(&"rust futures explained".to_string()));
     }
 
     #[test]
@@ -632,7 +630,10 @@ mod terse_synthesis_tests {
         };
 
         let bullet_count = section.content.matches("•").count();
-        assert!(bullet_count <= 5, "Terse mode should have max 5 bullet points");
+        assert!(
+            bullet_count <= 5,
+            "Terse mode should have max 5 bullet points"
+        );
     }
 
     #[test]

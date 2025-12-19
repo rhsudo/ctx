@@ -5,7 +5,9 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 use ctx::cli::{Cli, Commands, ConfigAction, DocsAction, PipelineType, SessionAction};
 use ctx::config::{home_config_path, Config, InitOptions};
 use ctx::debug::DebugEngine;
-use ctx::docs::{DocsCrawler, DocsIndexingPipeline, DocsSearchEngine, DocsSummarizer, format_docs_results};
+use ctx::docs::{
+    format_docs_results, DocsCrawler, DocsIndexingPipeline, DocsSearchEngine, DocsSummarizer,
+};
 use ctx::eval::{EvalSample, EvalSet, RagasEvaluator};
 use ctx::indexer::{FileWatcher, IndexingPipeline, SwiftidePipeline, WatchEvent};
 use ctx::logs::LogAnalysisEngine;
@@ -144,7 +146,12 @@ async fn main() -> Result<()> {
             });
 
             let search_mode = if hybrid { " (hybrid)" } else { "" };
-            tracing::info!("Searching '{}' in index '{}'{}", query, index_name, search_mode);
+            tracing::info!(
+                "Searching '{}' in index '{}'{}",
+                query,
+                index_name,
+                search_mode
+            );
 
             let engine = if fastembed {
                 SearchEngine::new_with_fastembed_override(config.clone()).await?
@@ -166,17 +173,13 @@ async fn main() -> Result<()> {
             let results = if hybrid && config.probe.enabled {
                 // Use hybrid search combining semantic + lexical via probe
                 let root_path = std::env::current_dir()?;
-                let hybrid_engine = ctx::search::HybridSearch::with_rrf_k(&root_path, config.probe.rrf_k);
+                let hybrid_engine =
+                    ctx::search::HybridSearch::with_rrf_k(&root_path, config.probe.rrf_k);
 
                 if hybrid_engine.is_lexical_available() {
-                    hybrid_engine.hybrid_search(
-                        &engine,
-                        &index_name,
-                        &query,
-                        limit,
-                        &context,
-                        &filter,
-                    ).await?
+                    hybrid_engine
+                        .hybrid_search(&engine, &index_name, &query, limit, &context, &filter)
+                        .await?
                 } else {
                     tracing::warn!("Hybrid search requested but probe binary not found. Using semantic-only search.");
                     engine
@@ -202,7 +205,10 @@ async fn main() -> Result<()> {
                 if let Some(ref chat_config) = config.chat {
                     match ctx::search::ResultSynthesizer::new(chat_config) {
                         Ok(synthesizer) => {
-                            if let Err(e) = synthesizer.synthesize_streaming(&query, None, &results).await {
+                            if let Err(e) = synthesizer
+                                .synthesize_streaming(&query, None, &results)
+                                .await
+                            {
                                 tracing::warn!("Synthesis failed: {}", e);
                             }
                         }
@@ -235,7 +241,9 @@ async fn main() -> Result<()> {
                         }
                     }
                 } else {
-                    eprintln!("Warning: --synthesize requires [chat] configuration. Skipping synthesis.");
+                    eprintln!(
+                        "Warning: --synthesize requires [chat] configuration. Skipping synthesis."
+                    );
                     None
                 }
             } else {
@@ -352,7 +360,9 @@ async fn main() -> Result<()> {
                     let swiftide = SwiftidePipeline::new(config.clone());
                     swiftide.index(&root, &index_name, force).await?
                 }
-                PipelineType::Primitive => primitive_pipeline.index(&root, &index_name, force).await?,
+                PipelineType::Primitive => {
+                    primitive_pipeline.index(&root, &index_name, force).await?
+                }
             };
 
             println!("\n✓ Initial indexing complete!");
@@ -427,15 +437,13 @@ async fn main() -> Result<()> {
                     // Display current configuration
                     println!("{}", config.display()?);
                 }
-                Some(ConfigAction::Get { key }) => {
-                    match config.get(&key) {
-                        Some(value) => println!("{}", value),
-                        None => {
-                            eprintln!("Unknown config key: {}", key);
-                            std::process::exit(1);
-                        }
+                Some(ConfigAction::Get { key }) => match config.get(&key) {
+                    Some(value) => println!("{}", value),
+                    None => {
+                        eprintln!("Unknown config key: {}", key);
+                        std::process::exit(1);
                     }
-                }
+                },
                 Some(ConfigAction::Set { key, value }) => {
                     config.set(&key, &value)?;
                     config.save()?;
@@ -456,9 +464,8 @@ async fn main() -> Result<()> {
             output,
         } => {
             // Determine output path (default to ~/.ctx.toml)
-            let output_path = output.unwrap_or_else(|| {
-                home_config_path().unwrap_or_else(|| PathBuf::from("ctx.toml"))
-            });
+            let output_path = output
+                .unwrap_or_else(|| home_config_path().unwrap_or_else(|| PathBuf::from("ctx.toml")));
 
             println!("🚀 Initializing ctx configuration\n");
             println!("   Config will be saved to: {}\n", output_path.display());
@@ -527,7 +534,7 @@ async fn main() -> Result<()> {
             // Check if chat is configured
             if !config.is_chat_configured() {
                 anyhow::bail!(
-                    "Eval command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                    "Eval command requires chat configuration. Run `ctx init` or add [chat] section to config."
                 );
             }
 
@@ -556,7 +563,12 @@ async fn main() -> Result<()> {
                 let results = search_engine.search(&index_name, &q, 10).await?;
                 let context: Vec<String> = results
                     .iter()
-                    .map(|r| format!("{}:{}-{}\n{}", r.file_path, r.start_line, r.end_line, r.content))
+                    .map(|r| {
+                        format!(
+                            "{}:{}-{}\n{}",
+                            r.file_path, r.start_line, r.end_line, r.content
+                        )
+                    })
                     .collect();
 
                 let sample = EvalSample {
@@ -567,7 +579,8 @@ async fn main() -> Result<()> {
                 };
 
                 // Add to eval set or create new one
-                let eval_path = eval_set.unwrap_or_else(|| std::path::PathBuf::from("eval_set.json"));
+                let eval_path =
+                    eval_set.unwrap_or_else(|| std::path::PathBuf::from("eval_set.json"));
                 let mut set = if eval_path.exists() {
                     EvalSet::load(&eval_path)?
                 } else {
@@ -579,9 +592,8 @@ async fn main() -> Result<()> {
                 println!("✓ Sample recorded to {}", eval_path.display());
             } else {
                 // Run evaluation
-                let eval_path = eval_set.ok_or_else(|| {
-                    anyhow::anyhow!("--eval-set is required to run evaluation")
-                })?;
+                let eval_path = eval_set
+                    .ok_or_else(|| anyhow::anyhow!("--eval-set is required to run evaluation"))?;
 
                 if !eval_path.exists() {
                     anyhow::bail!("Evaluation set not found: {}", eval_path.display());
@@ -630,13 +642,27 @@ async fn main() -> Result<()> {
                     samples_with_answers.push(s);
                 }
 
-                let (results, aggregate) = evaluator.evaluate_batch(&samples_with_answers).await
+                let (results, aggregate) = evaluator
+                    .evaluate_batch(&samples_with_answers)
+                    .await
                     .map(|results| {
                         let n = results.len() as f64;
                         let aggregate = ctx::eval::EvalMetrics {
-                            context_relevance: results.iter().map(|r| r.metrics.context_relevance).sum::<f64>() / n,
-                            faithfulness: results.iter().map(|r| r.metrics.faithfulness).sum::<f64>() / n,
-                            answer_relevance: results.iter().map(|r| r.metrics.answer_relevance).sum::<f64>() / n,
+                            context_relevance: results
+                                .iter()
+                                .map(|r| r.metrics.context_relevance)
+                                .sum::<f64>()
+                                / n,
+                            faithfulness: results
+                                .iter()
+                                .map(|r| r.metrics.faithfulness)
+                                .sum::<f64>()
+                                / n,
+                            answer_relevance: results
+                                .iter()
+                                .map(|r| r.metrics.answer_relevance)
+                                .sum::<f64>()
+                                / n,
                             overall: results.iter().map(|r| r.metrics.overall).sum::<f64>() / n,
                         };
                         (results, aggregate)
@@ -649,10 +675,13 @@ async fn main() -> Result<()> {
                 }
 
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                        "results": results,
-                        "aggregate": aggregate
-                    }))?);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "results": results,
+                            "aggregate": aggregate
+                        }))?
+                    );
                 } else {
                     print_eval_results(&results, &aggregate);
                 }
@@ -680,7 +709,7 @@ async fn main() -> Result<()> {
             // Check if chat is configured (required for reasoning)
             if !no_reasoning && !config.is_chat_configured() {
                 anyhow::bail!(
-                    "Ask command requires chat configuration. Run `indexer init` or add [chat] section to config, or use --no-reasoning for raw search."
+                    "Ask command requires chat configuration. Run `ctx init` or add [chat] section to config, or use --no-reasoning for raw search."
                 );
             }
 
@@ -730,7 +759,9 @@ async fn main() -> Result<()> {
                 )?;
 
                 if json {
-                    let answer = pipeline.reason(&question, use_hyde, use_expand, limit).await?;
+                    let answer = pipeline
+                        .reason(&question, use_hyde, use_expand, limit)
+                        .await?;
                     println!("{}", serde_json::to_string_pretty(&answer)?);
                 } else {
                     // Stream the answer to stdout
@@ -762,7 +793,7 @@ async fn main() -> Result<()> {
             // Check if chat is configured
             if !config.is_chat_configured() {
                 anyhow::bail!(
-                    "Debug command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                    "Debug command requires chat configuration. Run `ctx init` or add [chat] section to config."
                 );
             }
 
@@ -798,16 +829,11 @@ async fn main() -> Result<()> {
             } else {
                 SearchEngine::new(config.clone()).await?
             });
-            let debug_engine = DebugEngine::new(
-                config.chat.clone().unwrap(),
-                search_engine,
-                index_name,
-            )?;
+            let debug_engine =
+                DebugEngine::new(config.chat.clone().unwrap(), search_engine, index_name)?;
 
             if json {
-                let analysis = debug_engine
-                    .analyze(&desc, error_text.as_deref())
-                    .await?;
+                let analysis = debug_engine.analyze(&desc, error_text.as_deref()).await?;
                 println!("{}", serde_json::to_string_pretty(&analysis)?);
             } else {
                 // Stream the analysis to stdout
@@ -831,7 +857,7 @@ async fn main() -> Result<()> {
             stdin,
             indexes,
             all_indexes,
-            ephemeral: _,  // TODO: implement ephemeral mode
+            ephemeral: _, // TODO: implement ephemeral mode
             limit: _,
             json,
             fastembed,
@@ -839,7 +865,7 @@ async fn main() -> Result<()> {
             // Check if chat is configured
             if !config.is_chat_configured() {
                 anyhow::bail!(
-                    "Analyze command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                    "Analyze command requires chat configuration. Run `ctx init` or add [chat] section to config."
                 );
             }
 
@@ -866,14 +892,14 @@ async fn main() -> Result<()> {
             }
 
             if !json {
-                eprintln!("🔍 Analyzing logs against indexes: {}\n", index_names.join(", "));
+                eprintln!(
+                    "🔍 Analyzing logs against indexes: {}\n",
+                    index_names.join(", ")
+                );
             }
 
-            let engine = LogAnalysisEngine::new(
-                config.chat.clone().unwrap(),
-                search_engine,
-                index_names,
-            )?;
+            let engine =
+                LogAnalysisEngine::new(config.chat.clone().unwrap(), search_engine, index_names)?;
 
             if json {
                 let analysis = if stdin {
@@ -896,9 +922,13 @@ async fn main() -> Result<()> {
                 let analysis = if stdin {
                     let mut buffer = String::new();
                     io::stdin().read_to_string(&mut buffer)?;
-                    engine.analyze_content_streaming(&buffer, "stdin", &mut stdout).await?
+                    engine
+                        .analyze_content_streaming(&buffer, "stdin", &mut stdout)
+                        .await?
                 } else if let Some(log_path) = path {
-                    engine.analyze_path_streaming(&log_path, &mut stdout).await?
+                    engine
+                        .analyze_path_streaming(&log_path, &mut stdout)
+                        .await?
                 } else {
                     anyhow::bail!("Either --stdin or a path must be provided");
                 };
@@ -920,7 +950,7 @@ async fn main() -> Result<()> {
             // Check if chat is configured
             if !config.is_chat_configured() {
                 anyhow::bail!(
-                    "WebSearch command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                    "WebSearch command requires chat configuration. Run `ctx init` or add [chat] section to config."
                 );
             }
 
@@ -976,7 +1006,13 @@ async fn main() -> Result<()> {
 
                 let mut stdout = std::io::stdout();
                 web_engine
-                    .search_streaming(&query, include_code, index_name, progress_cb.as_ref(), &mut stdout)
+                    .search_streaming(
+                        &query,
+                        include_code,
+                        index_name,
+                        progress_cb.as_ref(),
+                        &mut stdout,
+                    )
                     .await?
             } else {
                 // Non-streaming path with progress callbacks
@@ -1029,7 +1065,7 @@ async fn main() -> Result<()> {
             // Check if chat is configured
             if !config.is_chat_configured() {
                 anyhow::bail!(
-                    "Research command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                    "Research command requires chat configuration. Run `ctx init` or add [chat] section to config."
                 );
             }
 
@@ -1153,7 +1189,13 @@ async fn main() -> Result<()> {
                                     progress.completed,
                                     progress.total,
                                     progress.failed,
-                                    progress.current.as_deref().unwrap_or("...").chars().take(50).collect::<String>()
+                                    progress
+                                        .current
+                                        .as_deref()
+                                        .unwrap_or("...")
+                                        .chars()
+                                        .take(50)
+                                        .collect::<String>()
                                 );
                             }
                         }))
@@ -1186,13 +1228,16 @@ async fn main() -> Result<()> {
                     let summary = pipeline.index(pages, &collection_name, force).await?;
 
                     if json {
-                        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                            "collection": collection_name,
-                            "pages_processed": summary.pages_processed,
-                            "chunks_created": summary.chunks_created,
-                            "duration_secs": summary.duration_secs,
-                            "errors": summary.errors
-                        }))?);
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "collection": collection_name,
+                                "pages_processed": summary.pages_processed,
+                                "chunks_created": summary.chunks_created,
+                                "duration_secs": summary.duration_secs,
+                                "errors": summary.errors
+                            }))?
+                        );
                     } else {
                         println!("\n✓ Documentation indexed!");
                         println!("  Collection:      {}", collection_name);
@@ -1227,7 +1272,9 @@ async fn main() -> Result<()> {
                                 eprintln!("✓ Summary saved to {}", output_path.display());
                             }
                         } else {
-                            eprintln!("⚠ Summary generation requires chat configuration. Skipping.");
+                            eprintln!(
+                                "⚠ Summary generation requires chat configuration. Skipping."
+                            );
                         }
                     }
                 }
@@ -1280,7 +1327,7 @@ async fn main() -> Result<()> {
                         println!("{}", serde_json::to_string_pretty(&collections)?);
                     } else if collections.is_empty() {
                         println!("No documentation collections found.");
-                        println!("\nUse 'indexer docs index <source>' to index documentation.");
+                        println!("\nUse 'ctx docs index <source>' to index documentation.");
                     } else {
                         println!("Documentation Collections:\n");
                         for coll in &collections {
@@ -1297,7 +1344,7 @@ async fn main() -> Result<()> {
                 } => {
                     if !config.is_chat_configured() {
                         anyhow::bail!(
-                            "Summarize command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                            "Summarize command requires chat configuration. Run `ctx init` or add [chat] section to config."
                         );
                     }
 
@@ -1317,7 +1364,9 @@ async fn main() -> Result<()> {
                         eprintln!("{}\n", "═".repeat(60));
 
                         let mut stdout = std::io::stdout();
-                        let summary = summarizer.summarize_streaming(&collection, &mut stdout).await?;
+                        let summary = summarizer
+                            .summarize_streaming(&collection, &mut stdout)
+                            .await?;
 
                         // Print summary metadata after streaming
                         println!("\n");
@@ -1346,7 +1395,7 @@ async fn main() -> Result<()> {
 
             if !config.is_chat_configured() {
                 anyhow::bail!(
-                    "Docgen command requires chat configuration. Run `indexer init` or add [chat] section to config."
+                    "Docgen command requires chat configuration. Run `ctx init` or add [chat] section to config."
                 );
             }
 
@@ -1366,20 +1415,21 @@ async fn main() -> Result<()> {
             let use_git_review = !autoaccept && !dry_run;
             let git_review = if use_git_review {
                 match GitReview::check_status(&current_dir) {
-                    GitStatus::Clean => {
-                        match GitReview::new(&current_dir, &output_path) {
-                            Ok(gr) => {
-                                if verbose {
-                                    eprintln!("📌 Using git review workflow on branch '{}'", gr.original_branch_name());
-                                }
-                                Some(gr)
+                    GitStatus::Clean => match GitReview::new(&current_dir, &output_path) {
+                        Ok(gr) => {
+                            if verbose {
+                                eprintln!(
+                                    "📌 Using git review workflow on branch '{}'",
+                                    gr.original_branch_name()
+                                );
                             }
-                            Err(e) => {
-                                eprintln!("⚠ Could not initialize git review: {}. Proceeding with direct changes.", e);
-                                None
-                            }
+                            Some(gr)
                         }
-                    }
+                        Err(e) => {
+                            eprintln!("⚠ Could not initialize git review: {}. Proceeding with direct changes.", e);
+                            None
+                        }
+                    },
                     GitStatus::Dirty(files) => {
                         anyhow::bail!(
                             "Working directory has uncommitted changes:\n  {}\n\nCommit or stash changes first, or use --autoaccept to skip git review.",
@@ -1433,7 +1483,10 @@ async fn main() -> Result<()> {
             if dry_run {
                 println!("\n📋 Dry run - Documentation plan:");
                 println!("   Output directory: {}", result.output_path);
-                println!("   Sections to generate: {}", result.sections_generated.len());
+                println!(
+                    "   Sections to generate: {}",
+                    result.sections_generated.len()
+                );
                 for section in &result.sections_generated {
                     println!("     • {} ({})", section.name, section.path);
                 }
@@ -1491,16 +1544,22 @@ async fn main() -> Result<()> {
             // Check if symbol index exists before proceeding
             if !check_symbol_index(&config, &index_name, json).await? {
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                        "error": "symbol_index_not_found",
-                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
-                    }))?);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "error": "symbol_index_not_found",
+                            "message": "Symbol index not found. Re-index with: ctx index <path> --force"
+                        }))?
+                    );
                 }
                 return Ok(());
             }
 
             if !json {
-                eprintln!("🔍 Searching for symbol '{}' in index '{}'...\n", name, index_name);
+                eprintln!(
+                    "🔍 Searching for symbol '{}' in index '{}'...\n",
+                    name, index_name
+                );
             }
 
             let symbol_index = SymbolIndex::new(config.clone(), &index_name).await?;
@@ -1563,10 +1622,13 @@ async fn main() -> Result<()> {
             // Check if symbol index exists before proceeding
             if !check_symbol_index(&config, &index_name, json).await? {
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                        "error": "symbol_index_not_found",
-                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
-                    }))?);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "error": "symbol_index_not_found",
+                            "message": "Symbol index not found. Re-index with: ctx index <path> --force"
+                        }))?
+                    );
                 }
                 return Ok(());
             }
@@ -1603,10 +1665,13 @@ async fn main() -> Result<()> {
             // Check if symbol index exists before proceeding
             if !check_symbol_index(&config, &index_name, json).await? {
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                        "error": "symbol_index_not_found",
-                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
-                    }))?);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "error": "symbol_index_not_found",
+                            "message": "Symbol index not found. Re-index with: ctx index <path> --force"
+                        }))?
+                    );
                 }
                 return Ok(());
             }
@@ -1643,10 +1708,13 @@ async fn main() -> Result<()> {
             // Check if symbol index exists before proceeding
             if !check_symbol_index(&config, &index_name, json).await? {
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                        "error": "symbol_index_not_found",
-                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
-                    }))?);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "error": "symbol_index_not_found",
+                            "message": "Symbol index not found. Re-index with: ctx index <path> --force"
+                        }))?
+                    );
                 }
                 return Ok(());
             }
@@ -1667,11 +1735,7 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Definition {
-            name,
-            index,
-            json,
-        } => {
+        Commands::Definition { name, index, json } => {
             ensure_embeddings_configured(&mut config).await?;
 
             let index_name = index.unwrap_or_else(|| {
@@ -1684,10 +1748,13 @@ async fn main() -> Result<()> {
             // Check if symbol index exists before proceeding
             if !check_symbol_index(&config, &index_name, json).await? {
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                        "error": "symbol_index_not_found",
-                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
-                    }))?);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "error": "symbol_index_not_found",
+                            "message": "Symbol index not found. Re-index with: ctx index <path> --force"
+                        }))?
+                    );
                 }
                 return Ok(());
             }
@@ -1726,10 +1793,13 @@ async fn main() -> Result<()> {
             // Check if symbol index exists before proceeding
             if !check_symbol_index(&config, &index_name, json).await? {
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                        "error": "symbol_index_not_found",
-                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
-                    }))?);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "error": "symbol_index_not_found",
+                            "message": "Symbol index not found. Re-index with: ctx index <path> --force"
+                        }))?
+                    );
                 }
                 return Ok(());
             }
@@ -1768,16 +1838,22 @@ async fn main() -> Result<()> {
             // Check if symbol index exists before proceeding
             if !check_symbol_index(&config, &index_name, json).await? {
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                        "error": "symbol_index_not_found",
-                        "message": "Symbol index not found. Re-index with: indexer index <path> --force"
-                    }))?);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "error": "symbol_index_not_found",
+                            "message": "Symbol index not found. Re-index with: ctx index <path> --force"
+                        }))?
+                    );
                 }
                 return Ok(());
             }
 
             if !json {
-                eprintln!("🔍 Analyzing impact of changes to '{}' (depth: {})...\n", name, depth);
+                eprintln!(
+                    "🔍 Analyzing impact of changes to '{}' (depth: {})...\n",
+                    name, depth
+                );
             }
 
             let store = ctx::symbols::SymbolStore::new(config.clone(), &index_name).await?;
@@ -1801,7 +1877,9 @@ async fn main() -> Result<()> {
             let current_dir = std::env::current_dir()?;
 
             if !GitRepo::is_git_repo(&current_dir) {
-                anyhow::bail!("Not a git repository. Run this command from within a git repository.");
+                anyhow::bail!(
+                    "Not a git repository. Run this command from within a git repository."
+                );
             }
 
             let repo = GitRepo::open(&current_dir)?;
@@ -1833,10 +1911,13 @@ async fn main() -> Result<()> {
                 let impact = ctx::git::analyze_diff_impact(&config, &index_name, &diff).await?;
 
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                        "diff": diff,
-                        "impact": impact
-                    }))?);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "diff": diff,
+                            "impact": impact
+                        }))?
+                    );
                 } else {
                     print_diff_analysis(&diff);
                     println!();
@@ -1857,7 +1938,9 @@ async fn main() -> Result<()> {
             let current_dir = std::env::current_dir()?;
 
             if !GitRepo::is_git_repo(&current_dir) {
-                anyhow::bail!("Not a git repository. Run this command from within a git repository.");
+                anyhow::bail!(
+                    "Not a git repository. Run this command from within a git repository."
+                );
             }
 
             let repo = GitRepo::open(&current_dir)?;
@@ -1867,29 +1950,40 @@ async fn main() -> Result<()> {
                 file_patterns
             } else {
                 // Default to all tracked files
-                repo.tracked_files()
-                    .unwrap_or_default()
+                repo.tracked_files().unwrap_or_default()
             };
 
             if !json {
-                eprintln!("🔍 Searching blame for '{}' in {} files...\n", query, search_files.len());
+                eprintln!(
+                    "🔍 Searching blame for '{}' in {} files...\n",
+                    query,
+                    search_files.len()
+                );
             }
 
             let results = repo.blame_search_files(&search_files, &query)?;
             let results: Vec<_> = results.into_iter().take(limit).collect();
 
             if json {
-                println!("{}", serde_json::to_string_pretty(&results.iter().map(|(file, entry)| {
-                    serde_json::json!({
-                        "file": file,
-                        "commit": entry.commit_sha,
-                        "short_sha": entry.short_sha,
-                        "author": entry.author,
-                        "message": entry.message,
-                        "lines": format!("{}-{}", entry.start_line, entry.end_line),
-                        "timestamp": entry.timestamp
-                    })
-                }).collect::<Vec<_>>())?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &results
+                            .iter()
+                            .map(|(file, entry)| {
+                                serde_json::json!({
+                                    "file": file,
+                                    "commit": entry.commit_sha,
+                                    "short_sha": entry.short_sha,
+                                    "author": entry.author,
+                                    "message": entry.message,
+                                    "lines": format!("{}-{}", entry.start_line, entry.end_line),
+                                    "timestamp": entry.timestamp
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                    )?
+                );
             } else {
                 print_blame_search_results(&results, &query);
             }
@@ -1900,14 +1994,20 @@ async fn main() -> Result<()> {
                 ensure_embeddings_configured(&mut config).await?;
                 let index_name = index.unwrap();
                 if !json {
-                    eprintln!("\n🔗 Searching for related code in index '{}'...\n", index_name);
+                    eprintln!(
+                        "\n🔗 Searching for related code in index '{}'...\n",
+                        index_name
+                    );
                 }
                 let search_engine = SearchEngine::new(config.clone()).await?;
                 let code_results = search_engine.search(&index_name, &query, 5).await?;
                 if !code_results.is_empty() && !json {
                     println!("\n{}", "Related Code:".bold());
                     for result in &code_results {
-                        println!("  📄 {}:{}-{}", result.file_path, result.start_line, result.end_line);
+                        println!(
+                            "  📄 {}:{}-{}",
+                            result.file_path, result.start_line, result.end_line
+                        );
                     }
                 }
             }
@@ -1924,7 +2024,9 @@ async fn main() -> Result<()> {
             let current_dir = std::env::current_dir()?;
 
             if !GitRepo::is_git_repo(&current_dir) {
-                anyhow::bail!("Not a git repository. Run this command from within a git repository.");
+                anyhow::bail!(
+                    "Not a git repository. Run this command from within a git repository."
+                );
             }
 
             ensure_embeddings_configured(&mut config).await?;
@@ -1951,10 +2053,14 @@ async fn main() -> Result<()> {
             };
 
             if !json {
-                eprintln!("🔍 Analyzing impact of changes to '{}'...\n", normalized_path);
+                eprintln!(
+                    "🔍 Analyzing impact of changes to '{}'...\n",
+                    normalized_path
+                );
             }
 
-            let impact = ctx::git::analyze_file_impact(&config, &index_name, &normalized_path).await?;
+            let impact =
+                ctx::git::analyze_file_impact(&config, &index_name, &normalized_path).await?;
 
             if json {
                 println!("{}", serde_json::to_string_pretty(&impact)?);
@@ -1979,7 +2085,10 @@ async fn main() -> Result<()> {
             });
 
             if !json {
-                eprintln!("🔍 Searching for type implementations matching '{}'...\n", pattern);
+                eprintln!(
+                    "🔍 Searching for type implementations matching '{}'...\n",
+                    pattern
+                );
             }
 
             let store = ctx::symbols::SymbolStore::new(config.clone(), &index_name).await?;
@@ -2072,10 +2181,11 @@ async fn main() -> Result<()> {
         }
 
         Commands::Session { action } => {
-            use ctx::mcp::{SessionManager, SessionAction as MpcSessionAction};
+            use ctx::mcp::{SessionAction as MpcSessionAction, SessionManager};
 
             // Create session manager with optional file persistence for CLI
-            let session_manager = if let Some(ref persistence_dir) = config.sessions.persistence_dir {
+            let session_manager = if let Some(ref persistence_dir) = config.sessions.persistence_dir
+            {
                 SessionManager::with_persistence(
                     config.sessions.ttl_minutes,
                     config.sessions.max_history,
@@ -2094,10 +2204,7 @@ async fn main() -> Result<()> {
                         &dir,
                     )
                 } else {
-                    SessionManager::new(
-                        config.sessions.ttl_minutes,
-                        config.sessions.max_history,
-                    )
+                    SessionManager::new(config.sessions.ttl_minutes, config.sessions.max_history)
                 }
             };
 
@@ -2111,14 +2218,17 @@ async fn main() -> Result<()> {
                     } else {
                         println!("Active Sessions:\n");
                         for summary in sessions {
-                            println!("  {} - {} searches, {} files",
-                                summary.id,
-                                summary.search_count,
-                                summary.files_count);
+                            println!(
+                                "  {} - {} searches, {} files",
+                                summary.id, summary.search_count, summary.files_count
+                            );
                         }
                     }
                 }
-                SessionAction::Show { id, json: json_output } => {
+                SessionAction::Show {
+                    id,
+                    json: json_output,
+                } => {
                     if let Some(session) = session_manager.get(&id) {
                         if json_output {
                             println!("{}", serde_json::to_string_pretty(&session)?);
@@ -2130,7 +2240,10 @@ async fn main() -> Result<()> {
                             if !session.search_history.is_empty() {
                                 println!("Search History:");
                                 for entry in &session.search_history {
-                                    println!("  - {} ({} results)", entry.query, entry.result_count);
+                                    println!(
+                                        "  - {} ({} results)",
+                                        entry.query, entry.result_count
+                                    );
                                 }
                             }
                             if !session.key_insights.is_empty() {
@@ -2151,7 +2264,11 @@ async fn main() -> Result<()> {
                         anyhow::bail!("Session '{}' not found", id);
                     }
                 }
-                SessionAction::Create { problem, id, hypothesis } => {
+                SessionAction::Create {
+                    problem,
+                    id,
+                    hypothesis,
+                } => {
                     let session_id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                     let session = session_manager.get_or_create(&session_id);
                     session_manager.update(&session.id, MpcSessionAction::SetProblem(problem));
@@ -2256,7 +2373,8 @@ fn print_log_summary(analysis: &ctx::logs::LogAnalysis) {
     if !analysis.timeline.is_empty() {
         println!("{}", "Timeline".bold().underline());
         for event in analysis.timeline.iter().take(15) {
-            let ts_str = event.timestamp
+            let ts_str = event
+                .timestamp
                 .map(|ts| ts.format("%H:%M:%S%.3f").to_string())
                 .unwrap_or_else(|| "??:??:??".to_string());
 
@@ -2266,7 +2384,11 @@ fn print_log_summary(analysis: &ctx::logs::LogAnalysis) {
                 _ => "white",
             };
 
-            let service_str = event.service.as_ref().map(|s| format!("[{}] ", s)).unwrap_or_default();
+            let service_str = event
+                .service
+                .as_ref()
+                .map(|s| format!("[{}] ", s))
+                .unwrap_or_default();
             println!(
                 "{} {}{}: {}",
                 ts_str.dimmed(),
@@ -2338,7 +2460,8 @@ fn print_log_summary(analysis: &ctx::logs::LogAnalysis) {
     if !analysis.relevant_logs.is_empty() {
         println!("\n{}", "Key Log Entries".bold().underline());
         for (i, log_ref) in analysis.relevant_logs.iter().take(5).enumerate() {
-            let ts_str = log_ref.timestamp
+            let ts_str = log_ref
+                .timestamp
                 .map(|ts| ts.format("%H:%M:%S").to_string())
                 .unwrap_or_default();
             println!(
@@ -2379,18 +2502,36 @@ fn print_eval_results(results: &[ctx::eval::EvalResult], aggregate: &ctx::eval::
     // Print individual results
     for (i, result) in results.iter().enumerate() {
         println!("\n{}. {}", i + 1, result.sample.question.bold());
-        println!("   Context Relevance: {:.1}%", result.metrics.context_relevance * 100.0);
-        println!("   Faithfulness:      {:.1}%", result.metrics.faithfulness * 100.0);
-        println!("   Answer Relevance:  {:.1}%", result.metrics.answer_relevance * 100.0);
-        println!("   Overall:           {:.1}%", result.metrics.overall * 100.0);
+        println!(
+            "   Context Relevance: {:.1}%",
+            result.metrics.context_relevance * 100.0
+        );
+        println!(
+            "   Faithfulness:      {:.1}%",
+            result.metrics.faithfulness * 100.0
+        );
+        println!(
+            "   Answer Relevance:  {:.1}%",
+            result.metrics.answer_relevance * 100.0
+        );
+        println!(
+            "   Overall:           {:.1}%",
+            result.metrics.overall * 100.0
+        );
     }
 
     // Print aggregate metrics
     println!("\n{}", "─".repeat(60));
     println!("{}", "Aggregate Metrics".bold().underline());
-    println!("Context Relevance: {:.1}%", aggregate.context_relevance * 100.0);
+    println!(
+        "Context Relevance: {:.1}%",
+        aggregate.context_relevance * 100.0
+    );
     println!("Faithfulness:      {:.1}%", aggregate.faithfulness * 100.0);
-    println!("Answer Relevance:  {:.1}%", aggregate.answer_relevance * 100.0);
+    println!(
+        "Answer Relevance:  {:.1}%",
+        aggregate.answer_relevance * 100.0
+    );
     println!("{}: {:.1}%", "Overall".bold(), aggregate.overall * 100.0);
 
     println!("\n{}", "═".repeat(60).bright_blue());
@@ -2413,7 +2554,10 @@ fn print_reasoning_context(answer: &ctx::search::ReasoningAnswer) {
         println!("\n{}", "HyDE".bold().underline());
         if let Some(ref doc) = answer.hypothetical_doc {
             let preview: String = doc.chars().take(200).collect();
-            println!("{}", format!("Generated hypothetical code for retrieval: {}...", preview).dimmed());
+            println!(
+                "{}",
+                format!("Generated hypothetical code for retrieval: {}...", preview).dimmed()
+            );
         }
     }
 
@@ -2445,7 +2589,11 @@ fn validate_rerank_config(config: &Config) {
     }
 
     // Get the API base URL (prefer rerank-specific, fallback to embedding)
-    let api_base = config.embedding.rerank.api_base.as_ref()
+    let api_base = config
+        .embedding
+        .rerank
+        .api_base
+        .as_ref()
         .or(config.embedding.api_base.as_ref());
 
     match api_base {
@@ -2525,7 +2673,7 @@ async fn check_symbol_index(config: &Config, index_name: &str, json: bool) -> Re
             "⚠️  Symbol index not found for '{}'. The codebase may have been indexed \n\
              before symbol extraction was enabled.\n\n\
              To enable symbol features, re-index with:\n\
-               indexer index <path> --force\n",
+               ctx index <path> --force\n",
             index_name
         );
     }
@@ -2558,7 +2706,12 @@ fn print_web_search_sources(answer: &ctx::web::WebSearchAnswer) {
     if !answer.web_sources.is_empty() {
         println!("\n{}", "Web Sources".bold().underline());
         for (i, source) in answer.web_sources.iter().enumerate() {
-            println!("{}. {} - {}", i + 1, source.title.cyan(), source.url.dimmed());
+            println!(
+                "{}. {} - {}",
+                i + 1,
+                source.title.cyan(),
+                source.url.dimmed()
+            );
         }
     }
 
@@ -2618,7 +2771,11 @@ fn print_research_report(report: &ctx::web::ResearchReport) {
 
     // Topic
     println!("\n{}: {}", "Topic".bold(), report.topic);
-    println!("{}: {:.0}%", "Coverage".bold(), report.coverage_score * 100.0);
+    println!(
+        "{}: {:.0}%",
+        "Coverage".bold(),
+        report.coverage_score * 100.0
+    );
 
     // Summary
     println!("\n{}", "Summary".bold().underline());
@@ -2634,7 +2791,12 @@ fn print_research_report(report: &ctx::web::ResearchReport) {
     if !report.sources.is_empty() {
         println!("\n{}", "Sources".bold().underline());
         for (i, source) in report.sources.iter().take(10).enumerate() {
-            println!("{}. {} - {}", i + 1, source.title.cyan(), source.url.dimmed());
+            println!(
+                "{}. {} - {}",
+                i + 1,
+                source.title.cyan(),
+                source.url.dimmed()
+            );
         }
         if report.sources.len() > 10 {
             println!("   ... and {} more sources", report.sources.len() - 10);
@@ -2674,14 +2836,23 @@ fn format_research_markdown(report: &ctx::web::ResearchReport) -> String {
     let mut output = String::new();
 
     output.push_str(&format!("# Research Report: {}\n\n", report.topic));
-    output.push_str(&format!("**Coverage Score**: {:.0}%\n\n", report.coverage_score * 100.0));
-    output.push_str(&format!("**Generated**: {}\n\n", report.generated_at.format("%Y-%m-%d %H:%M:%S UTC")));
+    output.push_str(&format!(
+        "**Coverage Score**: {:.0}%\n\n",
+        report.coverage_score * 100.0
+    ));
+    output.push_str(&format!(
+        "**Generated**: {}\n\n",
+        report.generated_at.format("%Y-%m-%d %H:%M:%S UTC")
+    ));
 
     output.push_str("## Executive Summary\n\n");
     output.push_str(&format!("{}\n\n", report.summary));
 
     for section in &report.sections {
-        output.push_str(&format!("## {}\n\n{}\n\n", section.heading, section.content));
+        output.push_str(&format!(
+            "## {}\n\n{}\n\n",
+            section.heading, section.content
+        ));
     }
 
     if !report.code_references.is_empty() {
@@ -2783,7 +2954,10 @@ fn print_symbol_results(results: &[ctx::symbols::SymbolSearchResult]) {
         let kind_str = symbol.kind.as_str();
         let visibility_str = symbol.visibility.as_str();
 
-        let location = format!("{}:{}-{}", symbol.file_path, symbol.start_line, symbol.end_line);
+        let location = format!(
+            "{}:{}-{}",
+            symbol.file_path, symbol.start_line, symbol.end_line
+        );
 
         println!(
             "{} {} {} [score: {:.3}]",
@@ -2874,7 +3048,11 @@ fn print_call_graph_tree(nodes: &[ctx::symbols::CallGraphNode], prefix: &str, _i
 fn print_references(references: &[ctx::symbols::Symbol], symbol_name: &str) {
     use colored::Colorize;
 
-    println!("{} references to {}:\n", references.len(), symbol_name.cyan().bold());
+    println!(
+        "{} references to {}:\n",
+        references.len(),
+        symbol_name.cyan().bold()
+    );
 
     for symbol in references {
         let location = format!("{}:{}", symbol.file_path, symbol.start_line);
@@ -2898,7 +3076,10 @@ fn print_definition(symbol: &ctx::symbols::Symbol) {
     println!("{}", "Definition found:".bold());
     println!();
 
-    let location = format!("{}:{}-{}", symbol.file_path, symbol.start_line, symbol.end_line);
+    let location = format!(
+        "{}:{}-{}",
+        symbol.file_path, symbol.start_line, symbol.end_line
+    );
     println!(
         "  {} {} {}",
         symbol.kind.as_str().cyan(),
@@ -2920,7 +3101,11 @@ fn print_definition(symbol: &ctx::symbols::Symbol) {
 fn print_implementations(implementations: &[ctx::symbols::Symbol], trait_name: &str) {
     use colored::Colorize;
 
-    println!("{} implementations of {}:\n", implementations.len(), trait_name.cyan().bold());
+    println!(
+        "{} implementations of {}:\n",
+        implementations.len(),
+        trait_name.cyan().bold()
+    );
 
     for symbol in implementations {
         let location = format!("{}:{}", symbol.file_path, symbol.start_line);
@@ -2954,7 +3139,11 @@ fn print_impact_analysis(impact: &ctx::symbols::ImpactAnalysisResult) {
 
     // Direct callers
     if !impact.direct_callers.is_empty() {
-        println!("\n{} ({}):", "Direct Callers".bold().underline(), impact.direct_callers.len());
+        println!(
+            "\n{} ({}):",
+            "Direct Callers".bold().underline(),
+            impact.direct_callers.len()
+        );
         for caller in &impact.direct_callers {
             let location = format!("{}:{}", caller.file_path, caller.line);
             println!("  • {} {}", caller.name.cyan(), location.dimmed());
@@ -2971,13 +3160,22 @@ fn print_impact_analysis(impact: &ctx::symbols::ImpactAnalysisResult) {
         for caller in &impact.transitive_callers {
             let location = format!("{}:{}", caller.file_path, caller.line);
             let depth_indicator = "  ".repeat(caller.depth as usize);
-            println!("{}• {} {}", depth_indicator, caller.name.cyan(), location.dimmed());
+            println!(
+                "{}• {} {}",
+                depth_indicator,
+                caller.name.cyan(),
+                location.dimmed()
+            );
         }
     }
 
     // Affected files
     if !impact.affected_files.is_empty() {
-        println!("\n{} ({}):", "Affected Files".bold().underline(), impact.affected_files.len());
+        println!(
+            "\n{} ({}):",
+            "Affected Files".bold().underline(),
+            impact.affected_files.len()
+        );
         for file in &impact.affected_files {
             println!("  📄 {}", file);
         }
@@ -2990,9 +3188,15 @@ fn print_impact_analysis(impact: &ctx::symbols::ImpactAnalysisResult) {
     } else if impact.impact_score < 0.3 {
         println!("\n{}", "Low impact - few dependencies.".green());
     } else if impact.impact_score < 0.6 {
-        println!("\n{}", "Moderate impact - consider testing affected code.".yellow());
+        println!(
+            "\n{}",
+            "Moderate impact - consider testing affected code.".yellow()
+        );
     } else {
-        println!("\n{}", "High impact - changes may affect many parts of the codebase.".red());
+        println!(
+            "\n{}",
+            "High impact - changes may affect many parts of the codebase.".red()
+        );
     }
 }
 
@@ -3060,7 +3264,11 @@ fn print_file_impact_analysis(impact: &ctx::git::FileImpactAnalysis) {
         impact.risk_level.as_str().to_uppercase().color(risk_color),
         impact.overall_impact_score * 100.0
     );
-    println!("{}: {}", "Total Affected Files".bold(), impact.total_affected_files);
+    println!(
+        "{}: {}",
+        "Total Affected Files".bold(),
+        impact.total_affected_files
+    );
 
     if !impact.file_impacts.is_empty() {
         println!("\n{}", "Per-File Impact".bold().underline());
@@ -3084,7 +3292,10 @@ fn print_file_impact_analysis(impact: &ctx::git::FileImpactAnalysis) {
                 file_impact.transitive_caller_count
             );
             if !file_impact.dependent_files.is_empty() {
-                println!("     Dependent files: {}", file_impact.dependent_files.len());
+                println!(
+                    "     Dependent files: {}",
+                    file_impact.dependent_files.len()
+                );
             }
         }
     }
@@ -3160,7 +3371,11 @@ fn print_file_impact(impact: &ctx::git::FileImpact) {
     );
 
     if !impact.symbols.is_empty() {
-        println!("\n{} ({}):", "Symbols Defined".bold().underline(), impact.symbols.len());
+        println!(
+            "\n{} ({}):",
+            "Symbols Defined".bold().underline(),
+            impact.symbols.len()
+        );
         for symbol in &impact.symbols {
             println!("  • {}", symbol);
         }
@@ -3174,7 +3389,11 @@ fn print_file_impact(impact: &ctx::git::FileImpact) {
     );
 
     if !impact.dependent_files.is_empty() {
-        println!("\n{} ({}):", "Dependent Files".bold().underline(), impact.dependent_files.len());
+        println!(
+            "\n{} ({}):",
+            "Dependent Files".bold().underline(),
+            impact.dependent_files.len()
+        );
         for file in &impact.dependent_files {
             println!("  📄 {}", file);
         }
@@ -3186,9 +3405,15 @@ fn print_file_impact(impact: &ctx::git::FileImpact) {
     } else if impact.impact_score < 0.3 {
         println!("\n{}", "Low impact - few dependencies.".green());
     } else if impact.impact_score < 0.6 {
-        println!("\n{}", "Moderate impact - consider testing affected code.".yellow());
+        println!(
+            "\n{}",
+            "Moderate impact - consider testing affected code.".yellow()
+        );
     } else {
-        println!("\n{}", "High impact - changes may affect many parts of the codebase.".red());
+        println!(
+            "\n{}",
+            "High impact - changes may affect many parts of the codebase.".red()
+        );
     }
 }
 
@@ -3209,7 +3434,10 @@ fn print_type_implementations(implementations: &[ctx::symbols::Symbol], pattern:
 
     for symbol in implementations {
         let location = format!("{}:{}", symbol.file_path, symbol.start_line);
-        let impl_str = symbol.signature.as_deref().unwrap_or(&symbol.qualified_name);
+        let impl_str = symbol
+            .signature
+            .as_deref()
+            .unwrap_or(&symbol.qualified_name);
         println!("  {} {}", impl_str.cyan(), location.dimmed());
 
         if !symbol.relations.implements.is_empty() {
@@ -3228,11 +3456,7 @@ fn print_type_hierarchy(node: &ctx::symbols::TypeHierarchyNode) {
     println!("{}", " Type Hierarchy ".bright_blue().bold());
     println!("{}", "═".repeat(60).bright_blue());
 
-    let kind_str = node
-        .kind
-        .as_ref()
-        .map(|k| k.as_str())
-        .unwrap_or("type");
+    let kind_str = node.kind.as_ref().map(|k| k.as_str()).unwrap_or("type");
     println!("\n{} ({})", node.name.cyan().bold(), kind_str.dimmed());
 
     if let Some(ref file_path) = node.file_path {
@@ -3272,11 +3496,7 @@ fn print_type_hierarchy_tree(
             _ => "(external)".to_string(),
         };
 
-        let kind_str = node
-            .kind
-            .as_ref()
-            .map(|k| k.as_str())
-            .unwrap_or("type");
+        let kind_str = node.kind.as_ref().map(|k| k.as_str()).unwrap_or("type");
         println!(
             "{}{}{} ({})  {}",
             prefix,
@@ -3323,17 +3543,17 @@ fn print_generic_instantiations(
 
     // Print grouped by type argument
     for (type_arg, instances) in &by_type {
-        println!(
-            "  {}<{}>",
-            generic_name.cyan(),
-            type_arg.yellow()
-        );
+        println!("  {}<{}>", generic_name.cyan(), type_arg.yellow());
         for inst in instances.iter().take(5) {
             let location = format!("{}:{}", inst.file_path, inst.line);
             let context_preview: String = inst.context.chars().take(40).collect();
             println!(
                 "    └─ {} {}",
-                if context_preview.is_empty() { "(unknown)".to_string() } else { context_preview },
+                if context_preview.is_empty() {
+                    "(unknown)".to_string()
+                } else {
+                    context_preview
+                },
                 location.dimmed()
             );
         }

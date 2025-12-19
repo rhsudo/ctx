@@ -88,8 +88,7 @@ impl Config {
     fs::create_dir(&ignored_dir).expect("Failed to create ignored dir");
 
     let ignored_file = ignored_dir.join("index.js");
-    fs::write(&ignored_file, "// This should be ignored")
-        .expect("Failed to write ignored file");
+    fs::write(&ignored_file, "// This should be ignored").expect("Failed to write ignored file");
 
     temp_dir
 }
@@ -102,10 +101,16 @@ fn test_file_discovery_finds_code_files() {
     let config = ctx::config::IndexingConfig::default();
     let discovery = ctx::indexer::FileDiscovery::new(config);
 
-    let files = discovery.discover(temp_dir.path()).expect("Discovery failed");
+    let files = discovery
+        .discover(temp_dir.path())
+        .expect("Discovery failed");
 
     // Should find main.rs, script.py, and src/lib.rs
-    assert!(files.len() >= 3, "Expected at least 3 files, found {}", files.len());
+    assert!(
+        files.len() >= 3,
+        "Expected at least 3 files, found {}",
+        files.len()
+    );
 
     // Verify file extensions are correct
     let extensions: Vec<_> = files
@@ -124,7 +129,9 @@ fn test_file_discovery_ignores_node_modules() {
     let config = ctx::config::IndexingConfig::default();
     let discovery = ctx::indexer::FileDiscovery::new(config);
 
-    let files = discovery.discover(temp_dir.path()).expect("Discovery failed");
+    let files = discovery
+        .discover(temp_dir.path())
+        .expect("Discovery failed");
 
     // Should not find any files in node_modules
     for file in &files {
@@ -146,7 +153,9 @@ fn test_file_discovery_with_custom_patterns() {
     config.file_patterns = vec!["*.rs".to_string()];
 
     let discovery = ctx::indexer::FileDiscovery::new(config);
-    let files = discovery.discover(temp_dir.path()).expect("Discovery failed");
+    let files = discovery
+        .discover(temp_dir.path())
+        .expect("Discovery failed");
 
     // Should only find .rs files
     for file in &files {
@@ -188,8 +197,7 @@ transport = "sse"
 sse_port = 9090
 "#;
 
-    let config: ctx::config::Config =
-        toml::from_str(toml_content).expect("Failed to parse TOML");
+    let config: ctx::config::Config = toml::from_str(toml_content).expect("Failed to parse TOML");
 
     assert_eq!(config.indexing.chunk_size, 500);
     assert_eq!(config.indexing.chunk_overlap, 100);
@@ -208,7 +216,7 @@ sse_port = 9090
 #[test]
 fn test_config_load_from_file() {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
-    let config_path = temp_dir.path().join("indexer.toml");
+    let config_path = temp_dir.path().join("ctx.toml");
 
     fs::write(
         &config_path,
@@ -222,8 +230,7 @@ model = "text-embedding-ada-002"
     )
     .expect("Failed to write config");
 
-    let config =
-        ctx::config::Config::load(Some(&config_path)).expect("Failed to load config");
+    let config = ctx::config::Config::load(Some(&config_path)).expect("Failed to load config");
 
     assert_eq!(config.indexing.chunk_size, 2000);
     assert_eq!(config.embedding.model, "text-embedding-ada-002");
@@ -411,4 +418,3 @@ fn test_watcher_pattern_filtering() {
     // Watcher should be constructable with these patterns
     // Actual filtering is tested in the watcher module's unit tests
 }
-

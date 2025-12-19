@@ -51,7 +51,7 @@ fn main() {
     panic!(
         "build.rs: probe binary not found!\n\
          \n\
-         Probe is required for building indexer.\n\
+         Probe is required for building ctx.\n\
          \n\
          To install probe:\n\
          \n\

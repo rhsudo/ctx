@@ -259,9 +259,7 @@ fn test_symbol_query_builder() {
 fn test_symbol_query_definitions_only() {
     use ctx::symbols::SymbolQuery;
 
-    let query = SymbolQuery::new()
-        .name("main")
-        .definitions_only();
+    let query = SymbolQuery::new().name("main").definitions_only();
 
     assert!(query.definitions_only);
     assert!(!query.references_only);
@@ -271,9 +269,7 @@ fn test_symbol_query_definitions_only() {
 fn test_symbol_query_references_only() {
     use ctx::symbols::SymbolQuery;
 
-    let query = SymbolQuery::new()
-        .name("main")
-        .references_only();
+    let query = SymbolQuery::new().name("main").references_only();
 
     assert!(!query.definitions_only);
     assert!(query.references_only);
@@ -327,7 +323,8 @@ fn test_symbol_search_result_serialization() {
     };
 
     let json = serde_json::to_string(&result).expect("Failed to serialize");
-    let deserialized: SymbolSearchResult = serde_json::from_str(&json).expect("Failed to deserialize");
+    let deserialized: SymbolSearchResult =
+        serde_json::from_str(&json).expect("Failed to deserialize");
 
     assert_eq!(deserialized.symbol.name, "main");
     assert_eq!(deserialized.score, 0.95);
@@ -448,16 +445,14 @@ fn test_call_graph_node_serialization() {
         qualified_name: Some("DataService::process_data".to_string()),
         file_path: "src/service.rs".to_string(),
         line: 42,
-        children: vec![
-            CallGraphNode {
-                name: "validate".to_string(),
-                qualified_name: Some("Validator::validate".to_string()),
-                file_path: "src/validator.rs".to_string(),
-                line: 15,
-                children: vec![],
-                depth: 1,
-            }
-        ],
+        children: vec![CallGraphNode {
+            name: "validate".to_string(),
+            qualified_name: Some("Validator::validate".to_string()),
+            file_path: "src/validator.rs".to_string(),
+            line: 15,
+            children: vec![],
+            depth: 1,
+        }],
         depth: 0,
     };
 

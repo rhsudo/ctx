@@ -15,9 +15,7 @@ use ctx::web::{Crawl4AIClient, SearXNGClient, WebSessionConfig};
 #[tokio::main]
 async fn main() -> Result<()> {
     // Initialize tracing for debug output
-    tracing_subscriber::fmt()
-        .with_env_filter("info")
-        .init();
+    tracing_subscriber::fmt().with_env_filter("info").init();
 
     println!("=== Web Search Example ===\n");
 
@@ -31,8 +29,22 @@ async fn main() -> Result<()> {
     let searxng_healthy = searxng.health_check().await.unwrap_or(false);
     let crawl4ai_healthy = crawl4ai.health_check().await.unwrap_or(false);
 
-    println!("  SearXNG: {}", if searxng_healthy { "✓ healthy" } else { "✗ unavailable" });
-    println!("  Crawl4AI: {}", if crawl4ai_healthy { "✓ healthy" } else { "✗ unavailable" });
+    println!(
+        "  SearXNG: {}",
+        if searxng_healthy {
+            "✓ healthy"
+        } else {
+            "✗ unavailable"
+        }
+    );
+    println!(
+        "  Crawl4AI: {}",
+        if crawl4ai_healthy {
+            "✓ healthy"
+        } else {
+            "✗ unavailable"
+        }
+    );
 
     if !searxng_healthy {
         println!("\n⚠️  SearXNG is not available. Start it with:");

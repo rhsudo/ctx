@@ -115,12 +115,16 @@ impl DocsSummarizer {
         // Generate section summaries
         let mut section_summaries = Vec::new();
         for (section_name, section_content) in &sections {
-            let summary = self.summarize_section(section_name, section_content).await?;
+            let summary = self
+                .summarize_section(section_name, section_content)
+                .await?;
             section_summaries.push(summary);
         }
 
         // Generate overall summary
-        let overview = self.generate_overview(collection_name, &section_summaries).await?;
+        let overview = self
+            .generate_overview(collection_name, &section_summaries)
+            .await?;
 
         // Build table of contents
         let toc = self.build_toc(&section_summaries);
@@ -134,7 +138,11 @@ impl DocsSummarizer {
     }
 
     /// Generate a comprehensive summary with streaming output for the overview
-    pub async fn summarize_streaming(&self, collection_name: &str, writer: &mut dyn Write) -> Result<DocsSummary> {
+    pub async fn summarize_streaming(
+        &self,
+        collection_name: &str,
+        writer: &mut dyn Write,
+    ) -> Result<DocsSummary> {
         let all_results = self
             .search_engine
             .search(collection_name, "*", 1000)
@@ -148,12 +156,16 @@ impl DocsSummarizer {
 
         let mut section_summaries = Vec::new();
         for (section_name, section_content) in &sections {
-            let summary = self.summarize_section(section_name, section_content).await?;
+            let summary = self
+                .summarize_section(section_name, section_content)
+                .await?;
             section_summaries.push(summary);
         }
 
         // Stream the overview generation
-        let overview = self.generate_overview_streaming(collection_name, &section_summaries, writer).await?;
+        let overview = self
+            .generate_overview_streaming(collection_name, &section_summaries, writer)
+            .await?;
 
         let toc = self.build_toc(&section_summaries);
 
@@ -250,11 +262,7 @@ impl DocsSummarizer {
     }
 
     /// Generate overall documentation summary
-    async fn generate_overview(
-        &self,
-        name: &str,
-        sections: &[SectionSummary],
-    ) -> Result<String> {
+    async fn generate_overview(&self, name: &str, sections: &[SectionSummary]) -> Result<String> {
         let sections_overview: String = sections
             .iter()
             .map(|s| format!("- **{}**: {}", s.title, s.summary))
@@ -427,7 +435,12 @@ impl DocsSummary {
         output.push_str("## Table of Contents\n\n");
         for entry in &self.toc {
             let indent = "  ".repeat((entry.level - 1) as usize);
-            output.push_str(&format!("{}- [{}](#{})\n", indent, entry.title, slugify(&entry.title)));
+            output.push_str(&format!(
+                "{}- [{}](#{})\n",
+                indent,
+                entry.title,
+                slugify(&entry.title)
+            ));
         }
         output.push('\n');
 

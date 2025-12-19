@@ -126,16 +126,16 @@ fn extract_embedded_probe() -> Result<PathBuf> {
     Ok(binary_path)
 }
 
-/// Get the cache directory for indexer
+/// Get the cache directory for ctx
 fn get_cache_dir() -> Result<PathBuf> {
     // Try XDG cache dir first
     if let Ok(xdg_cache) = std::env::var("XDG_CACHE_HOME") {
-        return Ok(PathBuf::from(xdg_cache).join("indexer"));
+        return Ok(PathBuf::from(xdg_cache).join("ctx"));
     }
 
-    // Fall back to ~/.cache/indexer
+    // Fall back to ~/.cache/ctx
     let home = std::env::var("HOME").context("HOME environment variable not set")?;
-    Ok(PathBuf::from(home).join(".cache").join("indexer"))
+    Ok(PathBuf::from(home).join(".cache").join("ctx"))
 }
 
 /// Get the version of the probe binary
@@ -163,7 +163,7 @@ mod tests {
         let cache_dir = get_cache_dir();
         assert!(cache_dir.is_ok());
         let dir = cache_dir.unwrap();
-        assert!(dir.to_string_lossy().contains("indexer"));
+        assert!(dir.to_string_lossy().contains("ctx"));
     }
 
     #[test]

@@ -61,8 +61,7 @@ transport = "sse"
 sse_port = 9999
 "#;
 
-    let config: ctx::config::Config =
-        toml::from_str(toml_content).expect("Failed to parse TOML");
+    let config: ctx::config::Config = toml::from_str(toml_content).expect("Failed to parse TOML");
 
     assert_eq!(config.mcp.transport, "sse");
     assert_eq!(config.mcp.sse_port, 9999);
@@ -128,8 +127,14 @@ fn test_search_result_format() {
     let formatted = ctx::search::format_results(&results);
 
     // Check that formatting includes key information
-    assert!(formatted.contains("src/main.rs"), "Should include file path");
-    assert!(formatted.contains("lines 1-10"), "Should include line range");
+    assert!(
+        formatted.contains("src/main.rs"),
+        "Should include file path"
+    );
+    assert!(
+        formatted.contains("lines 1-10"),
+        "Should include line range"
+    );
     assert!(formatted.contains("0.95"), "Should include score");
     assert!(formatted.contains("rust"), "Should include language");
     assert!(formatted.contains("fn main()"), "Should include content");
@@ -256,7 +261,9 @@ fn test_list_files_pattern_matching() {
     config.file_patterns = vec!["*.rs".to_string()];
 
     let discovery = ctx::indexer::FileDiscovery::new(config);
-    let files = discovery.discover(temp_dir.path()).expect("Discovery failed");
+    let files = discovery
+        .discover(temp_dir.path())
+        .expect("Discovery failed");
 
     // Should only find .rs files
     assert_eq!(files.len(), 2);
@@ -288,8 +295,8 @@ sse_port = 3000
 #[test]
 #[ignore]
 fn test_mcp_sse_server_startup() {
-    use tokio::runtime::Runtime;
     use std::time::Duration;
+    use tokio::runtime::Runtime;
 
     let rt = Runtime::new().expect("Failed to create runtime");
 
@@ -326,22 +333,20 @@ fn test_query_response_serialization() {
     let response = ctx::mcp::QueryResponse {
         answer: "The codebase uses a modular architecture.".to_string(),
         reasoning: "Searched for: \"architecture\"\nSearched for: \"module structure\"".to_string(),
-        references: vec![
-            ctx::search::SearchResult {
-                file_path: "src/lib.rs".to_string(),
-                start_line: 1,
-                end_line: 10,
-                language: Some("rust".to_string()),
-                content: "mod config;\nmod search;".to_string(),
-                score: 0.95,
-                content_type: Some("code".to_string()),
-                symbol_scope: None,
-                scope_kind: None,
-                match_reason: None,
-                image_path: None,
-            }
-            .into(),
-        ],
+        references: vec![ctx::search::SearchResult {
+            file_path: "src/lib.rs".to_string(),
+            start_line: 1,
+            end_line: 10,
+            language: Some("rust".to_string()),
+            content: "mod config;\nmod search;".to_string(),
+            score: 0.95,
+            content_type: Some("code".to_string()),
+            symbol_scope: None,
+            scope_kind: None,
+            match_reason: None,
+            image_path: None,
+        }
+        .into()],
     };
 
     let json = serde_json::to_value(&response).expect("Failed to serialize QueryResponse");
@@ -377,8 +382,7 @@ api_key = "test-key"
 max_iterations = 5
 "#;
 
-    let config: ctx::config::Config =
-        toml::from_str(toml_content).expect("Failed to parse TOML");
+    let config: ctx::config::Config = toml::from_str(toml_content).expect("Failed to parse TOML");
 
     let chat = config.chat.expect("Chat config should be present");
     assert_eq!(chat.model, "gpt-4");
@@ -437,7 +441,9 @@ fn test_config_get_set_chat_keys() {
 
     // Set values
     config.set("chat.model", "gpt-4").unwrap();
-    config.set("chat.api_base", "http://localhost:8080/v1").unwrap();
+    config
+        .set("chat.api_base", "http://localhost:8080/v1")
+        .unwrap();
     config.set("chat.max_iterations", "5").unwrap();
 
     // Verify values
@@ -482,12 +488,9 @@ fn test_ask_codebase_integration() {
                 .expect("Failed to create search engine"),
         );
 
-        let query_engine = ctx::mcp::QueryEngine::new(
-            config.chat.unwrap(),
-            search_engine,
-            "ask_test".to_string(),
-        )
-        .expect("Failed to create query engine");
+        let query_engine =
+            ctx::mcp::QueryEngine::new(config.chat.unwrap(), search_engine, "ask_test".to_string())
+                .expect("Failed to create query engine");
 
         // Ask a question
         let response = query_engine
@@ -640,7 +643,10 @@ fn test_search_filter_struct() {
         .with_exclude_patterns(vec!["**/test/**".to_string()]);
 
     assert_eq!(filter.content_types, Some(vec!["code".to_string()]));
-    assert_eq!(filter.exclude_patterns, Some(vec!["**/test/**".to_string()]));
+    assert_eq!(
+        filter.exclude_patterns,
+        Some(vec!["**/test/**".to_string()])
+    );
 }
 
 #[test]
@@ -855,10 +861,7 @@ fn test_enhanced_search_flow() {
         for group in &groups {
             println!(
                 "  {} ({} chunks, lines {}-{})",
-                group.file_path,
-                group.chunk_count,
-                group.line_range.0,
-                group.line_range.1
+                group.file_path, group.chunk_count, group.line_range.0, group.line_range.1
             );
         }
 
@@ -866,10 +869,7 @@ fn test_enhanced_search_flow() {
         let analysis = ctx::search::detect_query_intent_heuristic("how does auth work");
         println!("Query intent: {:?}", analysis.intent);
         println!("Content types: {:?}", analysis.content_types);
-        assert_eq!(
-            analysis.intent,
-            ctx::search::QueryIntent::Implementation
-        );
+        assert_eq!(analysis.intent, ctx::search::QueryIntent::Implementation);
     });
 }
 
@@ -918,8 +918,8 @@ fn test_search_with_synthesis() {
 
         // Test query analysis
         let chat_config = config.chat.as_ref().unwrap();
-        let analyzer = ctx::search::QueryAnalyzer::new(chat_config)
-            .expect("Failed to create analyzer");
+        let analyzer =
+            ctx::search::QueryAnalyzer::new(chat_config).expect("Failed to create analyzer");
 
         let analysis = analyzer
             .analyze("how does authentication work")
@@ -933,8 +933,8 @@ fn test_search_with_synthesis() {
         println!("  Reasoning: {}", analysis.reasoning);
 
         // Test synthesis
-        let synthesizer = ctx::search::ResultSynthesizer::new(chat_config)
-            .expect("Failed to create synthesizer");
+        let synthesizer =
+            ctx::search::ResultSynthesizer::new(chat_config).expect("Failed to create synthesizer");
 
         let synthesis = synthesizer
             .synthesize("how does authentication work", Some(&analysis), &results)
@@ -994,8 +994,7 @@ fn test_content_type_metadata() {
         for result in &results {
             println!(
                 "{}: content_type={:?}",
-                result.file_path,
-                result.content_type
+                result.file_path, result.content_type
             );
 
             match result.content_type.as_deref() {
@@ -1056,8 +1055,7 @@ prefilter_files = true
 prefilter_limit = 200
 "#;
 
-    let config: ctx::config::Config =
-        toml::from_str(toml_content).expect("Failed to parse TOML");
+    let config: ctx::config::Config = toml::from_str(toml_content).expect("Failed to parse TOML");
 
     assert!(config.probe.enabled);
     assert!(config.probe.hybrid_default);
@@ -1119,7 +1117,11 @@ fn test_probe_search_result_struct() {
     assert_eq!(search_result.start_line, 10);
     assert_eq!(search_result.end_line, 20);
     assert!(search_result.match_reason.is_some());
-    assert!(search_result.match_reason.as_ref().unwrap().contains("BM25"));
+    assert!(search_result
+        .match_reason
+        .as_ref()
+        .unwrap()
+        .contains("BM25"));
 }
 
 #[test]
@@ -1129,12 +1131,10 @@ fn test_probe_ast_match_struct() {
         lines: "5-15".to_string(),
         pattern: "(function_item) @func".to_string(),
         code: "pub fn greet() {}".to_string(),
-        captures: vec![
-            ctx::search::ProbeCapture {
-                name: "func".to_string(),
-                text: "greet".to_string(),
-            }
-        ],
+        captures: vec![ctx::search::ProbeCapture {
+            name: "func".to_string(),
+            text: "greet".to_string(),
+        }],
     };
 
     let search_result = ast_match.to_search_result(0.9);
@@ -1143,7 +1143,11 @@ fn test_probe_ast_match_struct() {
     assert_eq!(search_result.start_line, 5);
     assert_eq!(search_result.end_line, 15);
     assert!(search_result.match_reason.is_some());
-    assert!(search_result.match_reason.as_ref().unwrap().contains("AST pattern"));
+    assert!(search_result
+        .match_reason
+        .as_ref()
+        .unwrap()
+        .contains("AST pattern"));
 }
 
 #[test]
@@ -1252,7 +1256,10 @@ fn test_hybrid_search_integration() {
         // Create hybrid search engine
         let hybrid = ctx::search::HybridSearch::with_rrf_k(temp_dir.path(), config.probe.rrf_k);
 
-        assert!(hybrid.is_lexical_available(), "Probe binary is not available - this test requires probe to be installed");
+        assert!(
+            hybrid.is_lexical_available(),
+            "Probe binary is not available - this test requires probe to be installed"
+        );
 
         println!("Probe version: {:?}", hybrid.probe_version());
 
@@ -1260,7 +1267,14 @@ fn test_hybrid_search_integration() {
         let context = ctx::search::QueryContext::for_code_search();
         let filter = ctx::search::SearchFilter::new();
         let results = hybrid
-            .hybrid_search(&search_engine, "hybrid_test", "authenticate", 10, &context, &filter)
+            .hybrid_search(
+                &search_engine,
+                "hybrid_test",
+                "authenticate",
+                10,
+                &context,
+                &filter,
+            )
             .await
             .expect("Hybrid search failed");
 
@@ -1303,7 +1317,10 @@ fn test_query_structure_integration() {
 
         let probe = ctx::search::ProbeSearch::new(temp_dir.path());
 
-        assert!(probe.is_available(), "Probe binary is not available - this test requires probe to be installed");
+        assert!(
+            probe.is_available(),
+            "Probe binary is not available - this test requires probe to be installed"
+        );
 
         println!("Probe version: {:?}", probe.version());
 
@@ -1323,10 +1340,16 @@ fn test_query_structure_integration() {
 
         println!("Found {} functions with find_functions", functions.len());
         for func in &functions {
-            println!("  {} (lines {}): {:?}", func.file, func.lines, func.captures);
+            println!(
+                "  {} (lines {}): {:?}",
+                func.file, func.lines, func.captures
+            );
         }
 
-        assert!(!functions.is_empty(), "Should find functions in test project");
+        assert!(
+            !functions.is_empty(),
+            "Should find functions in test project"
+        );
 
         // Find types
         let types = probe

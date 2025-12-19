@@ -277,7 +277,10 @@ struct MarkdownChunker {
 
 impl MarkdownChunker {
     fn new(chunk_size: usize, overlap: usize) -> Self {
-        Self { chunk_size, overlap }
+        Self {
+            chunk_size,
+            overlap,
+        }
     }
 }
 
@@ -388,8 +391,10 @@ impl Transformer for HeaderHierarchyExtractor {
 
             // Store the deepest header as current section
             if let Some(current) = headers.last() {
-                node.metadata
-                    .insert("current_section".to_string(), Value::String(current.clone()));
+                node.metadata.insert(
+                    "current_section".to_string(),
+                    Value::String(current.clone()),
+                );
             }
         }
 

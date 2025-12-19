@@ -25,7 +25,10 @@ pub enum ProgressEvent {
     /// Error occurred
     Error { message: String },
     /// Overall completion
-    Complete { sections_generated: usize, sections_enhanced: usize },
+    Complete {
+        sections_generated: usize,
+        sections_enhanced: usize,
+    },
 }
 
 /// Progress reporter for documentation generation
@@ -70,18 +73,27 @@ impl DocgenProgress {
                     println!("   {}", message);
                 }
             }
-            ProgressEvent::SectionComplete { section, word_count } => {
+            ProgressEvent::SectionComplete {
+                section,
+                word_count,
+            } => {
                 println!("✅ Generated {} ({} words)", section, word_count);
                 self.current_section = None;
             }
-            ProgressEvent::EnhanceComplete { section, words_added } => {
+            ProgressEvent::EnhanceComplete {
+                section,
+                words_added,
+            } => {
                 println!("✅ Enhanced {} (+{} words)", section, words_added);
                 self.current_section = None;
             }
             ProgressEvent::Error { message } => {
                 eprintln!("❌ Error: {}", message);
             }
-            ProgressEvent::Complete { sections_generated, sections_enhanced } => {
+            ProgressEvent::Complete {
+                sections_generated,
+                sections_enhanced,
+            } => {
                 println!();
                 println!("📖 Documentation generation complete!");
                 println!("   Sections generated: {}", sections_generated);

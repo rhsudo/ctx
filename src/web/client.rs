@@ -58,9 +58,7 @@ pub struct SearXNGClient {
 impl SearXNGClient {
     /// Create a new SearXNG client
     pub fn new(base_url: &str) -> Result<Self> {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()?;
+        let client = Client::builder().timeout(Duration::from_secs(30)).build()?;
 
         Ok(Self {
             client,
@@ -272,7 +270,10 @@ impl Crawl4AIClient {
                         CrawlErrorKind::CrawlFailed
                     };
 
-                    let error_msg = page.error.clone().unwrap_or_else(|| "Unknown error".to_string());
+                    let error_msg = page
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "Unknown error".to_string());
 
                     if error_kind.is_retryable() && attempt < self.max_retries {
                         last_error = Some((error_kind, error_msg));
@@ -311,7 +312,8 @@ impl Crawl4AIClient {
             }
         }
 
-        let (kind, msg) = last_error.unwrap_or((CrawlErrorKind::CrawlFailed, "Unknown error".to_string()));
+        let (kind, msg) =
+            last_error.unwrap_or((CrawlErrorKind::CrawlFailed, "Unknown error".to_string()));
         Ok(CrawledPage {
             url: url.to_string(),
             title: None,
@@ -373,7 +375,11 @@ impl Crawl4AIClient {
                 description: None,
                 crawled_at: chrono::Utc::now(),
                 success: false,
-                error: Some(format!("HTTP {}: {}", status.as_u16(), truncate_error(&body, 200))),
+                error: Some(format!(
+                    "HTTP {}: {}",
+                    status.as_u16(),
+                    truncate_error(&body, 200)
+                )),
             });
         }
 
@@ -409,7 +415,11 @@ impl Crawl4AIClient {
                 tracing::info!(
                     url = url,
                     markdown_length = markdown_len,
-                    has_title = page_result.metadata.as_ref().and_then(|m| m.title.as_ref()).is_some(),
+                    has_title = page_result
+                        .metadata
+                        .as_ref()
+                        .and_then(|m| m.title.as_ref())
+                        .is_some(),
                     "Successfully crawled page"
                 );
                 Ok(CrawledPage {
@@ -422,7 +432,10 @@ impl Crawl4AIClient {
                     error: None,
                 })
             } else {
-                let error_msg = page_result.error.clone().unwrap_or_else(|| "Crawl reported failure".to_string());
+                let error_msg = page_result
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "Crawl reported failure".to_string());
                 tracing::warn!(
                     url = url,
                     error = %error_msg,
@@ -462,8 +475,9 @@ impl Crawl4AIClient {
             .map(|url| {
                 let url_clone = url.clone();
                 async move {
-                    self.crawl_to_markdown(&url_clone).await.unwrap_or_else(|e| {
-                        CrawledPage {
+                    self.crawl_to_markdown(&url_clone)
+                        .await
+                        .unwrap_or_else(|e| CrawledPage {
                             url: url_clone,
                             title: None,
                             markdown: String::new(),
@@ -471,8 +485,7 @@ impl Crawl4AIClient {
                             crawled_at: chrono::Utc::now(),
                             success: false,
                             error: Some(e.to_string()),
-                        }
-                    })
+                        })
                 }
             })
             .buffer_unordered(max_concurrent)
@@ -666,7 +679,10 @@ fn categorize_error_str(error_str: &str) -> CrawlErrorKind {
         || error_lower.contains("tcp")
     {
         CrawlErrorKind::Network
-    } else if error_lower.contains("parse") || error_lower.contains("json") || error_lower.contains("deserialize") {
+    } else if error_lower.contains("parse")
+        || error_lower.contains("json")
+        || error_lower.contains("deserialize")
+    {
         CrawlErrorKind::Parse
     } else {
         CrawlErrorKind::CrawlFailed

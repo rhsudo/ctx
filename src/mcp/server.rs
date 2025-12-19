@@ -20,16 +20,16 @@ use crate::debug::DebugEngine;
 use crate::docgen::DocgenEngine;
 use crate::logs::{LogAnalysisEngine, LogParser};
 use crate::search::{
-    CollectionType, HybridSearch, ProbeSearch, QueryAnalysis, QueryAnalyzer, QueryContext,
-    ReasoningPipeline, ResultSynthesizer, SearchEngine, SearchFilter, SearchResult, SearchSynthesis,
-    detect_query_intent_heuristic, group_results_by_file, is_probe_available,
+    detect_query_intent_heuristic, group_results_by_file, is_probe_available, CollectionType,
+    HybridSearch, ProbeSearch, QueryAnalysis, QueryAnalyzer, QueryContext, ReasoningPipeline,
+    ResultSynthesizer, SearchEngine, SearchFilter, SearchResult, SearchSynthesis,
 };
 use crate::symbols::{SymbolIndex, SymbolKind, SymbolQuery};
 
 use super::query::QueryEngine;
 use super::session::{SessionAction, SessionManager};
 
-/// MCP Server for the indexer
+/// MCP Server for ctx
 pub struct McpServer {
     config: Config,
     index_name: Option<String>,
@@ -39,14 +39,23 @@ pub struct McpServer {
 
 impl McpServer {
     pub fn new(config: Config, index_name: Option<String>, root_path: Option<PathBuf>) -> Self {
-        Self { config, index_name, root_path }
+        Self {
+            config,
+            index_name,
+            root_path,
+        }
     }
 
     /// Start the MCP server with stdio transport
     pub async fn serve_stdio(&self) -> Result<()> {
         tracing::info!("Starting MCP server with stdio transport");
 
-        let handler = McpHandler::new(self.config.clone(), self.index_name.clone(), self.root_path.clone()).await?;
+        let handler = McpHandler::new(
+            self.config.clone(),
+            self.index_name.clone(),
+            self.root_path.clone(),
+        )
+        .await?;
         let transport = stdio();
 
         let server = serve_server(handler, transport).await?;
@@ -57,7 +66,11 @@ impl McpServer {
 
     /// Start the MCP server with SSE transport
     pub async fn serve_sse(&self, host: &str, port: u16) -> Result<()> {
-        tracing::info!("Starting MCP server with SSE transport on {}:{}", host, port);
+        tracing::info!(
+            "Starting MCP server with SSE transport on {}:{}",
+            host,
+            port
+        );
 
         let config = self.config.clone();
         let index_name = self.index_name.clone();
@@ -71,7 +84,11 @@ impl McpServer {
             let config = config.clone();
             let index_name = index_name.clone();
             let root_path = root_path.clone();
-            futures::executor::block_on(async { McpHandler::new(config, index_name, root_path).await.unwrap() })
+            futures::executor::block_on(async {
+                McpHandler::new(config, index_name, root_path)
+                    .await
+                    .unwrap()
+            })
         });
 
         // Wait for cancellation
@@ -99,58 +116,61 @@ struct McpHandler {
 }
 
 impl McpHandler {
-    async fn new(config: Config, index_name: Option<String>, root_path: Option<PathBuf>) -> Result<Self> {
+    async fn new(
+        config: Config,
+        index_name: Option<String>,
+        root_path: Option<PathBuf>,
+    ) -> Result<Self> {
         let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
         let log_parser = Arc::new(LogParser::default());
 
         // Create session manager
-        let session_manager = SessionManager::new(
-            config.sessions.ttl_minutes,
-            config.sessions.max_history,
-        );
+        let session_manager =
+            SessionManager::new(config.sessions.ttl_minutes, config.sessions.max_history);
 
         // Create QueryEngine, ReasoningPipeline, DebugEngine, and LogAnalysisEngine if chat is configured
         // Note: These are created lazily when index_name is None, or with specific index when provided
-        let (query_engine, reasoning_pipeline, debug_engine, log_analysis_engine) = if config.is_chat_configured() {
-            let chat_config = config.chat.clone().unwrap();
+        let (query_engine, reasoning_pipeline, debug_engine, log_analysis_engine) =
+            if config.is_chat_configured() {
+                let chat_config = config.chat.clone().unwrap();
 
-            // For engines that require an index name, use "default" as placeholder
-            // The actual search will use discover_indexes() when index_name is None
-            let effective_index = index_name.clone().unwrap_or_else(|| "default".to_string());
+                // For engines that require an index name, use "default" as placeholder
+                // The actual search will use discover_indexes() when index_name is None
+                let effective_index = index_name.clone().unwrap_or_else(|| "default".to_string());
 
-            let query = Some(Arc::new(QueryEngine::new(
-                chat_config.clone(),
-                search_engine.clone(),
-                effective_index.clone(),
-            )?));
-            let reasoning = Some(Arc::new(ReasoningPipeline::new(
-                chat_config.clone(),
-                config.reasoning.clone(),
-                search_engine.clone(),
-                effective_index.clone(),
-            )?));
-            let debug = Some(Arc::new(DebugEngine::new(
-                chat_config.clone(),
-                search_engine.clone(),
-                effective_index.clone(),
-            )?));
+                let query = Some(Arc::new(QueryEngine::new(
+                    chat_config.clone(),
+                    search_engine.clone(),
+                    effective_index.clone(),
+                )?));
+                let reasoning = Some(Arc::new(ReasoningPipeline::new(
+                    chat_config.clone(),
+                    config.reasoning.clone(),
+                    search_engine.clone(),
+                    effective_index.clone(),
+                )?));
+                let debug = Some(Arc::new(DebugEngine::new(
+                    chat_config.clone(),
+                    search_engine.clone(),
+                    effective_index.clone(),
+                )?));
 
-            // For log analysis, use all indexes when none specified
-            let log_indexes = if let Some(ref idx) = index_name {
-                vec![idx.clone()]
+                // For log analysis, use all indexes when none specified
+                let log_indexes = if let Some(ref idx) = index_name {
+                    vec![idx.clone()]
+                } else {
+                    // Will be populated dynamically during analysis
+                    vec![]
+                };
+                let log_analysis = Some(Arc::new(LogAnalysisEngine::new(
+                    chat_config,
+                    search_engine.clone(),
+                    log_indexes,
+                )?));
+                (query, reasoning, debug, log_analysis)
             } else {
-                // Will be populated dynamically during analysis
-                vec![]
+                (None, None, None, None)
             };
-            let log_analysis = Some(Arc::new(LogAnalysisEngine::new(
-                chat_config,
-                search_engine.clone(),
-                log_indexes,
-            )?));
-            (query, reasoning, debug, log_analysis)
-        } else {
-            (None, None, None, None)
-        };
 
         // Create HybridSearch if probe is available and root_path is set
         let hybrid_search = if let (true, Some(path)) = (config.probe.enabled, root_path.as_ref()) {
@@ -180,12 +200,9 @@ impl McpHandler {
     async fn get_search_indexes(&self) -> Result<Vec<String>, McpError> {
         match &self.index_name {
             Some(name) => Ok(vec![name.clone()]),
-            None => {
-                self.search_engine
-                    .discover_indexes()
-                    .await
-                    .map_err(|e| McpError::internal_error(format!("Failed to discover indexes: {}", e), None))
-            }
+            None => self.search_engine.discover_indexes().await.map_err(|e| {
+                McpError::internal_error(format!("Failed to discover indexes: {}", e), None)
+            }),
         }
     }
 
@@ -204,14 +221,13 @@ impl McpHandler {
         }
 
         // Third, discover available indexes and use the first one
-        let indexes = self.search_engine
-            .discover_indexes()
-            .await
-            .map_err(|e| McpError::internal_error(format!("Failed to discover indexes: {}", e), None))?;
+        let indexes = self.search_engine.discover_indexes().await.map_err(|e| {
+            McpError::internal_error(format!("Failed to discover indexes: {}", e), None)
+        })?;
 
         indexes.into_iter().next().ok_or_else(|| {
             McpError::invalid_params(
-                "No indexes available. Index a codebase first with 'indexer index <path>'.",
+                "No indexes available. Index a codebase first with 'ctx index <path>'.",
                 None,
             )
         })
@@ -246,7 +262,11 @@ impl McpHandler {
         }
     }
 
-    fn create_tools(has_query_engine: bool, has_debug_engine: bool, has_log_analysis: bool) -> Vec<Tool> {
+    fn create_tools(
+        has_query_engine: bool,
+        has_debug_engine: bool,
+        has_log_analysis: bool,
+    ) -> Vec<Tool> {
         let mut tools = vec![
             Tool {
                 name: Cow::Borrowed("search_code"),
@@ -686,9 +706,7 @@ impl McpHandler {
         tools.push(Tool {
             name: Cow::Borrowed("list_docs"),
             title: Some("List Documentation Collections".to_string()),
-            description: Some(Cow::Borrowed(
-                "List all indexed documentation collections.",
-            )),
+            description: Some(Cow::Borrowed("List all indexed documentation collections.")),
             input_schema: Arc::new(create_schema(json!({
                 "type": "object",
                 "properties": {}
@@ -1367,21 +1385,31 @@ impl McpHandler {
     }
 
     /// Extract session_id from tool arguments and update session with search action
-    fn record_search_in_session(&self, args: &Value, tool_name: &str, result_count: usize, findings: Option<String>) {
+    fn record_search_in_session(
+        &self,
+        args: &Value,
+        tool_name: &str,
+        result_count: usize,
+        findings: Option<String>,
+    ) {
         if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
-            let query = args.get("query")
+            let query = args
+                .get("query")
                 .or_else(|| args.get("name"))
                 .or_else(|| args.get("symbol"))
                 .or_else(|| args.get("question"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown");
 
-            self.session_manager.update(session_id, SessionAction::RecordSearch {
-                query: query.to_string(),
-                tool: tool_name.to_string(),
-                result_count,
-                findings_summary: findings,
-            });
+            self.session_manager.update(
+                session_id,
+                SessionAction::RecordSearch {
+                    query: query.to_string(),
+                    tool: tool_name.to_string(),
+                    result_count,
+                    findings_summary: findings,
+                },
+            );
         }
     }
 
@@ -1389,7 +1417,8 @@ impl McpHandler {
     fn add_symbols_to_session(&self, args: &Value, symbols: Vec<String>) {
         if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
             if !symbols.is_empty() {
-                self.session_manager.update(session_id, SessionAction::AddSymbols(symbols));
+                self.session_manager
+                    .update(session_id, SessionAction::AddSymbols(symbols));
             }
         }
     }
@@ -1398,7 +1427,8 @@ impl McpHandler {
     fn add_files_to_session(&self, args: &Value, files: Vec<String>) {
         if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
             if !files.is_empty() {
-                self.session_manager.update(session_id, SessionAction::AddFiles(files));
+                self.session_manager
+                    .update(session_id, SessionAction::AddFiles(files));
             }
         }
     }
@@ -1419,20 +1449,21 @@ impl McpHandler {
         };
 
         // If focusing on session files and we have relevant files, filter first
-        let working_results: Vec<SearchResult> = if focus_session_files && !session.relevant_files.is_empty() {
-            let filtered: Vec<SearchResult> = results
-                .into_iter()
-                .filter(|r| session.relevant_files.contains(&r.file_path))
-                .collect();
+        let working_results: Vec<SearchResult> =
+            if focus_session_files && !session.relevant_files.is_empty() {
+                let filtered: Vec<SearchResult> = results
+                    .into_iter()
+                    .filter(|r| session.relevant_files.contains(&r.file_path))
+                    .collect();
 
-            // If filtering resulted in no results, return empty to let caller retry
-            if filtered.is_empty() {
-                return vec![];
-            }
-            filtered
-        } else {
-            results
-        };
+                // If filtering resulted in no results, return empty to let caller retry
+                if filtered.is_empty() {
+                    return vec![];
+                }
+                filtered
+            } else {
+                results
+            };
 
         // Boost results based on session context
         let mut boosted: Vec<(SearchResult, f32)> = working_results
@@ -1463,66 +1494,101 @@ impl McpHandler {
             .collect();
 
         // Re-sort by boosted score
-        boosted.sort_by(|a, b| b.0.score.partial_cmp(&a.0.score).unwrap_or(std::cmp::Ordering::Equal));
+        boosted.sort_by(|a, b| {
+            b.0.score
+                .partial_cmp(&a.0.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
 
         boosted.into_iter().map(|(r, _)| r).collect()
     }
 
     async fn handle_search_code(&self, args: &Value) -> Result<Value, McpError> {
-        let query = args.get("query").and_then(|v| v.as_str()).ok_or_else(|| {
-            McpError::invalid_params("Missing required parameter: query", None)
-        })?;
+        let query = args
+            .get("query")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: query", None))?;
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
-        let focus_session_files = args.get("focus_session_files").and_then(|v| v.as_bool()).unwrap_or(false);
-        let include_file_groups = args.get("include_file_groups").and_then(|v| v.as_bool()).unwrap_or(false);
-        let include_synthesis = args.get("include_synthesis").and_then(|v| v.as_bool()).unwrap_or(false);
-        let include_images = args.get("include_images").and_then(|v| v.as_bool()).unwrap_or(false);
+        let focus_session_files = args
+            .get("focus_session_files")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let include_file_groups = args
+            .get("include_file_groups")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let include_synthesis = args
+            .get("include_synthesis")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let include_images = args
+            .get("include_images")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
 
         // Hybrid search: explicit parameter or config default
-        let use_hybrid = args.get("hybrid").and_then(|v| v.as_bool())
+        let use_hybrid = args
+            .get("hybrid")
+            .and_then(|v| v.as_bool())
             .unwrap_or(self.config.probe.hybrid_default);
 
         // Parse explicit filter parameters
         let explicit_content_types: Option<Vec<String>> = args
             .get("content_types")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            });
 
         let exclude_content_types: Option<Vec<String>> = args
             .get("exclude_content_types")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            });
 
-        let languages: Option<Vec<String>> = args
-            .get("languages")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+        let languages: Option<Vec<String>> =
+            args.get("languages").and_then(|v| v.as_array()).map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            });
 
         let file_patterns: Option<Vec<String>> = args
             .get("file_patterns")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            });
 
         let exclude_patterns: Option<Vec<String>> = args
             .get("exclude_patterns")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            });
 
         // Determine query analysis - use LLM if available, otherwise heuristics
         let query_analysis: Option<QueryAnalysis> = if explicit_content_types.is_none() {
             // Try LLM analysis if chat is configured
             if let Some(ref chat_config) = self.config.chat {
                 match QueryAnalyzer::new(chat_config) {
-                    Ok(analyzer) => {
-                        match analyzer.analyze(query).await {
-                            Ok(analysis) => Some(analysis),
-                            Err(e) => {
-                                tracing::warn!("LLM query analysis failed, using heuristics: {}", e);
-                                Some(detect_query_intent_heuristic(query))
-                            }
+                    Ok(analyzer) => match analyzer.analyze(query).await {
+                        Ok(analysis) => Some(analysis),
+                        Err(e) => {
+                            tracing::warn!("LLM query analysis failed, using heuristics: {}", e);
+                            Some(detect_query_intent_heuristic(query))
                         }
-                    }
+                    },
                     Err(_) => Some(detect_query_intent_heuristic(query)),
                 }
             } else {
@@ -1534,9 +1600,8 @@ impl McpHandler {
 
         // Build search filter
         let filter = SearchFilter {
-            content_types: explicit_content_types.or_else(|| {
-                query_analysis.as_ref().map(|a| a.content_types.clone())
-            }),
+            content_types: explicit_content_types
+                .or_else(|| query_analysis.as_ref().map(|a| a.content_types.clone())),
             exclude_content_types: exclude_content_types.or_else(|| {
                 // Always exclude generated unless explicitly included
                 Some(vec!["generated".to_string()])
@@ -1550,7 +1615,11 @@ impl McpHandler {
         let context = QueryContext::for_code_search();
 
         // Request more results if we're going to filter by session files
-        let search_limit = if focus_session_files { limit * 3 } else { limit };
+        let search_limit = if focus_session_files {
+            limit * 3
+        } else {
+            limit
+        };
 
         // Get indexes to search (specific one or all available)
         let indexes = self.get_search_indexes().await?;
@@ -1569,21 +1638,30 @@ impl McpHandler {
                 if let Some(ref hybrid) = self.hybrid_search {
                     if hybrid.is_lexical_available() {
                         // Use hybrid search with RRF merge
-                        hybrid.hybrid_search(
-                            &self.search_engine,
-                            &indexes[0],
-                            query,
-                            search_limit,
-                            &context,
-                            &filter,
-                        )
-                        .await
-                        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+                        hybrid
+                            .hybrid_search(
+                                &self.search_engine,
+                                &indexes[0],
+                                query,
+                                search_limit,
+                                &context,
+                                &filter,
+                            )
+                            .await
+                            .map_err(|e| McpError::internal_error(e.to_string(), None))?
                     } else {
                         // Probe not available, fall back to semantic
-                        tracing::debug!("Hybrid search requested but probe not available, using semantic");
+                        tracing::debug!(
+                            "Hybrid search requested but probe not available, using semantic"
+                        );
                         self.search_engine
-                            .search_with_filters(&indexes[0], query, search_limit, &context, &filter)
+                            .search_with_filters(
+                                &indexes[0],
+                                query,
+                                search_limit,
+                                &context,
+                                &filter,
+                            )
                             .await
                             .map_err(|e| McpError::internal_error(e.to_string(), None))?
                     }
@@ -1604,29 +1682,34 @@ impl McpHandler {
         } else {
             // Multiple indexes - use multi-search and convert results
             // Note: multi-search doesn't support hybrid or filters yet, so we filter post-hoc
-            let multi_results = self.search_engine
+            let multi_results = self
+                .search_engine
                 .search_multi_with_context(&indexes, query, search_limit, &context)
                 .await
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-            let results: Vec<SearchResult> = multi_results.into_iter().map(|mr| mr.result).collect();
+            let results: Vec<SearchResult> =
+                multi_results.into_iter().map(|mr| mr.result).collect();
             // Apply content type filtering post-hoc for multi-index search
-            results.into_iter().filter(|r| {
-                // Check content type inclusion
-                if let Some(ref types) = filter.content_types {
-                    let result_type = r.content_type.as_deref().unwrap_or("code");
-                    if !types.iter().any(|t| t == result_type) {
-                        return false;
+            results
+                .into_iter()
+                .filter(|r| {
+                    // Check content type inclusion
+                    if let Some(ref types) = filter.content_types {
+                        let result_type = r.content_type.as_deref().unwrap_or("code");
+                        if !types.iter().any(|t| t == result_type) {
+                            return false;
+                        }
                     }
-                }
-                // Check content type exclusion
-                if let Some(ref exclude) = filter.exclude_content_types {
-                    let result_type = r.content_type.as_deref().unwrap_or("code");
-                    if exclude.iter().any(|t| t == result_type) {
-                        return false;
+                    // Check content type exclusion
+                    if let Some(ref exclude) = filter.exclude_content_types {
+                        let result_type = r.content_type.as_deref().unwrap_or("code");
+                        if exclude.iter().any(|t| t == result_type) {
+                            return false;
+                        }
                     }
-                }
-                filter.matches_result(r)
-            }).collect()
+                    filter.matches_result(r)
+                })
+                .collect()
         };
 
         // Apply session-aware boosting if session_id is provided (Phase 5)
@@ -1641,7 +1724,8 @@ impl McpHandler {
                         .await
                         .map_err(|e| McpError::internal_error(e.to_string(), None))?
                 } else {
-                    let multi_results = self.search_engine
+                    let multi_results = self
+                        .search_engine
                         .search_multi_with_context(&indexes, query, limit, &context)
                         .await
                         .map_err(|e| McpError::internal_error(e.to_string(), None))?;
@@ -1671,7 +1755,10 @@ impl McpHandler {
             if let Some(ref chat_config) = self.config.chat {
                 match ResultSynthesizer::new(chat_config) {
                     Ok(synthesizer) => {
-                        match synthesizer.synthesize(query, query_analysis.as_ref(), &results).await {
+                        match synthesizer
+                            .synthesize(query, query_analysis.as_ref(), &results)
+                            .await
+                        {
                             Ok(s) => Some(s),
                             Err(e) => {
                                 tracing::warn!("Result synthesis failed: {}", e);
@@ -1725,15 +1812,18 @@ impl McpHandler {
         }
 
         if let Some(groups) = file_groups {
-            response["file_groups"] = json!(groups.iter().map(|g| json!({
-                "file_path": g.file_path,
-                "chunk_count": g.chunk_count,
-                "line_range": [g.line_range.0, g.line_range.1],
-                "symbols_found": g.symbols_found,
-                "chunk_indices": g.chunk_indices,
-                "language": g.language,
-                "content_type": g.content_type
-            })).collect::<Vec<_>>());
+            response["file_groups"] = json!(groups
+                .iter()
+                .map(|g| json!({
+                    "file_path": g.file_path,
+                    "chunk_count": g.chunk_count,
+                    "line_range": [g.line_range.0, g.line_range.1],
+                    "symbols_found": g.symbols_found,
+                    "chunk_indices": g.chunk_indices,
+                    "language": g.language,
+                    "content_type": g.content_type
+                }))
+                .collect::<Vec<_>>());
         }
 
         if let Some(synth) = synthesis {
@@ -1750,15 +1840,22 @@ impl McpHandler {
     }
 
     async fn handle_get_file(&self, args: &Value) -> Result<Value, McpError> {
-        let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| {
-            McpError::invalid_params("Missing required parameter: path", None)
-        })?;
+        let path = args
+            .get("path")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing required parameter: path", None))?;
 
         // Resolve path: if relative and root_path is set, resolve against root_path
         let resolved_path = self.resolve_file_path(path)?;
 
-        let start_line = args.get("start_line").and_then(|v| v.as_u64()).map(|v| v as u32);
-        let end_line = args.get("end_line").and_then(|v| v.as_u64()).map(|v| v as u32);
+        let start_line = args
+            .get("start_line")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32);
+        let end_line = args
+            .get("end_line")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32);
 
         let file_content = self
             .search_engine
@@ -1827,11 +1924,16 @@ impl McpHandler {
         let question = args
             .get("question")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| McpError::invalid_params("Missing required parameter: question", None))?;
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: question", None)
+            })?;
 
         let use_hyde = args.get("hyde").and_then(|v| v.as_bool()).unwrap_or(false)
             || self.config.query.advanced.hyde;
-        let use_expand = args.get("expand").and_then(|v| v.as_bool()).unwrap_or(false)
+        let use_expand = args
+            .get("expand")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
             || self.config.query.advanced.subquestions;
         let use_reasoning_pipeline = args
             .get("use_reasoning_pipeline")
@@ -1868,7 +1970,8 @@ impl McpHandler {
 
             // Track in session
             if args.get("session_id").is_some() {
-                let files: Vec<String> = answer.context.iter().map(|r| r.file_path.clone()).collect();
+                let files: Vec<String> =
+                    answer.context.iter().map(|r| r.file_path.clone()).collect();
                 self.add_files_to_session(args, files);
                 self.record_search_in_session(args, "ask_codebase", answer.context.len(), None);
             }
@@ -1904,7 +2007,11 @@ impl McpHandler {
 
         // Track in session
         if args.get("session_id").is_some() {
-            let files: Vec<String> = response.references.iter().map(|r| r.file_path.clone()).collect();
+            let files: Vec<String> = response
+                .references
+                .iter()
+                .map(|r| r.file_path.clone())
+                .collect();
             self.add_files_to_session(args, files);
             self.record_search_in_session(args, "ask_codebase", response.references.len(), None);
         }
@@ -1956,14 +2063,26 @@ impl McpHandler {
             if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
                 let session = self.session_manager.get_or_create(session_id);
                 if session.problem_statement.is_none() {
-                    self.session_manager.update(session_id, SessionAction::SetProblem(description.to_string()));
+                    self.session_manager.update(
+                        session_id,
+                        SessionAction::SetProblem(description.to_string()),
+                    );
                 }
             }
 
             // Track discovered files from relevant_code
-            let files: Vec<String> = analysis.relevant_code.iter().map(|r| r.file_path.clone()).collect();
+            let files: Vec<String> = analysis
+                .relevant_code
+                .iter()
+                .map(|r| r.file_path.clone())
+                .collect();
             self.add_files_to_session(args, files.clone());
-            self.record_search_in_session(args, "debug_issue", files.len(), Some(analysis.summary.clone()));
+            self.record_search_in_session(
+                args,
+                "debug_issue",
+                files.len(),
+                Some(analysis.summary.clone()),
+            );
         }
 
         Ok(json!({
@@ -2000,13 +2119,14 @@ impl McpHandler {
     }
 
     async fn handle_list_indexes(&self, args: &Value) -> Result<Value, McpError> {
-        let type_filter = args.get("type").and_then(|v| v.as_str()).map(|t| {
-            match t.to_lowercase().as_str() {
-                "code" => CollectionType::Code,
-                "logs" => CollectionType::Logs,
-                _ => CollectionType::Code,
-            }
-        });
+        let type_filter =
+            args.get("type")
+                .and_then(|v| v.as_str())
+                .map(|t| match t.to_lowercase().as_str() {
+                    "code" => CollectionType::Code,
+                    "logs" => CollectionType::Logs,
+                    _ => CollectionType::Code,
+                });
 
         let collections = self
             .search_engine
@@ -2161,10 +2281,7 @@ impl McpHandler {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
-        let terse = args
-            .get("terse")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let terse = args.get("terse").and_then(|v| v.as_bool()).unwrap_or(false);
 
         // Create web search engine
         let web_engine = if include_code {
@@ -2192,17 +2309,21 @@ impl McpHandler {
         // Track in session if session_id provided
         if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
             // Record the search query
-            self.session_manager.update(session_id, SessionAction::RecordSearch {
-                query: query.to_string(),
-                tool: "web_search".to_string(),
-                result_count: answer.web_sources.len(),
-                findings_summary: Some(answer.answer.chars().take(200).collect()),
-            });
+            self.session_manager.update(
+                session_id,
+                SessionAction::RecordSearch {
+                    query: query.to_string(),
+                    tool: "web_search".to_string(),
+                    result_count: answer.web_sources.len(),
+                    findings_summary: Some(answer.answer.chars().take(200).collect()),
+                },
+            );
 
             // Track discovered URLs as relevant files
             let urls: Vec<String> = answer.web_sources.iter().map(|s| s.url.clone()).collect();
             if !urls.is_empty() {
-                self.session_manager.update(session_id, SessionAction::AddFiles(urls));
+                self.session_manager
+                    .update(session_id, SessionAction::AddFiles(urls));
             }
         }
 
@@ -2235,10 +2356,7 @@ impl McpHandler {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
-        let terse = args
-            .get("terse")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let terse = args.get("terse").and_then(|v| v.as_bool()).unwrap_or(false);
 
         // Create research engine
         let research_engine = if include_code {
@@ -2267,34 +2385,46 @@ impl McpHandler {
         // Track in session if session_id provided
         if let Some(session_id) = args.get("session_id").and_then(|v| v.as_str()) {
             // Record the research query
-            self.session_manager.update(session_id, SessionAction::RecordSearch {
-                query: topic.to_string(),
-                tool: "web_research".to_string(),
-                result_count: report.sources.len(),
-                findings_summary: Some(report.summary.chars().take(300).collect()),
-            });
+            self.session_manager.update(
+                session_id,
+                SessionAction::RecordSearch {
+                    query: topic.to_string(),
+                    tool: "web_research".to_string(),
+                    result_count: report.sources.len(),
+                    findings_summary: Some(report.summary.chars().take(300).collect()),
+                },
+            );
 
             // Track discovered URLs
             let urls: Vec<String> = report.sources.iter().map(|s| s.url.clone()).collect();
             if !urls.is_empty() {
-                self.session_manager.update(session_id, SessionAction::AddFiles(urls));
+                self.session_manager
+                    .update(session_id, SessionAction::AddFiles(urls));
             }
 
             // Track all queries used during research
             for query in &report.queries {
-                self.session_manager.update(session_id, SessionAction::RecordSearch {
-                    query: query.clone(),
-                    tool: "web_research_subquery".to_string(),
-                    result_count: 0,
-                    findings_summary: None,
-                });
+                self.session_manager.update(
+                    session_id,
+                    SessionAction::RecordSearch {
+                        query: query.clone(),
+                        tool: "web_research_subquery".to_string(),
+                        result_count: 0,
+                        findings_summary: None,
+                    },
+                );
             }
 
             // Add key insight from research summary
             if !report.summary.is_empty() {
-                self.session_manager.update(session_id, SessionAction::AddInsight(
-                    format!("Research on '{}': {}", topic, report.summary.chars().take(200).collect::<String>())
-                ));
+                self.session_manager.update(
+                    session_id,
+                    SessionAction::AddInsight(format!(
+                        "Research on '{}': {}",
+                        topic,
+                        report.summary.chars().take(200).collect::<String>()
+                    )),
+                );
             }
         }
 
@@ -2333,7 +2463,10 @@ impl McpHandler {
             .ok_or_else(|| McpError::invalid_params("Missing required parameter: source", None))?;
 
         let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
-        let max_pages = args.get("max_pages").and_then(|v| v.as_u64()).map(|v| v as usize);
+        let max_pages = args
+            .get("max_pages")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize);
 
         let is_url = DocsCrawler::is_url(source);
 
@@ -2483,13 +2616,18 @@ impl McpHandler {
 
         let index = self.get_single_index_or_discover(args).await?;
 
-        let sections: Option<Vec<String>> = args
-            .get("sections")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+        let sections: Option<Vec<String>> =
+            args.get("sections").and_then(|v| v.as_array()).map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            });
 
         let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
-        let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+        let dry_run = args
+            .get("dry_run")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
 
         let mut engine = DocgenEngine::new(
             chat_config,
@@ -2594,13 +2732,19 @@ impl McpHandler {
         let direction_str = args
             .get("direction")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| McpError::invalid_params("Missing required parameter: direction", None))?;
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: direction", None)
+            })?;
 
-        let direction = CallDirection::parse(direction_str)
-            .ok_or_else(|| McpError::invalid_params(
-                format!("Invalid direction '{}'. Must be 'callers', 'callees', or 'both'", direction_str),
-                None
-            ))?;
+        let direction = CallDirection::parse(direction_str).ok_or_else(|| {
+            McpError::invalid_params(
+                format!(
+                    "Invalid direction '{}'. Must be 'callers', 'callees', or 'both'",
+                    direction_str
+                ),
+                None,
+            )
+        })?;
 
         let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
 
@@ -2629,7 +2773,12 @@ impl McpHandler {
                     let mut symbols = Vec::new();
                     collect_symbols(&result, &mut symbols);
                     self.add_symbols_to_session(args, symbols.clone());
-                    self.record_search_in_session(args, "call_graph", symbols.len(), Some(format!("callers of {}", symbol)));
+                    self.record_search_in_session(
+                        args,
+                        "call_graph",
+                        symbols.len(),
+                        Some(format!("callers of {}", symbol)),
+                    );
                 }
 
                 json!({
@@ -2649,7 +2798,12 @@ impl McpHandler {
                     let mut symbols = Vec::new();
                     collect_symbols(&result, &mut symbols);
                     self.add_symbols_to_session(args, symbols.clone());
-                    self.record_search_in_session(args, "call_graph", symbols.len(), Some(format!("callees of {}", symbol)));
+                    self.record_search_in_session(
+                        args,
+                        "call_graph",
+                        symbols.len(),
+                        Some(format!("callees of {}", symbol)),
+                    );
                 }
 
                 json!({
@@ -2674,7 +2828,12 @@ impl McpHandler {
                     collect_symbols(&callers, &mut symbols);
                     collect_symbols(&callees, &mut symbols);
                     self.add_symbols_to_session(args, symbols.clone());
-                    self.record_search_in_session(args, "call_graph", symbols.len(), Some(format!("callers and callees of {}", symbol)));
+                    self.record_search_in_session(
+                        args,
+                        "call_graph",
+                        symbols.len(),
+                        Some(format!("callers and callees of {}", symbol)),
+                    );
                 }
 
                 json!({
@@ -2758,7 +2917,12 @@ impl McpHandler {
                 if args.get("session_id").is_some() {
                     self.add_files_to_session(args, vec![def.file_path.clone()]);
                     self.add_symbols_to_session(args, vec![def.name.clone()]);
-                    self.record_search_in_session(args, "find_definition", 1, Some(format!("Found definition of {}", symbol)));
+                    self.record_search_in_session(
+                        args,
+                        "find_definition",
+                        1,
+                        Some(format!("Found definition of {}", symbol)),
+                    );
                 }
 
                 Ok(json!({
@@ -2776,10 +2940,15 @@ impl McpHandler {
                         "visibility": def.visibility.as_str()
                     }
                 }))
-            },
+            }
             None => {
                 if args.get("session_id").is_some() {
-                    self.record_search_in_session(args, "find_definition", 0, Some(format!("Definition not found for {}", symbol)));
+                    self.record_search_in_session(
+                        args,
+                        "find_definition",
+                        0,
+                        Some(format!("Definition not found for {}", symbol)),
+                    );
                 }
 
                 Ok(json!({
@@ -2797,7 +2966,9 @@ impl McpHandler {
         let trait_name = args
             .get("trait_name")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| McpError::invalid_params("Missing required parameter: trait_name", None))?;
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: trait_name", None)
+            })?;
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
 
@@ -2813,11 +2984,19 @@ impl McpHandler {
 
         // Track discovered files and implementations in session
         if args.get("session_id").is_some() {
-            let files: Vec<String> = implementations.iter().map(|s| s.file_path.clone()).collect();
+            let files: Vec<String> = implementations
+                .iter()
+                .map(|s| s.file_path.clone())
+                .collect();
             let symbols: Vec<String> = implementations.iter().map(|s| s.name.clone()).collect();
             self.add_files_to_session(args, files);
             self.add_symbols_to_session(args, symbols);
-            self.record_search_in_session(args, "find_implementations", implementations.len(), None);
+            self.record_search_in_session(
+                args,
+                "find_implementations",
+                implementations.len(),
+                None,
+            );
         }
 
         Ok(json!({
@@ -2858,30 +3037,40 @@ impl McpHandler {
         // Track impact analysis results in session
         if args.get("session_id").is_some() {
             let files: Vec<String> = impact.affected_files.clone();
-            let symbols: Vec<String> = impact.direct_callers.iter()
+            let symbols: Vec<String> = impact
+                .direct_callers
+                .iter()
                 .chain(impact.transitive_callers.iter())
                 .map(|s| s.name.clone())
                 .collect();
             self.add_files_to_session(args, files);
             self.add_symbols_to_session(args, symbols.clone());
-            self.record_search_in_session(args, "impact_analysis", symbols.len(), Some(format!("impact_analysis({})", symbol)));
+            self.record_search_in_session(
+                args,
+                "impact_analysis",
+                symbols.len(),
+                Some(format!("impact_analysis({})", symbol)),
+            );
         }
 
         Ok(json!(impact))
     }
 
     async fn handle_diff_analyze(&self, args: &Value) -> Result<Value, McpError> {
-        use crate::git::{GitRepo, analyze_diff_impact};
+        use crate::git::{analyze_diff_impact, GitRepo};
 
         let range = args
             .get("range")
             .and_then(|v| v.as_str())
             .ok_or_else(|| McpError::invalid_params("Missing required parameter: range", None))?;
 
-        let include_impact = args.get("include_impact").and_then(|v| v.as_bool()).unwrap_or(true);
+        let include_impact = args
+            .get("include_impact")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
 
-        let current_dir = std::env::current_dir()
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let current_dir =
+            std::env::current_dir().map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         if !GitRepo::is_git_repo(&current_dir) {
             return Err(McpError::internal_error(
@@ -2896,7 +3085,8 @@ impl McpHandler {
         let (base_ref, head_ref) = GitRepo::parse_range(range)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
-        let diff = repo.diff_analyze(&base_ref, &head_ref)
+        let diff = repo
+            .diff_analyze(&base_ref, &head_ref)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         if include_impact {
@@ -2950,8 +3140,8 @@ impl McpHandler {
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
 
-        let current_dir = std::env::current_dir()
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let current_dir =
+            std::env::current_dir().map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         if !GitRepo::is_git_repo(&current_dir) {
             return Err(McpError::internal_error(
@@ -2967,13 +3157,18 @@ impl McpHandler {
         let search_files: Vec<String> = args
             .get("files")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_else(|| {
                 // Default to recently changed files
                 repo.changed_files("HEAD~50", "HEAD").unwrap_or_default()
             });
 
-        let results = repo.blame_search_files(&search_files, query)
+        let results = repo
+            .blame_search_files(&search_files, query)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         let results: Vec<_> = results.into_iter().take(limit).collect();
@@ -2995,7 +3190,7 @@ impl McpHandler {
     }
 
     async fn handle_change_impact(&self, args: &Value) -> Result<Value, McpError> {
-        use crate::git::{GitRepo, analyze_file_impact};
+        use crate::git::{analyze_file_impact, GitRepo};
 
         let file = args
             .get("file")
@@ -3016,8 +3211,8 @@ impl McpHandler {
             format!("./{}", file)
         };
 
-        let current_dir = std::env::current_dir()
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let current_dir =
+            std::env::current_dir().map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         if !GitRepo::is_git_repo(&current_dir) {
             return Err(McpError::internal_error(
@@ -3040,7 +3235,9 @@ impl McpHandler {
         let type_name = args
             .get("type_name")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| McpError::invalid_params("Missing required parameter: type_name", None))?;
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: type_name", None)
+            })?;
 
         let direction = args
             .get("direction")
@@ -3129,7 +3326,9 @@ impl McpHandler {
         let session_id = args
             .get("session_id")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| McpError::invalid_params("Missing required parameter: session_id", None))?;
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: session_id", None)
+            })?;
 
         let context = self.session_manager.get_context_for_llm(session_id);
 
@@ -3174,7 +3373,7 @@ impl McpHandler {
                 "recent_searches": [],
                 "recent_failures": [],
                 "recent_approaches": []
-            }))
+            })),
         }
     }
 
@@ -3182,7 +3381,9 @@ impl McpHandler {
         let session_id = args
             .get("session_id")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| McpError::invalid_params("Missing required parameter: session_id", None))?;
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: session_id", None)
+            })?;
 
         let cleared = self.session_manager.clear(session_id);
 
@@ -3197,52 +3398,77 @@ impl McpHandler {
         let session_id = args
             .get("session_id")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| McpError::invalid_params("Missing required parameter: session_id", None))?;
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: session_id", None)
+            })?;
 
         let description = args
             .get("description")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| McpError::invalid_params("Missing required parameter: description", None))?;
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: description", None)
+            })?;
 
         let success = args.get("success").and_then(|v| v.as_bool());
-        let outcome = args.get("outcome").and_then(|v| v.as_str()).map(String::from);
+        let outcome = args
+            .get("outcome")
+            .and_then(|v| v.as_str())
+            .map(String::from);
         let failure_reason = args.get("failure_reason").and_then(|v| v.as_str());
 
         let related_files: Vec<String> = args
             .get("related_files")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
 
         let related_symbols: Vec<String> = args
             .get("related_symbols")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
 
         let alternatives: Vec<String> = args
             .get("alternatives")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
 
         // Record as approach
-        self.session_manager.update(session_id, SessionAction::RecordApproach {
-            description: description.to_string(),
-            success,
-            outcome: outcome.clone(),
-            related_files: related_files.clone(),
-            related_symbols: related_symbols.clone(),
-        });
+        self.session_manager.update(
+            session_id,
+            SessionAction::RecordApproach {
+                description: description.to_string(),
+                success,
+                outcome: outcome.clone(),
+                related_files: related_files.clone(),
+                related_symbols: related_symbols.clone(),
+            },
+        );
 
         // If it failed, also record as a failed attempt to avoid
         if success == Some(false) {
             if let Some(reason) = failure_reason {
-                self.session_manager.update(session_id, SessionAction::RecordFailure {
-                    description: description.to_string(),
-                    reason: reason.to_string(),
-                    alternatives: alternatives.clone(),
-                });
+                self.session_manager.update(
+                    session_id,
+                    SessionAction::RecordFailure {
+                        description: description.to_string(),
+                        reason: reason.to_string(),
+                        alternatives: alternatives.clone(),
+                    },
+                );
             }
         }
 
@@ -3259,14 +3485,17 @@ impl McpHandler {
         let session_id = args
             .get("session_id")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| McpError::invalid_params("Missing required parameter: session_id", None))?;
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: session_id", None)
+            })?;
 
         let insight = args
             .get("insight")
             .and_then(|v| v.as_str())
             .ok_or_else(|| McpError::invalid_params("Missing required parameter: insight", None))?;
 
-        self.session_manager.update(session_id, SessionAction::AddInsight(insight.to_string()));
+        self.session_manager
+            .update(session_id, SessionAction::AddInsight(insight.to_string()));
 
         Ok(json!({
             "session_id": session_id,
@@ -3278,7 +3507,9 @@ impl McpHandler {
         let session_id = args
             .get("session_id")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| McpError::invalid_params("Missing required parameter: session_id", None))?;
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: session_id", None)
+            })?;
 
         let problem = args
             .get("problem")
@@ -3287,10 +3518,12 @@ impl McpHandler {
 
         let hypothesis = args.get("hypothesis").and_then(|v| v.as_str());
 
-        self.session_manager.update(session_id, SessionAction::SetProblem(problem.to_string()));
+        self.session_manager
+            .update(session_id, SessionAction::SetProblem(problem.to_string()));
 
         if let Some(hyp) = hypothesis {
-            self.session_manager.update(session_id, SessionAction::SetHypothesis(hyp.to_string()));
+            self.session_manager
+                .update(session_id, SessionAction::SetHypothesis(hyp.to_string()));
         }
 
         Ok(json!({
@@ -3321,7 +3554,9 @@ impl McpHandler {
         let language = args
             .get("language")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| McpError::invalid_params("Missing required parameter: language", None))?;
+            .ok_or_else(|| {
+                McpError::invalid_params("Missing required parameter: language", None)
+            })?;
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
         let find_type = args.get("find_type").and_then(|v| v.as_str());
@@ -3349,27 +3584,24 @@ impl McpHandler {
         let results = if let Some(ft) = find_type {
             let pattern = name_pattern.unwrap_or(".*");
             match ft {
-                "functions" => {
-                    probe
-                        .find_functions(pattern, language, limit)
-                        .await
-                        .map_err(|e| McpError::internal_error(e.to_string(), None))?
-                }
-                "types" => {
-                    probe
-                        .find_types(pattern, language, limit)
-                        .await
-                        .map_err(|e| McpError::internal_error(e.to_string(), None))?
-                }
-                "calls" => {
-                    probe
-                        .find_calls(pattern, language, limit)
-                        .await
-                        .map_err(|e| McpError::internal_error(e.to_string(), None))?
-                }
+                "functions" => probe
+                    .find_functions(pattern, language, limit)
+                    .await
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+                "types" => probe
+                    .find_types(pattern, language, limit)
+                    .await
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+                "calls" => probe
+                    .find_calls(pattern, language, limit)
+                    .await
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?,
                 _ => {
                     return Err(McpError::invalid_params(
-                        format!("Unknown find_type: {}. Use 'functions', 'types', or 'calls'", ft),
+                        format!(
+                            "Unknown find_type: {}. Use 'functions', 'types', or 'calls'",
+                            ft
+                        ),
                         None,
                     ));
                 }
@@ -3416,8 +3648,8 @@ impl ServerHandler for McpHandler {
                 ..Default::default()
             },
             server_info: Implementation {
-                name: "indexer".to_string(),
-                title: Some("Codebase Indexer".to_string()),
+                name: "ctx".to_string(),
+                title: Some("Codebase Context".to_string()),
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 icons: None,
                 website_url: None,
@@ -3481,7 +3713,9 @@ impl ServerHandler for McpHandler {
             "change_impact" => self.handle_change_impact(&args_value).await,
             "type_hierarchy" => self.handle_type_hierarchy(&args_value).await,
             "find_type_implementations" => self.handle_find_type_implementations(&args_value).await,
-            "find_generic_instantiations" => self.handle_find_generic_instantiations(&args_value).await,
+            "find_generic_instantiations" => {
+                self.handle_find_generic_instantiations(&args_value).await
+            }
             // Session management tools (Phase 5)
             "get_session_summary" => self.handle_get_session_summary(&args_value).await,
             "clear_session" => self.handle_clear_session(&args_value).await,
@@ -3524,4 +3758,3 @@ fn extract_domain_name(url: &str) -> String {
         .replace('.', "-")
         .to_string()
 }
-

@@ -1,4 +1,4 @@
-# Indexer
+# ctx
 
 A fast, efficient codebase indexing tool with MCP server for LLM integration.
 
@@ -45,7 +45,7 @@ export OPENAI_API_KEY="your-api-key"
 
 **Option B: FastEmbed (Local, No API Required)**
 ```toml
-# indexer.toml
+# ctx.toml
 [embedding]
 provider = "fastembed"
 fastembed_model = "BAAI/bge-small-en-v1.5"
@@ -121,7 +121,7 @@ cargo run --example multi_collection_search
 ### Index Command
 
 ```bash
-indexer index <PATH> [OPTIONS]
+ctx index <PATH> [OPTIONS]
 
 Arguments:
   <PATH>  Path to the directory to index
@@ -151,24 +151,24 @@ To also capture page images for visual reference:
 cargo build --release --features pdf-images
 
 # Index with image capture
-indexer index /path/to/docs --capture-images
+ctx index /path/to/docs --capture-images
 ```
 
-Images are saved to `~/.indexer/pdf_images/{index}/{file_hash}/{page}.png` by default.
-Configure the image directory and DPI in `indexer.toml`:
+Images are saved to `~/.ctx/pdf_images/{index}/{file_hash}/{page}.png` by default.
+Configure the image directory and DPI in `ctx.toml`:
 
 ```toml
 [pdf]
 enabled = true
 capture_images = false  # Set true to enable by default
 image_dpi = 150         # Resolution for rendered images
-image_dir = "~/.indexer/pdf_images"
+image_dir = "~/.ctx/pdf_images"
 ```
 
 ### Search Command
 
 ```bash
-indexer search <QUERY> [OPTIONS]
+ctx search <QUERY> [OPTIONS]
 
 Arguments:
   <QUERY>  Search query
@@ -197,22 +197,22 @@ Options:
 
 ```bash
 # Basic search
-indexer search "authentication handler"
+ctx search "authentication handler"
 
 # Search only code files, exclude tests
-indexer search "database connection" --content-type code --exclude-type test
+ctx search "database connection" --content-type code --exclude-type test
 
 # Search Rust files only
-indexer search "error handling" --language rust
+ctx search "error handling" --language rust
 
 # Search with LLM synthesis
-indexer search "how does caching work" --synthesize
+ctx search "how does caching work" --synthesize
 
 # Search with file grouping
-indexer search "config parsing" --group-by-file
+ctx search "config parsing" --group-by-file
 
 # Combined filters with JSON output
-indexer search "API endpoint" --content-type code --language rust --synthesize --json
+ctx search "API endpoint" --content-type code --language rust --synthesize --json
 ```
 
 **Automatic Query Transformation:**
@@ -232,7 +232,7 @@ The `--fastembed` flag enables local embedding generation using FastEmbed, usefu
 ### Serve Command
 
 ```bash
-indexer serve [OPTIONS]
+ctx serve [OPTIONS]
 
 Options:
       --stdio          Use stdio transport (default)
@@ -248,7 +248,7 @@ Options:
 Ask natural language questions about your codebase and get AI-generated answers with code citations.
 
 ```bash
-indexer ask <QUESTION> [OPTIONS]
+ctx ask <QUESTION> [OPTIONS]
 
 Arguments:
   <QUESTION>           The question to ask about the codebase
@@ -269,19 +269,19 @@ Options:
 
 ```bash
 # Ask a simple question
-indexer ask "How does authentication work?"
+ctx ask "How does authentication work?"
 
 # Use HyDE for better retrieval on conceptual questions
-indexer ask "What design patterns are used for data access?" --hyde
+ctx ask "What design patterns are used for data access?" --hyde
 
 # Break down complex questions into sub-questions
-indexer ask "Explain the full request lifecycle from HTTP to database" --expand
+ctx ask "Explain the full request lifecycle from HTTP to database" --expand
 
 # Get JSON output with all metadata
-indexer ask "Where are user passwords validated?" --json
+ctx ask "Where are user passwords validated?" --json
 
 # Raw search mode (skip LLM answer generation)
-indexer ask "error handling" --no-reasoning
+ctx ask "error handling" --no-reasoning
 ```
 
 **Output includes:**
@@ -295,7 +295,7 @@ indexer ask "error handling" --no-reasoning
 Evaluate RAG quality using RAGAS-style metrics (context relevance, faithfulness, answer relevance).
 
 ```bash
-indexer eval [OPTIONS]
+ctx eval [OPTIONS]
 
 Options:
   -e, --eval-set <FILE>  Path to evaluation set JSON file
@@ -314,16 +314,16 @@ Options:
 
 ```bash
 # Record a ground truth sample
-indexer eval --record --question "How does auth work?" --ground-truth "JWT tokens with bcrypt"
+ctx eval --record --question "How does auth work?" --ground-truth "JWT tokens with bcrypt"
 
 # Run evaluation on a set
-indexer eval --eval-set eval_set.json
+ctx eval --eval-set eval_set.json
 
 # Export results for external analysis
-indexer eval --eval-set eval_set.json --export ragas_results.json
+ctx eval --eval-set eval_set.json --export ragas_results.json
 
 # Get JSON output
-indexer eval --eval-set eval_set.json --json
+ctx eval --eval-set eval_set.json --json
 ```
 
 **Evaluation metrics:**
@@ -336,9 +336,9 @@ indexer eval --eval-set eval_set.json --json
 Analyze error messages, stack traces, or symptom descriptions to identify root causes in your codebase.
 
 ```bash
-indexer debug <DESCRIPTION> [OPTIONS]
-indexer debug --file <ERROR_FILE> [OPTIONS]
-<command> 2>&1 | indexer debug --stdin [OPTIONS]
+ctx debug <DESCRIPTION> [OPTIONS]
+ctx debug --file <ERROR_FILE> [OPTIONS]
+<command> 2>&1 | ctx debug --stdin [OPTIONS]
 
 Arguments:
   <DESCRIPTION>        Description of the issue or symptom
@@ -357,19 +357,19 @@ Options:
 
 ```bash
 # Debug from natural language description
-indexer debug "users getting 401 after login"
+ctx debug "users getting 401 after login"
 
 # Debug from stack trace file
-indexer debug --file error.log
+ctx debug --file error.log
 
 # Pipe compiler errors directly
-cargo build 2>&1 | indexer debug --stdin
+cargo build 2>&1 | ctx debug --stdin
 
 # Combine description with error text
-indexer debug "app crashes on startup" --file stacktrace.txt
+ctx debug "app crashes on startup" --file stacktrace.txt
 
 # Get JSON output for automation
-indexer debug "timeout errors in payment flow" --json
+ctx debug "timeout errors in payment flow" --json
 ```
 
 **Output includes:**
@@ -384,8 +384,8 @@ indexer debug "timeout errors in payment flow" --json
 Analyze logs from files or directories to identify root causes across multiple services.
 
 ```bash
-indexer analyze <PATH> [OPTIONS]
-indexer analyze --stdin [OPTIONS]
+ctx analyze <PATH> [OPTIONS]
+ctx analyze --stdin [OPTIONS]
 
 Arguments:
   <PATH>               Path to log file or directory of log files
@@ -406,22 +406,22 @@ Options:
 
 ```bash
 # Analyze a single log file
-indexer analyze /var/log/app.log
+ctx analyze /var/log/app.log
 
 # Analyze a directory of logs from multiple services
-indexer analyze /var/log/services/ --all-indexes
+ctx analyze /var/log/services/ --all-indexes
 
 # Analyze specific services
-indexer analyze /var/log/ --indexes api-gateway,auth-service,user-service
+ctx analyze /var/log/ --indexes api-gateway,auth-service,user-service
 
 # Pipe logs from kubectl
-kubectl logs -l app=myapp --all-containers | indexer analyze --stdin
+kubectl logs -l app=myapp --all-containers | ctx analyze --stdin
 
 # Quick one-off analysis without indexing
-indexer analyze crash.log --ephemeral
+ctx analyze crash.log --ephemeral
 
 # Get JSON output for automation
-indexer analyze /var/log/app.log --json
+ctx analyze /var/log/app.log --json
 ```
 
 **Output includes:**
@@ -444,7 +444,7 @@ indexer analyze /var/log/app.log --json
 Search the web using SearXNG and synthesize an answer from crawled content.
 
 ```bash
-indexer web-search <QUERY> [OPTIONS]
+ctx web-search <QUERY> [OPTIONS]
 
 Arguments:
   <QUERY>              The search query
@@ -461,16 +461,16 @@ Options:
 
 ```bash
 # Basic web search
-indexer web-search "rust async patterns"
+ctx web-search "rust async patterns"
 
 # Combine web search with local codebase context
-indexer web-search "best practices for error handling" --index my-project
+ctx web-search "best practices for error handling" --index my-project
 
 # Save results to file
-indexer web-search "kubernetes deployment strategies" --output research.md
+ctx web-search "kubernetes deployment strategies" --output research.md
 
 # Get JSON output for automation
-indexer web-search "GraphQL vs REST" --json
+ctx web-search "GraphQL vs REST" --json
 ```
 
 **Output includes:**
@@ -484,7 +484,7 @@ indexer web-search "GraphQL vs REST" --json
 Conduct comprehensive agentic research on a topic with multiple search iterations, coverage evaluation, and structured report generation.
 
 ```bash
-indexer research <TOPIC> [OPTIONS]
+ctx research <TOPIC> [OPTIONS]
 
 Arguments:
   <TOPIC>              The research topic
@@ -504,19 +504,19 @@ Options:
 
 ```bash
 # Research a technical topic
-indexer research "implementing distributed consensus algorithms"
+ctx research "implementing distributed consensus algorithms"
 
 # Combine with local codebase analysis
-indexer research "microservices authentication patterns" --index my-api
+ctx research "microservices authentication patterns" --index my-api
 
 # Deep research with more iterations
-indexer research "WebAssembly security model" --max-queries 10 --max-iterations 5
+ctx research "WebAssembly security model" --max-queries 10 --max-iterations 5
 
 # Save comprehensive report
-indexer research "event sourcing vs CRUD" --output report.md
+ctx research "event sourcing vs CRUD" --output report.md
 
 # Keep indexed content for later queries
-indexer research "machine learning pipelines" --persist
+ctx research "machine learning pipelines" --persist
 ```
 
 **Research workflow:**
@@ -540,7 +540,7 @@ indexer research "machine learning pipelines" --persist
 Index and search external documentation to build a knowledge base for quick reference during development.
 
 ```bash
-indexer docs <SUBCOMMAND>
+ctx docs <SUBCOMMAND>
 
 Subcommands:
   index      Index documentation from a local path or URL
@@ -552,7 +552,7 @@ Subcommands:
 #### Index Documentation
 
 ```bash
-indexer docs index <SOURCE> [OPTIONS]
+ctx docs index <SOURCE> [OPTIONS]
 
 Arguments:
   <SOURCE>             Local directory path or documentation URL
@@ -571,16 +571,16 @@ Options:
 
 ```bash
 # Index local documentation
-indexer docs index ./my-project/docs --name my-project
+ctx docs index ./my-project/docs --name my-project
 
 # Index from a documentation URL (uses llms.txt, sitemap.xml, or direct crawl)
-indexer docs index https://docs.rs/tokio --name tokio
+ctx docs index https://docs.rs/tokio --name tokio
 
 # Index with page limit for large documentation sites
-indexer docs index https://docs.python.org --max-pages 100 --name python
+ctx docs index https://docs.python.org --max-pages 100 --name python
 
 # Generate summary after indexing
-indexer docs index ./docs --output summary.md
+ctx docs index ./docs --output summary.md
 ```
 
 **Discovery order for URLs:**
@@ -592,7 +592,7 @@ indexer docs index ./docs --output summary.md
 #### Search Documentation
 
 ```bash
-indexer docs search <QUERY> [OPTIONS]
+ctx docs search <QUERY> [OPTIONS]
 
 Arguments:
   <QUERY>              Search query
@@ -607,19 +607,19 @@ Options:
 
 ```bash
 # Search all indexed documentation
-indexer docs search "async error handling"
+ctx docs search "async error handling"
 
 # Search a specific collection
-indexer docs search "tokio runtime" --collection tokio
+ctx docs search "tokio runtime" --collection tokio
 
 # Get more results
-indexer docs search "authentication patterns" --limit 20
+ctx docs search "authentication patterns" --limit 20
 ```
 
 #### List Collections
 
 ```bash
-indexer docs list [OPTIONS]
+ctx docs list [OPTIONS]
 
 Options:
       --json           Output as JSON
@@ -629,13 +629,13 @@ Options:
 
 ```bash
 # List all indexed documentation collections
-indexer docs list
+ctx docs list
 ```
 
 #### Generate Summary
 
 ```bash
-indexer docs summarize <COLLECTION> [OPTIONS]
+ctx docs summarize <COLLECTION> [OPTIONS]
 
 Arguments:
   <COLLECTION>         Documentation collection to summarize
@@ -649,10 +649,10 @@ Options:
 
 ```bash
 # Generate summary of indexed docs
-indexer docs summarize tokio
+ctx docs summarize tokio
 
 # Save summary to markdown file
-indexer docs summarize tokio --output tokio-summary.md
+ctx docs summarize tokio --output tokio-summary.md
 ```
 
 **Output includes:**
@@ -665,7 +665,7 @@ indexer docs summarize tokio --output tokio-summary.md
 Generate AI-powered mdbook-compatible documentation for your codebase. Analyzes code structure and produces comprehensive documentation with configurable sections.
 
 ```bash
-indexer docgen [OPTIONS]
+ctx docgen [OPTIONS]
 
 Options:
   -o, --output <PATH>  Output directory for documentation (default: ./docs)
@@ -682,22 +682,22 @@ Options:
 
 ```bash
 # Generate full documentation
-indexer docgen
+ctx docgen
 
 # Generate specific sections only
-indexer docgen --sections overview,getting-started,api-reference
+ctx docgen --sections overview,getting-started,api-reference
 
 # Preview what would be generated
-indexer docgen --dry-run
+ctx docgen --dry-run
 
 # Force regenerate all sections
-indexer docgen --force
+ctx docgen --force
 
 # Skip git review, apply changes directly
-indexer docgen --autoaccept
+ctx docgen --autoaccept
 
 # Specify output and index
-indexer docgen --output ./my-docs --index my-project
+ctx docgen --output ./my-docs --index my-project
 ```
 
 **Section Types:**
@@ -732,7 +732,7 @@ Search for code symbols (functions, classes, structs, traits, etc.) in the index
 #### Symbols Command
 
 ```bash
-indexer symbols <NAME> [OPTIONS]
+ctx symbols <NAME> [OPTIONS]
 
 Arguments:
   <NAME>               Symbol name to search for
@@ -751,16 +751,16 @@ Options:
 
 ```bash
 # Find all symbols named "authenticate"
-indexer symbols authenticate
+ctx symbols authenticate
 
 # Find only functions
-indexer symbols process --kind function
+ctx symbols process --kind function
 
 # Find symbols in a specific file
-indexer symbols Config --file src/config.rs
+ctx symbols Config --file src/config.rs
 
 # Output as JSON
-indexer symbols SearchEngine --json
+ctx symbols SearchEngine --json
 ```
 
 #### Definition Command
@@ -768,7 +768,7 @@ indexer symbols SearchEngine --json
 Find the definition of a symbol.
 
 ```bash
-indexer definition <NAME> [OPTIONS]
+ctx definition <NAME> [OPTIONS]
 
 Arguments:
   <NAME>               Symbol name to find definition of
@@ -783,7 +783,7 @@ Options:
 Find all references to a symbol.
 
 ```bash
-indexer references <NAME> [OPTIONS]
+ctx references <NAME> [OPTIONS]
 
 Arguments:
   <NAME>               Symbol name to find references of
@@ -799,7 +799,7 @@ Options:
 Find implementations of a trait or interface.
 
 ```bash
-indexer implementations <NAME> [OPTIONS]
+ctx implementations <NAME> [OPTIONS]
 
 Arguments:
   <NAME>               Trait or interface name
@@ -819,7 +819,7 @@ Analyze function call relationships in the codebase.
 Find functions that call a symbol.
 
 ```bash
-indexer callers <NAME> [OPTIONS]
+ctx callers <NAME> [OPTIONS]
 
 Arguments:
   <NAME>               Symbol name to find callers of
@@ -834,10 +834,10 @@ Options:
 
 ```bash
 # Find direct callers of authenticate()
-indexer callers authenticate
+ctx callers authenticate
 
 # Find callers up to 3 levels deep
-indexer callers process_request --depth 3
+ctx callers process_request --depth 3
 ```
 
 #### Callees Command
@@ -845,7 +845,7 @@ indexer callers process_request --depth 3
 Find functions that a symbol calls.
 
 ```bash
-indexer callees <NAME> [OPTIONS]
+ctx callees <NAME> [OPTIONS]
 
 Arguments:
   <NAME>               Symbol name to find callees of
@@ -861,7 +861,7 @@ Options:
 Analyze the impact of changing a symbol.
 
 ```bash
-indexer impact-analysis <NAME> [OPTIONS]
+ctx impact-analysis <NAME> [OPTIONS]
 
 Arguments:
   <NAME>               Symbol name to analyze
@@ -887,7 +887,7 @@ Navigate type relationships in the codebase.
 Find type implementations matching a pattern.
 
 ```bash
-indexer types <PATTERN> [OPTIONS]
+ctx types <PATTERN> [OPTIONS]
 
 Arguments:
   <PATTERN>            Pattern to match (e.g., "impl From", "impl Iterator")
@@ -902,10 +902,10 @@ Options:
 
 ```bash
 # Find all From implementations
-indexer types "impl From"
+ctx types "impl From"
 
 # Find Iterator implementations
-indexer types "impl Iterator"
+ctx types "impl Iterator"
 ```
 
 #### Hierarchy Command
@@ -913,7 +913,7 @@ indexer types "impl Iterator"
 Navigate type hierarchy (supertypes, subtypes).
 
 ```bash
-indexer hierarchy <NAME> [OPTIONS]
+ctx hierarchy <NAME> [OPTIONS]
 
 Arguments:
   <NAME>               Type name to analyze
@@ -931,7 +931,7 @@ Options:
 Find generic type instantiations.
 
 ```bash
-indexer generics <NAME> [OPTIONS]
+ctx generics <NAME> [OPTIONS]
 
 Arguments:
   <NAME>               Generic type (e.g., "Vec", "HashMap", "Option")
@@ -946,10 +946,10 @@ Options:
 
 ```bash
 # Find all Vec instantiations
-indexer generics Vec
+ctx generics Vec
 
 # Find HashMap usages
-indexer generics HashMap
+ctx generics HashMap
 ```
 
 ### Git Integration Commands
@@ -961,7 +961,7 @@ Analyze git history and changes.
 Analyze git diff and find affected code.
 
 ```bash
-indexer diff-analyze <RANGE> [OPTIONS]
+ctx diff-analyze <RANGE> [OPTIONS]
 
 Arguments:
   <RANGE>              Git range (e.g., HEAD~5..HEAD, main..feature)
@@ -976,13 +976,13 @@ Options:
 
 ```bash
 # Analyze last 5 commits
-indexer diff-analyze HEAD~5..HEAD
+ctx diff-analyze HEAD~5..HEAD
 
 # Compare branches
-indexer diff-analyze main..feature
+ctx diff-analyze main..feature
 
 # Quick file list only
-indexer diff-analyze HEAD~3..HEAD --files-only
+ctx diff-analyze HEAD~3..HEAD --files-only
 ```
 
 #### Blame Search Command
@@ -990,7 +990,7 @@ indexer diff-analyze HEAD~3..HEAD --files-only
 Search git blame for commits matching a query.
 
 ```bash
-indexer blame-search <QUERY> [OPTIONS]
+ctx blame-search <QUERY> [OPTIONS]
 
 Arguments:
   <QUERY>              Search query (matches commit message, author, or SHA)
@@ -1006,13 +1006,13 @@ Options:
 
 ```bash
 # Find commits mentioning "authentication"
-indexer blame-search "authentication"
+ctx blame-search "authentication"
 
 # Search by author
-indexer blame-search "john@example.com"
+ctx blame-search "john@example.com"
 
 # Search specific files
-indexer blame-search "bug fix" --files src/auth.rs,src/session.rs
+ctx blame-search "bug fix" --files src/auth.rs,src/session.rs
 ```
 
 #### Change Impact Command
@@ -1020,7 +1020,7 @@ indexer blame-search "bug fix" --files src/auth.rs,src/session.rs
 Analyze impact of changes to a file.
 
 ```bash
-indexer change-impact <FILE> [OPTIONS]
+ctx change-impact <FILE> [OPTIONS]
 
 Arguments:
   <FILE>               File path (relative to repository root)
@@ -1045,7 +1045,7 @@ Maintain context across multiple queries for complex debugging workflows.
 Create a new debugging session.
 
 ```bash
-indexer session create <PROBLEM> [OPTIONS]
+ctx session create <PROBLEM> [OPTIONS]
 
 Arguments:
   <PROBLEM>            Problem or question being investigated
@@ -1059,10 +1059,10 @@ Options:
 
 ```bash
 # Create a session for debugging
-indexer session create "Users getting 401 errors after login"
+ctx session create "Users getting 401 errors after login"
 
 # Create with custom ID and hypothesis
-indexer session create "Memory leak in worker pool" --id worker-debug --hypothesis "Connection objects not being released"
+ctx session create "Memory leak in worker pool" --id worker-debug --hypothesis "Connection objects not being released"
 ```
 
 #### Session List Command
@@ -1070,7 +1070,7 @@ indexer session create "Memory leak in worker pool" --id worker-debug --hypothes
 List all active sessions.
 
 ```bash
-indexer session list [OPTIONS]
+ctx session list [OPTIONS]
 
 Options:
       --json           Output as JSON
@@ -1081,7 +1081,7 @@ Options:
 Show details of a session.
 
 ```bash
-indexer session show <ID> [OPTIONS]
+ctx session show <ID> [OPTIONS]
 
 Arguments:
   <ID>                 Session ID
@@ -1102,7 +1102,7 @@ Options:
 Clear a session's context.
 
 ```bash
-indexer session clear <ID>
+ctx session clear <ID>
 
 Arguments:
   <ID>                 Session ID to clear
@@ -1113,7 +1113,7 @@ Arguments:
 Add an insight to a session.
 
 ```bash
-indexer session insight <ID> <INSIGHT>
+ctx session insight <ID> <INSIGHT>
 
 Arguments:
   <ID>                 Session ID
@@ -1123,7 +1123,7 @@ Arguments:
 **Example:**
 
 ```bash
-indexer session insight auth-debug "The JWT token is being validated but the user lookup fails silently"
+ctx session insight auth-debug "The JWT token is being validated but the user lookup fails silently"
 ```
 
 #### Using Sessions with Ask and Debug
@@ -1132,22 +1132,22 @@ Pass a session ID to maintain context:
 
 ```bash
 # First, create a session
-indexer session create "Authentication failures" --id auth-debug
+ctx session create "Authentication failures" --id auth-debug
 
 # Ask questions with session context
-indexer ask "How does the login flow work?" --session auth-debug
-indexer ask "Where is the JWT token validated?" --session auth-debug
+ctx ask "How does the login flow work?" --session auth-debug
+ctx ask "Where is the JWT token validated?" --session auth-debug
 
 # Debug with session context
-indexer debug "401 Unauthorized after successful login" --session auth-debug
+ctx debug "401 Unauthorized after successful login" --session auth-debug
 
 # Review what you've learned
-indexer session show auth-debug
+ctx session show auth-debug
 ```
 
 ## Configuration
 
-Create an `indexer.toml` file or run `make config`:
+Create an `ctx.toml` file or run `make config`:
 
 ```toml
 [indexing]
@@ -1177,7 +1177,7 @@ vector_size = 1536
 
 [qdrant]
 url = "http://localhost:6334"
-collection_prefix = "indexer"
+collection_prefix = "ctx"
 
 [mcp]
 transport = "stdio"
@@ -1217,7 +1217,7 @@ metadata_keywords = false # LLM-generated keywords (requires LLM at index time)
 enabled = true                            # Enable PDF text extraction
 capture_images = false                    # Capture page images (requires pdf-images feature)
 image_dpi = 150                           # DPI for rendered page images
-image_dir = "~/.indexer/pdf_images"       # Directory to store captured images
+image_dir = "~/.ctx/pdf_images"       # Directory to store captured images
 
 # Web search configuration (requires SearXNG and Crawl4AI)
 [web]
@@ -1242,7 +1242,7 @@ chunk_size = 3000                         # Larger chunks for documentation (vs 
 chunk_overlap = 500                       # Overlap between chunks
 max_pages = 500                           # Maximum pages to crawl for URL mode
 file_patterns = ["*.md", "*.mdx", "*.txt", "*.rst", "*.html"]  # File patterns for local discovery
-collection_prefix = "indexer_docs"        # Collection prefix for documentation indexes
+collection_prefix = "ctx_docs"        # Collection prefix for documentation indexes
 # include_paths = ["/docs/", "/api/", "/guide/"]  # URL path patterns to include
 # exclude_paths = ["/blog/", "/changelog/"]        # URL path patterns to exclude
 
@@ -1258,7 +1258,7 @@ collection_suffix = "symbols"             # Suffix for symbol collection names
 enabled = true                            # Enable session memory feature
 ttl_minutes = 60                          # Session expiration time (minutes of inactivity)
 max_history = 100                         # Maximum search history entries per session
-# persistence_dir = "~/.indexer/sessions" # Directory for CLI session persistence (optional)
+# persistence_dir = "~/.ctx/sessions" # Directory for CLI session persistence (optional)
 ```
 
 ### Web Search Troubleshooting
@@ -1283,7 +1283,7 @@ docker compose logs crawl4ai --tail=50
 Common issues:
 - **"No chromium binary found"**: Container may need to restart to complete browser installation
 - **Timeout errors**: Increase `crawl_timeout_secs` in config or check network connectivity
-- **Rate limiting**: Some sites block headless browsers; the indexer will fall back to search snippets
+- **Rate limiting**: Some sites block headless browsers; the ctx will fall back to search snippets
 
 **3. Check SearXNG is working:**
 ```bash
@@ -1293,7 +1293,7 @@ curl "http://localhost:8080/search?q=test&format=json"
 
 **4. Enable verbose logging:**
 ```bash
-RUST_LOG=debug indexer web-search "test query"
+RUST_LOG=debug ctx web-search "test query"
 ```
 
 **5. Common error messages:**
@@ -1312,7 +1312,7 @@ The web client automatically retries transient failures (network errors, timeout
 
 ### Embedding Providers
 
-The indexer supports multiple embedding providers:
+The ctx supports multiple embedding providers:
 
 | Provider | API Required | Example Model | Vector Size |
 |----------|--------------|---------------|-------------|
@@ -1371,22 +1371,22 @@ web_research = true
 
 Configuration is loaded from (in order of priority):
 1. Path specified via `-c/--config`
-2. `~/.indexer.toml` (global config - recommended)
-3. `indexer.toml` in current directory
-4. `.indexer.toml` in current directory
-5. `~/.config/indexer/config.toml` (legacy XDG path)
+2. `~/.ctx.toml` (global config - recommended)
+3. `ctx.toml` in current directory
+4. `.ctx.toml` in current directory
+5. `~/.config/ctx/config.toml` (legacy XDG path)
 
-The `indexer init` command saves to `~/.indexer.toml` by default, making the configuration available to all projects.
+The `ctx init` command saves to `~/.ctx.toml` by default, making the configuration available to all projects.
 
 ```bash
 # Initialize global config (interactive prompts)
-indexer init
+ctx init
 
 # Initialize with specific output path
-indexer init --output ./indexer.toml
+ctx init --output ./ctx.toml
 
 # Quiet mode with CLI flags
-indexer init --quiet --embedding-api-base http://localhost:11434/v1 --embedding-model nomic-embed-text
+ctx init --quiet --embedding-api-base http://localhost:11434/v1 --embedding-model nomic-embed-text
 ```
 
 ## Docker
@@ -1421,7 +1421,7 @@ For local embeddings without OpenAI:
 docker compose up -d ollama
 
 # Pull embedding model
-docker exec -it indexer-ollama ollama pull nomic-embed-text
+docker exec -it ctx-ollama ollama pull nomic-embed-text
 ```
 
 ## MCP Tools
@@ -1901,8 +1901,8 @@ Add to your Claude Desktop configuration (`claude_desktop_config.json`):
 ```json
 {
   "mcpServers": {
-    "indexer": {
-      "command": "indexer",
+    "ctx": {
+      "command": "ctx",
       "args": ["serve", "--stdio", "--index", "my-project"]
     }
   }
@@ -1911,7 +1911,7 @@ Add to your Claude Desktop configuration (`claude_desktop_config.json`):
 
 ### Cursor
 
-Configure in Cursor MCP settings to use the indexer binary with stdio transport.
+Configure in Cursor MCP settings to use the ctx binary with stdio transport.
 
 ## Makefile Targets
 
@@ -2021,6 +2021,93 @@ The symbol index provides structural code understanding beyond text similarity:
 3. **Type Hierarchy in Payload**: Type relationships (`implements`, `implemented_by`, `extends`, `extended_by`) stored alongside symbols for consistent query patterns.
 
 4. **Session Memory**: In-memory session state with optional file persistence tracks search history, discovered symbols, and debugging context across tool calls.
+
+## Migration from indexer
+
+If you're upgrading from the previous `indexer` binary to `ctx`:
+
+### Binary Name Change
+
+The binary has been renamed from `indexer` to `ctx` for brevity and clarity. Update your commands:
+
+```bash
+# Old
+indexer search "query"
+
+# New
+ctx search "query"
+```
+
+### Configuration Files
+
+Configuration files have been renamed:
+
+- `~/.indexer.toml` → `~/.ctx.toml`
+- `indexer.toml` → `ctx.toml`
+- `~/.config/indexer/config.toml` → `~/.config/ctx/config.toml`
+
+The `ctx` binary will not automatically read old config files. You'll need to either:
+1. Rename your config file: `mv ~/.indexer.toml ~/.ctx.toml`
+2. Or recreate it: `ctx init`
+
+### Data Directories
+
+Data directories have been renamed:
+
+- `~/.indexer/pdf_images` → `~/.ctx/pdf_images`
+- `~/.indexer/sessions` → `~/.ctx/sessions`
+
+If you want to preserve existing PDF images or sessions, rename the directories:
+
+```bash
+mv ~/.indexer ~/.ctx
+```
+
+### Collection Prefixes
+
+The default Qdrant collection prefix has changed from `indexer` to `ctx`. Existing collections will not be automatically migrated. You have two options:
+
+**Option 1: Re-index (Recommended)**
+```bash
+ctx index /path/to/project
+```
+
+**Option 2: Update config to use old prefix**
+```toml
+# ctx.toml
+[qdrant]
+collection_prefix = "indexer"  # Keep using old collections
+```
+
+### Environment Variables
+
+Environment variables have been renamed:
+
+- `INDEXER_EMBEDDING_API_BASE` → `CTX_EMBEDDING_API_BASE`
+- `INDEXER_EMBEDDING_MODEL` → `CTX_EMBEDDING_MODEL`
+- `INDEXER_EMBEDDING_API_KEY` → `CTX_EMBEDDING_API_KEY`
+- `INDEXER_QDRANT_URL` → `CTX_QDRANT_URL`
+- `INDEXER_QDRANT_COLLECTION_PREFIX` → `CTX_QDRANT_COLLECTION_PREFIX`
+- `INDEXER_CHAT_API_BASE` → `CTX_CHAT_API_BASE`
+- `INDEXER_CHAT_MODEL` → `CTX_CHAT_MODEL`
+- `INDEXER_CHAT_API_KEY` → `CTX_CHAT_API_KEY`
+
+Update your shell profile or CI/CD configuration accordingly.
+
+### MCP Integration
+
+Update your Claude Desktop or Cursor configuration:
+
+```json
+{
+  "mcpServers": {
+    "ctx": {
+      "command": "ctx",
+      "args": ["serve", "--stdio", "--index", "my-project"]
+    }
+  }
+}
+```
 
 ## License
 

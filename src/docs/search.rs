@@ -16,7 +16,7 @@ use swiftide::integrations::openai::OpenAI;
 use swiftide::traits::EmbeddingModel;
 
 use crate::config::{Config, EmbeddingProvider};
-use crate::search::rerank::{RerankService, RerankRequest};
+use crate::search::rerank::{RerankRequest, RerankService};
 
 /// Search result from documentation with header hierarchy context
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -251,7 +251,8 @@ impl DocsSearchEngine {
 
         // Apply reranking if enabled
         if self.should_rerank() {
-            self.apply_reranking(query, all_results, limit_per_collection * collections.len()).await
+            self.apply_reranking(query, all_results, limit_per_collection * collections.len())
+                .await
         } else {
             Ok(all_results)
         }
@@ -292,7 +293,10 @@ impl DocsSearchEngine {
             Ok(_) => {
                 // Get approximate count via collection info
                 let info = self.qdrant.collection_info(&full_name).await?;
-                Ok(info.result.map(|r| r.points_count.unwrap_or(0)).unwrap_or(0))
+                Ok(info
+                    .result
+                    .map(|r| r.points_count.unwrap_or(0))
+                    .unwrap_or(0))
             }
             Err(_) => Ok(0),
         }
@@ -302,7 +306,11 @@ impl DocsSearchEngine {
     fn should_rerank(&self) -> bool {
         self.config.query.rerank.docs_search
             && self.rerank_service.is_some()
-            && self.rerank_service.as_ref().map(|s| s.is_enabled()).unwrap_or(false)
+            && self
+                .rerank_service
+                .as_ref()
+                .map(|s| s.is_enabled())
+                .unwrap_or(false)
     }
 
     /// Apply reranking to documentation search results
@@ -322,10 +330,7 @@ impl DocsSearchEngine {
         }
 
         // Extract document texts from results
-        let documents: Vec<String> = results
-            .iter()
-            .map(|r| r.content.clone())
-            .collect();
+        let documents: Vec<String> = results.iter().map(|r| r.content.clone()).collect();
 
         // Call rerank service
         let rerank_request = RerankRequest {
@@ -348,7 +353,10 @@ impl DocsSearchEngine {
                 Ok(reranked_results)
             }
             Err(e) => {
-                tracing::warn!("Documentation reranking failed, returning original results: {}", e);
+                tracing::warn!(
+                    "Documentation reranking failed, returning original results: {}",
+                    e
+                );
                 Ok(results.into_iter().take(limit).collect())
             }
         }

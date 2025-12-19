@@ -162,7 +162,10 @@ impl ReasoningPipeline {
             .unwrap_or_default();
 
         if content.trim().is_empty() {
-            tracing::warn!("HyDE generation returned empty content for query: {}", query);
+            tracing::warn!(
+                "HyDE generation returned empty content for query: {}",
+                query
+            );
         }
 
         Ok(content)
@@ -228,7 +231,12 @@ impl ReasoningPipeline {
     }
 
     /// Transform a query using configured strategies
-    pub async fn transform_query(&self, query: &str, use_hyde: bool, use_subquestions: bool) -> Result<TransformedQuery> {
+    pub async fn transform_query(
+        &self,
+        query: &str,
+        use_hyde: bool,
+        use_subquestions: bool,
+    ) -> Result<TransformedQuery> {
         let mut queries = vec![query.to_string()];
         let mut sub_questions = Vec::new();
         let mut hypothetical_doc = None;
@@ -237,7 +245,12 @@ impl ReasoningPipeline {
         if use_subquestions {
             sub_questions = self.generate_subquestions(query).await?;
             // Only add non-empty sub-questions
-            queries.extend(sub_questions.iter().filter(|q| !q.trim().is_empty()).cloned());
+            queries.extend(
+                sub_questions
+                    .iter()
+                    .filter(|q| !q.trim().is_empty())
+                    .cloned(),
+            );
         }
 
         // Generate hypothetical document if HyDE is enabled
@@ -263,7 +276,8 @@ impl ReasoningPipeline {
 
     /// Generate an answer from retrieved context
     pub async fn generate_answer(&self, query: &str, context: &[SearchResult]) -> Result<String> {
-        self.generate_answer_with_session(query, context, None).await
+        self.generate_answer_with_session(query, context, None)
+            .await
     }
 
     /// Generate an answer from retrieved context with optional session context
@@ -471,7 +485,9 @@ impl ReasoningPipeline {
         session_context: Option<&str>,
     ) -> Result<ReasoningAnswer> {
         // Transform the query
-        let transformed = self.transform_query(query, use_hyde, use_subquestions).await?;
+        let transformed = self
+            .transform_query(query, use_hyde, use_subquestions)
+            .await?;
 
         // Search with all queries and merge results
         let mut all_results: Vec<SearchResult> = Vec::new();
@@ -492,7 +508,11 @@ impl ReasoningPipeline {
         }
 
         // Sort by score and take top results
-        all_results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        all_results.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         all_results.truncate(self.reasoning_config.max_context_chunks);
 
         // Generate answer with session context
@@ -533,7 +553,9 @@ impl ReasoningPipeline {
         writer: &mut dyn Write,
     ) -> Result<ReasoningAnswer> {
         // Transform the query
-        let transformed = self.transform_query(query, use_hyde, use_subquestions).await?;
+        let transformed = self
+            .transform_query(query, use_hyde, use_subquestions)
+            .await?;
 
         // Search with all queries and merge results
         let mut all_results: Vec<SearchResult> = Vec::new();
@@ -554,7 +576,11 @@ impl ReasoningPipeline {
         }
 
         // Sort by score and take top results
-        all_results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        all_results.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         all_results.truncate(self.reasoning_config.max_context_chunks);
 
         // Generate answer with streaming
@@ -579,4 +605,3 @@ mod tests {
         // Test would require mock setup
     }
 }
-

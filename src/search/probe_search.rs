@@ -27,7 +27,7 @@ pub struct ProbeSearchResult {
 #[derive(Debug, Clone, Deserialize)]
 struct ProbeQueryResult {
     pub file: String,
-    pub lines: Vec<usize>,  // [start_line, end_line]
+    pub lines: Vec<usize>, // [start_line, end_line]
     pub content: String,
 }
 
@@ -189,23 +189,27 @@ impl ProbeSearch {
             serde_json::from_str(&stdout).context("Failed to parse probe query results")?;
 
         // Convert internal format to public API format
-        let results = response.results.into_iter().map(|r| {
-            let lines_str = if r.lines.len() >= 2 {
-                format!("{}-{}", r.lines[0], r.lines[1])
-            } else if r.lines.len() == 1 {
-                r.lines[0].to_string()
-            } else {
-                "0".to_string()
-            };
+        let results = response
+            .results
+            .into_iter()
+            .map(|r| {
+                let lines_str = if r.lines.len() >= 2 {
+                    format!("{}-{}", r.lines[0], r.lines[1])
+                } else if r.lines.len() == 1 {
+                    r.lines[0].to_string()
+                } else {
+                    "0".to_string()
+                };
 
-            ProbeAstMatch {
-                file: r.file,
-                lines: lines_str,
-                pattern: pattern.to_string(),
-                code: r.content,
-                captures: vec![],  // Probe doesn't currently return captures in JSON
-            }
-        }).collect();
+                ProbeAstMatch {
+                    file: r.file,
+                    lines: lines_str,
+                    pattern: pattern.to_string(),
+                    code: r.content,
+                    captures: vec![], // Probe doesn't currently return captures in JSON
+                }
+            })
+            .collect();
 
         Ok(results)
     }
@@ -385,9 +389,18 @@ mod tests {
 
     #[test]
     fn test_detect_language() {
-        assert_eq!(detect_language_from_path("src/main.rs"), Some("rust".to_string()));
-        assert_eq!(detect_language_from_path("app.py"), Some("python".to_string()));
-        assert_eq!(detect_language_from_path("index.ts"), Some("typescript".to_string()));
+        assert_eq!(
+            detect_language_from_path("src/main.rs"),
+            Some("rust".to_string())
+        );
+        assert_eq!(
+            detect_language_from_path("app.py"),
+            Some("python".to_string())
+        );
+        assert_eq!(
+            detect_language_from_path("index.ts"),
+            Some("typescript".to_string())
+        );
         assert_eq!(detect_language_from_path("unknown.xyz"), None);
     }
 

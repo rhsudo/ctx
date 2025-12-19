@@ -39,4 +39,3 @@ pub mod mcp;
 pub mod search;
 pub mod symbols;
 pub mod web;
-

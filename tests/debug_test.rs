@@ -26,8 +26,12 @@ fn test_debug_help_shows_flags() {
         .stdout(predicate::str::contains("--stdin"))
         .stdout(predicate::str::contains("--index"))
         .stdout(predicate::str::contains("--json"))
-        .stdout(predicate::str::contains("Read error/stack trace from a file"))
-        .stdout(predicate::str::contains("Read error/stack trace from stdin"));
+        .stdout(predicate::str::contains(
+            "Read error/stack trace from a file",
+        ))
+        .stdout(predicate::str::contains(
+            "Read error/stack trace from stdin",
+        ));
 }
 
 /// Test that debug fails without chat configuration
@@ -41,9 +45,9 @@ fn test_debug_fails_without_chat_config() {
     let mut cmd = cargo_bin_cmd!("ctx");
     cmd.current_dir(dir.path())
         .env_remove("OPENAI_API_KEY")
-        .env_remove("INDEXER_CHAT_API_BASE")
-        .env_remove("INDEXER_CHAT_MODEL")
-        .env_remove("INDEXER_CHAT_API_KEY")
+        .env_remove("CTX_CHAT_API_BASE")
+        .env_remove("CTX_CHAT_MODEL")
+        .env_remove("CTX_CHAT_API_KEY")
         .arg("--config")
         .arg(&config_path)
         .arg("debug")
@@ -67,4 +71,3 @@ fn test_debug_requires_input() {
             .or(predicate::str::contains("DESCRIPTION")),
     );
 }
-

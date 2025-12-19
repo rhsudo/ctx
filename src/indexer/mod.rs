@@ -9,7 +9,7 @@ mod watcher;
 
 pub use content_type::{ContentType, ContentTypeClassifier};
 pub use discovery::FileDiscovery;
-pub use pdf::{PdfExtractor, PdfExtractionConfig, PdfPageChunk};
+pub use pdf::{PdfExtractionConfig, PdfExtractor, PdfPageChunk};
 pub use pipeline::IndexingPipeline;
 pub use swiftide_pipeline::SwiftidePipeline;
 pub use symbol_storage::{SymbolCollector, SymbolStorageTransformer};

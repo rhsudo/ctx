@@ -42,7 +42,8 @@ impl GitRepo {
     pub fn blame_file(&self, file: &str) -> Result<BlameInfo> {
         let mut opts = BlameOptions::new();
 
-        let blame = self.inner()
+        let blame = self
+            .inner()
             .blame_file(std::path::Path::new(file), Some(&mut opts))
             .with_context(|| format!("Failed to get blame for file: {}", file))?;
 
@@ -55,7 +56,8 @@ impl GitRepo {
 
             // Get commit message
             let message = if let Ok(commit) = self.inner().find_commit(commit_id) {
-                commit.message()
+                commit
+                    .message()
                     .unwrap_or("")
                     .lines()
                     .next()
@@ -98,7 +100,11 @@ impl GitRepo {
 
         // Handle remaining entry
         if let Some(entry) = current_entry {
-            if entries.last().map(|e| e.start_line != entry.start_line).unwrap_or(true) {
+            if entries
+                .last()
+                .map(|e| e.start_line != entry.start_line)
+                .unwrap_or(true)
+            {
                 entries.push(entry);
             }
         }
@@ -113,7 +119,8 @@ impl GitRepo {
     pub fn blame_line(&self, file: &str, line: u32) -> Result<BlameEntry> {
         let blame_info = self.blame_file(file)?;
 
-        blame_info.entries
+        blame_info
+            .entries
             .into_iter()
             .find(|e| e.start_line <= line && line <= e.end_line)
             .with_context(|| format!("No blame info found for {}:{}", file, line))
@@ -124,7 +131,8 @@ impl GitRepo {
         let blame_info = self.blame_file(file)?;
         let query_lower = query.to_lowercase();
 
-        let matches: Vec<BlameEntry> = blame_info.entries
+        let matches: Vec<BlameEntry> = blame_info
+            .entries
             .into_iter()
             .filter(|e| {
                 e.message.to_lowercase().contains(&query_lower)
@@ -137,7 +145,11 @@ impl GitRepo {
     }
 
     /// Search blame across multiple files for commits matching a query
-    pub fn blame_search_files(&self, files: &[String], query: &str) -> Result<Vec<(String, BlameEntry)>> {
+    pub fn blame_search_files(
+        &self,
+        files: &[String],
+        query: &str,
+    ) -> Result<Vec<(String, BlameEntry)>> {
         let mut results = Vec::new();
 
         for file in files {

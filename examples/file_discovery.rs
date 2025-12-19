@@ -173,4 +173,3 @@ fn main() -> anyhow::Result<()> {
     println!("\n=== Example complete ===");
     Ok(())
 }
-

@@ -25,8 +25,8 @@ fn test_mdbook_chapter_new() {
 
 #[test]
 fn test_mdbook_chapter_with_content() {
-    let chapter = ctx::docgen::Chapter::new("Test", "test.md")
-        .with_content("# Test\n\nContent here.");
+    let chapter =
+        ctx::docgen::Chapter::new("Test", "test.md").with_content("# Test\n\nContent here.");
     assert_eq!(chapter.content, "# Test\n\nContent here.");
 }
 
@@ -96,7 +96,11 @@ fn test_mdbook_project_add_chapter() {
             .expect("Failed to create scaffold");
 
         project
-            .add_chapter("Getting Started", "getting-started.md", "# Getting Started\n\nContent.")
+            .add_chapter(
+                "Getting Started",
+                "getting-started.md",
+                "# Getting Started\n\nContent.",
+            )
             .await
             .expect("Failed to add chapter");
 
@@ -187,9 +191,7 @@ fn test_mdbook_project_exists() {
 
         assert!(!project.exists(), "Project should not exist initially");
 
-        let mut project = ctx::docgen::MdbookProject::new(&docs_path)
-            .await
-            .unwrap();
+        let mut project = ctx::docgen::MdbookProject::new(&docs_path).await.unwrap();
         project.create_scaffold("Test", &[]).await.unwrap();
 
         assert!(project.exists(), "Project should exist after scaffold");
@@ -339,8 +341,8 @@ fn test_change_summary_with_files() {
 fn test_git_review_create_preview_branch() {
     let (dir, _repo) = setup_test_git_repo();
 
-    let review = ctx::docgen::GitReview::new(dir.path(), "docs")
-        .expect("Failed to create GitReview");
+    let review =
+        ctx::docgen::GitReview::new(dir.path(), "docs").expect("Failed to create GitReview");
 
     review
         .create_preview_branch()
@@ -365,8 +367,8 @@ fn test_git_review_commit_changes() {
     fs::create_dir_all(&docs_path).unwrap();
     fs::write(docs_path.join("test.md"), "# Test\n\nContent").unwrap();
 
-    let review = ctx::docgen::GitReview::new(dir.path(), "docs")
-        .expect("Failed to create GitReview");
+    let review =
+        ctx::docgen::GitReview::new(dir.path(), "docs").expect("Failed to create GitReview");
 
     review.create_preview_branch().unwrap();
 
@@ -389,8 +391,8 @@ fn test_git_review_reject_flow() {
     fs::create_dir_all(&docs_path).unwrap();
     fs::write(docs_path.join("test.md"), "# Test").unwrap();
 
-    let review = ctx::docgen::GitReview::new(dir.path(), "docs")
-        .expect("Failed to create GitReview");
+    let review =
+        ctx::docgen::GitReview::new(dir.path(), "docs").expect("Failed to create GitReview");
 
     let original_branch = review.original_branch_name().to_string();
 
@@ -418,10 +420,14 @@ fn test_git_review_approve_flow() {
     // Create docs
     let docs_path = dir.path().join("docs");
     fs::create_dir_all(&docs_path).unwrap();
-    fs::write(docs_path.join("overview.md"), "# Overview\n\nProject overview.").unwrap();
+    fs::write(
+        docs_path.join("overview.md"),
+        "# Overview\n\nProject overview.",
+    )
+    .unwrap();
 
-    let review = ctx::docgen::GitReview::new(dir.path(), "docs")
-        .expect("Failed to create GitReview");
+    let review =
+        ctx::docgen::GitReview::new(dir.path(), "docs").expect("Failed to create GitReview");
 
     let original_branch = review.original_branch_name().to_string();
 

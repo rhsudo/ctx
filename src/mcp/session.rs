@@ -116,10 +116,7 @@ pub enum SessionAction {
     },
 
     /// Mark a search as useful or not
-    MarkSearchUsefulness {
-        query: String,
-        was_useful: bool,
-    },
+    MarkSearchUsefulness { query: String, was_useful: bool },
 
     /// Add discovered symbols
     AddSymbols(Vec<String>),
@@ -274,13 +271,7 @@ impl Session {
             .cloned()
             .collect();
 
-        let recent_failures: Vec<_> = self
-            .failed_attempts
-            .iter()
-            .rev()
-            .take(5)
-            .cloned()
-            .collect();
+        let recent_failures: Vec<_> = self.failed_attempts.iter().rev().take(5).cloned().collect();
 
         let recent_approaches: Vec<_> = self
             .tried_approaches
@@ -351,11 +342,18 @@ impl Session {
                 .iter()
                 .rev()
                 .take(5)
-                .map(|f| format!("- **{}**: {} (Alternatives: {})",
-                    f.description,
-                    f.reason,
-                    if f.alternatives.is_empty() { "none suggested".to_string() } else { f.alternatives.join(", ") }
-                ))
+                .map(|f| {
+                    format!(
+                        "- **{}**: {} (Alternatives: {})",
+                        f.description,
+                        f.reason,
+                        if f.alternatives.is_empty() {
+                            "none suggested".to_string()
+                        } else {
+                            f.alternatives.join(", ")
+                        }
+                    )
+                })
                 .collect();
             parts.push(format!(
                 "## Failed Approaches (Avoid Repeating)\n{}",
@@ -480,7 +478,13 @@ impl SessionManager {
             // Sanitize session_id for filesystem (replace non-alphanumeric with _)
             let safe_id: String = session_id
                 .chars()
-                .map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' })
+                .map(|c| {
+                    if c.is_alphanumeric() || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
                 .collect();
             dir.join(format!("{}.json", safe_id))
         })
@@ -798,8 +802,14 @@ mod tests {
         {
             let manager = SessionManager::with_persistence(60, 10, &persistence_path);
             let session = manager.get_or_create("test-persist");
-            manager.update(&session.id, SessionAction::SetProblem("Test problem".to_string()));
-            manager.update(&session.id, SessionAction::AddSymbols(vec!["test_fn".to_string()]));
+            manager.update(
+                &session.id,
+                SessionAction::SetProblem("Test problem".to_string()),
+            );
+            manager.update(
+                &session.id,
+                SessionAction::AddSymbols(vec!["test_fn".to_string()]),
+            );
         }
 
         // Create a new session manager and verify data is loaded

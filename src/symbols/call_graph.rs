@@ -88,16 +88,20 @@ impl CallExtractor {
     }
 
     /// Extract function calls from a code chunk
-    pub fn extract_calls(&self, content: &str, file_path: &Path, start_line_offset: u32) -> Vec<CallSite> {
-        let extension = file_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("");
+    pub fn extract_calls(
+        &self,
+        content: &str,
+        file_path: &Path,
+        start_line_offset: u32,
+    ) -> Vec<CallSite> {
+        let extension = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
         match extension {
             "rs" => self.extract_rust_calls(content, file_path, start_line_offset),
             "py" => self.extract_python_calls(content, file_path, start_line_offset),
-            "ts" | "tsx" | "js" | "jsx" => self.extract_typescript_calls(content, file_path, start_line_offset),
+            "ts" | "tsx" | "js" | "jsx" => {
+                self.extract_typescript_calls(content, file_path, start_line_offset)
+            }
             "go" => self.extract_go_calls(content, file_path, start_line_offset),
             "java" => self.extract_java_calls(content, file_path, start_line_offset),
             _ => vec![],
@@ -176,7 +180,12 @@ impl CallExtractor {
         calls.into_iter().collect()
     }
 
-    fn extract_typescript_calls(&self, content: &str, file_path: &Path, offset: u32) -> Vec<CallSite> {
+    fn extract_typescript_calls(
+        &self,
+        content: &str,
+        file_path: &Path,
+        offset: u32,
+    ) -> Vec<CallSite> {
         let mut calls = HashSet::new();
         let file_path_str = file_path.to_string_lossy().to_string();
 
@@ -266,7 +275,10 @@ impl CallExtractor {
                 || trimmed.starts_with("package ")
             {
                 // Check if it's a method call vs definition
-                if !trimmed.contains("(") || trimmed.ends_with('{') || trimmed.ends_with(';') && trimmed.contains(" void ") {
+                if !trimmed.contains("(")
+                    || trimmed.ends_with('{')
+                    || trimmed.ends_with(';') && trimmed.contains(" void ")
+                {
                     continue;
                 }
             }
@@ -324,7 +336,10 @@ impl CallExtractor {
             } else if c == '(' && !current_token.is_empty() {
                 // Found a call
                 let call_name = self.extract_call_name(&current_token);
-                if !call_name.is_empty() && !self.is_keyword(&call_name) && !self.is_builtin(&call_name) {
+                if !call_name.is_empty()
+                    && !self.is_keyword(&call_name)
+                    && !self.is_builtin(&call_name)
+                {
                     calls.push(call_name);
                 }
                 current_token.clear();
@@ -350,19 +365,89 @@ impl CallExtractor {
     fn is_keyword(&self, name: &str) -> bool {
         matches!(
             name,
-            "if" | "else" | "while" | "for" | "match" | "loop" | "return"
-                | "break" | "continue" | "let" | "const" | "var" | "mut"
-                | "pub" | "fn" | "struct" | "enum" | "trait" | "impl" | "mod"
-                | "use" | "as" | "where" | "async" | "await" | "move" | "ref"
-                | "self" | "Self" | "super" | "crate" | "dyn" | "type"
-                | "def" | "class" | "import" | "from" | "try" | "except" | "finally"
-                | "with" | "raise" | "pass" | "lambda" | "yield" | "global" | "nonlocal"
-                | "function" | "interface" | "extends" | "implements" | "new" | "this"
-                | "typeof" | "instanceof" | "delete" | "in" | "of" | "export" | "default"
-                | "switch" | "case" | "throw" | "catch" | "void" | "null"
-                | "true" | "false" | "True" | "False" | "None" | "nil"
-                | "package" | "go" | "defer" | "chan" | "select" | "fallthrough"
-                | "static" | "final" | "abstract" | "synchronized" | "native" | "volatile"
+            "if" | "else"
+                | "while"
+                | "for"
+                | "match"
+                | "loop"
+                | "return"
+                | "break"
+                | "continue"
+                | "let"
+                | "const"
+                | "var"
+                | "mut"
+                | "pub"
+                | "fn"
+                | "struct"
+                | "enum"
+                | "trait"
+                | "impl"
+                | "mod"
+                | "use"
+                | "as"
+                | "where"
+                | "async"
+                | "await"
+                | "move"
+                | "ref"
+                | "self"
+                | "Self"
+                | "super"
+                | "crate"
+                | "dyn"
+                | "type"
+                | "def"
+                | "class"
+                | "import"
+                | "from"
+                | "try"
+                | "except"
+                | "finally"
+                | "with"
+                | "raise"
+                | "pass"
+                | "lambda"
+                | "yield"
+                | "global"
+                | "nonlocal"
+                | "function"
+                | "interface"
+                | "extends"
+                | "implements"
+                | "new"
+                | "this"
+                | "typeof"
+                | "instanceof"
+                | "delete"
+                | "in"
+                | "of"
+                | "export"
+                | "default"
+                | "switch"
+                | "case"
+                | "throw"
+                | "catch"
+                | "void"
+                | "null"
+                | "true"
+                | "false"
+                | "True"
+                | "False"
+                | "None"
+                | "nil"
+                | "package"
+                | "go"
+                | "defer"
+                | "chan"
+                | "select"
+                | "fallthrough"
+                | "static"
+                | "final"
+                | "abstract"
+                | "synchronized"
+                | "native"
+                | "volatile"
         )
     }
 
@@ -370,15 +455,65 @@ impl CallExtractor {
     fn is_builtin(&self, name: &str) -> bool {
         matches!(
             name,
-            "println" | "print" | "format" | "panic" | "assert" | "debug_assert"
-                | "vec" | "String" | "Box" | "Arc" | "Rc" | "Option" | "Result" | "Some" | "None" | "Ok" | "Err"
-                | "len" | "is_empty" | "push" | "pop" | "get" | "set" | "insert" | "remove"
-                | "iter" | "map" | "filter" | "collect" | "fold" | "reduce"
-                | "clone" | "to_string" | "to_owned" | "into" | "from"
-                | "unwrap" | "expect" | "ok" | "err" | "is_ok" | "is_err" | "is_some" | "is_none"
-                | "range" | "enumerate" | "zip" | "chain"
-                | "parseInt" | "parseFloat" | "toString" | "valueOf" | "JSON"
-                | "console" | "log" | "warn" | "error" | "info" | "debug"
+            "println"
+                | "print"
+                | "format"
+                | "panic"
+                | "assert"
+                | "debug_assert"
+                | "vec"
+                | "String"
+                | "Box"
+                | "Arc"
+                | "Rc"
+                | "Option"
+                | "Result"
+                | "Some"
+                | "None"
+                | "Ok"
+                | "Err"
+                | "len"
+                | "is_empty"
+                | "push"
+                | "pop"
+                | "get"
+                | "set"
+                | "insert"
+                | "remove"
+                | "iter"
+                | "map"
+                | "filter"
+                | "collect"
+                | "fold"
+                | "reduce"
+                | "clone"
+                | "to_string"
+                | "to_owned"
+                | "into"
+                | "from"
+                | "unwrap"
+                | "expect"
+                | "ok"
+                | "err"
+                | "is_ok"
+                | "is_err"
+                | "is_some"
+                | "is_none"
+                | "range"
+                | "enumerate"
+                | "zip"
+                | "chain"
+                | "parseInt"
+                | "parseFloat"
+                | "toString"
+                | "valueOf"
+                | "JSON"
+                | "console"
+                | "log"
+                | "warn"
+                | "error"
+                | "info"
+                | "debug"
         )
     }
 }

@@ -246,10 +246,16 @@ fn test_docs_config_defaults() {
     let config = ctx::config::DocsConfig::default();
 
     // Default chunk size should be larger than code chunks
-    assert!(config.chunk_size >= 2000, "Docs should have larger chunks than code");
+    assert!(
+        config.chunk_size >= 2000,
+        "Docs should have larger chunks than code"
+    );
     assert!(config.chunk_overlap > 0, "Should have some overlap");
     assert!(config.max_pages > 0, "Should have max pages limit");
-    assert!(!config.file_patterns.is_empty(), "Should have default file patterns");
+    assert!(
+        !config.file_patterns.is_empty(),
+        "Should have default file patterns"
+    );
 }
 
 #[test]
@@ -287,7 +293,9 @@ fn test_local_docs_discovery() {
     config.file_patterns = vec!["*.md".to_string()];
 
     let discovery = ctx::indexer::FileDiscovery::new(config);
-    let files = discovery.discover(temp_dir.path()).expect("Discovery failed");
+    let files = discovery
+        .discover(temp_dir.path())
+        .expect("Discovery failed");
 
     // Should find all .md files including in subdirectories
     assert!(files.len() >= 3, "Should find at least 3 markdown files");
@@ -358,7 +366,10 @@ fn test_local_docs_indexing() {
             .await
             .expect("Search failed");
 
-        assert!(!results.is_empty(), "Should find results for 'installation'");
+        assert!(
+            !results.is_empty(),
+            "Should find results for 'installation'"
+        );
 
         // Verify results have header hierarchy
         for result in &results {
@@ -401,9 +412,7 @@ fn test_url_docs_indexing() {
         assert!(!ctx::docs::DocsCrawler::is_url("/path/to/docs"));
 
         // Discover from a known documentation URL (small site for testing)
-        let discovery = crawler
-            .discover("https://docs.rs")
-            .await;
+        let discovery = crawler.discover("https://docs.rs").await;
 
         match discovery {
             Ok(result) => {
@@ -459,7 +468,10 @@ fn test_docs_search_result_serialization() {
 
     let json_value = serde_json::to_value(&result).expect("Failed to serialize");
 
-    assert_eq!(json_value["source"], "https://docs.example.com/getting-started");
+    assert_eq!(
+        json_value["source"],
+        "https://docs.example.com/getting-started"
+    );
     assert_eq!(json_value["title"], "Getting Started");
     assert_eq!(json_value["header_hierarchy"], "Installation > Cargo");
     assert_eq!(json_value["library_name"], "example-lib");
@@ -469,14 +481,14 @@ fn test_docs_search_result_serialization() {
 #[test]
 fn test_docs_collection_info_serialization() {
     let info = ctx::docs::DocsCollectionInfo {
-        name: "indexer_docs_rust".to_string(),
+        name: "ctx_docs_rust".to_string(),
         display_name: "rust".to_string(),
         chunk_count: Some(150),
     };
 
     let json_value = serde_json::to_value(&info).expect("Failed to serialize");
 
-    assert_eq!(json_value["name"], "indexer_docs_rust");
+    assert_eq!(json_value["name"], "ctx_docs_rust");
     assert_eq!(json_value["display_name"], "rust");
     assert_eq!(json_value["chunk_count"], 150);
 }
@@ -548,7 +560,10 @@ fn test_docs_summary_serialization() {
     let json_value = serde_json::to_value(&summary).expect("Failed to serialize");
 
     assert_eq!(json_value["name"], "TestLib");
-    assert!(json_value["overview"].as_str().unwrap().contains("great library"));
+    assert!(json_value["overview"]
+        .as_str()
+        .unwrap()
+        .contains("great library"));
 }
 
 /// Full integration test for docs MCP tools
@@ -596,7 +611,9 @@ fn test_mcp_docs_tools_integration() {
 
         println!("Found {} collections", collections.len());
         assert!(
-            collections.iter().any(|c| c.display_name == "mcp_test_docs"),
+            collections
+                .iter()
+                .any(|c| c.display_name == "mcp_test_docs"),
             "Should find our test collection"
         );
 

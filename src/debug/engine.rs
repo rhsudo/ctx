@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use crate::config::ChatConfig;
 use crate::mcp::CodeReference;
-use crate::search::{QueryContext, SearchEngine, SearchResult, classify_query_type};
+use crate::search::{classify_query_type, QueryContext, SearchEngine, SearchResult};
 
 use super::error_parser::{ErrorParser, ParsedError};
 
@@ -138,8 +138,13 @@ impl DebugEngine {
     }
 
     /// Analyze an issue and provide root cause analysis
-    pub async fn analyze(&self, description: &str, error_text: Option<&str>) -> Result<DebugAnalysis> {
-        self.analyze_with_session(description, error_text, None).await
+    pub async fn analyze(
+        &self,
+        description: &str,
+        error_text: Option<&str>,
+    ) -> Result<DebugAnalysis> {
+        self.analyze_with_session(description, error_text, None)
+            .await
     }
 
     /// Analyze an issue with optional session context for debugging continuity
@@ -221,10 +226,8 @@ impl DebugEngine {
                                 .get("query")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or_default();
-                            let limit = args
-                                .get("limit")
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(5) as usize;
+                            let limit =
+                                args.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
 
                             tracing::debug!("Debug search: \"{}\"", query);
 
@@ -337,7 +340,8 @@ impl DebugEngine {
         error_text: Option<&str>,
         writer: &mut dyn Write,
     ) -> Result<DebugAnalysis> {
-        self.analyze_streaming_with_session(description, error_text, None, writer).await
+        self.analyze_streaming_with_session(description, error_text, None, writer)
+            .await
     }
 
     /// Analyze an issue with streaming output and optional session context
@@ -414,10 +418,8 @@ impl DebugEngine {
                                 .get("query")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or_default();
-                            let limit = args
-                                .get("limit")
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(5) as usize;
+                            let limit =
+                                args.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
 
                             tracing::debug!("Debug search: \"{}\"", query);
 
@@ -735,12 +737,15 @@ impl DebugEngine {
             }
             // Look for summary markers
             if trimmed.to_lowercase().starts_with("summary:") {
-                return trimmed.strip_prefix("summary:").or_else(|| trimmed.strip_prefix("Summary:"))
+                return trimmed
+                    .strip_prefix("summary:")
+                    .or_else(|| trimmed.strip_prefix("Summary:"))
                     .map(|s| s.trim().to_string())
                     .unwrap_or_else(|| trimmed.to_string());
             }
             // Take first non-header line as summary if no marker found
-            if !trimmed.starts_with('-') && !trimmed.starts_with('*') && !trimmed.starts_with("1.") {
+            if !trimmed.starts_with('-') && !trimmed.starts_with('*') && !trimmed.starts_with("1.")
+            {
                 return trimmed.to_string();
             }
         }
@@ -757,19 +762,20 @@ impl DebugEngine {
             let trimmed = line.trim();
 
             // Detect causes section
-            if trimmed.to_lowercase().contains("likely cause") ||
-               trimmed.to_lowercase().contains("root cause") ||
-               trimmed.to_lowercase().contains("potential cause") {
+            if trimmed.to_lowercase().contains("likely cause")
+                || trimmed.to_lowercase().contains("root cause")
+                || trimmed.to_lowercase().contains("potential cause")
+            {
                 in_causes_section = true;
                 continue;
             }
 
             // Detect end of causes section
-            if in_causes_section && (
-                trimmed.to_lowercase().starts_with("investigation") ||
-                trimmed.to_lowercase().starts_with("next step") ||
-                trimmed.to_lowercase().starts_with("## ")
-            ) {
+            if in_causes_section
+                && (trimmed.to_lowercase().starts_with("investigation")
+                    || trimmed.to_lowercase().starts_with("next step")
+                    || trimmed.to_lowercase().starts_with("## "))
+            {
                 if let Some((desc, evidence)) = current_cause.take() {
                     causes.push(LikelyCause {
                         description: desc,
@@ -783,8 +789,14 @@ impl DebugEngine {
 
             if in_causes_section {
                 // Look for numbered or bulleted items
-                if trimmed.starts_with('-') || trimmed.starts_with('*') ||
-                   trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                if trimmed.starts_with('-')
+                    || trimmed.starts_with('*')
+                    || trimmed
+                        .chars()
+                        .next()
+                        .map(|c| c.is_ascii_digit())
+                        .unwrap_or(false)
+                {
                     // Save previous cause if any
                     if let Some((desc, evidence)) = current_cause.take() {
                         causes.push(LikelyCause {
@@ -795,7 +807,9 @@ impl DebugEngine {
                     }
                     // Start new cause
                     let desc = trimmed
-                        .trim_start_matches(|c: char| c == '-' || c == '*' || c.is_ascii_digit() || c == '.' || c == ')')
+                        .trim_start_matches(|c: char| {
+                            c == '-' || c == '*' || c.is_ascii_digit() || c == '.' || c == ')'
+                        })
                         .trim()
                         .to_string();
                     current_cause = Some((desc, Vec::new()));
@@ -837,20 +851,29 @@ impl DebugEngine {
             let trimmed = line.trim();
 
             // Detect investigation section
-            if trimmed.to_lowercase().contains("investigation step") ||
-               trimmed.to_lowercase().contains("next step") ||
-               trimmed.to_lowercase().contains("debugging step") ||
-               trimmed.to_lowercase().contains("recommended step") {
+            if trimmed.to_lowercase().contains("investigation step")
+                || trimmed.to_lowercase().contains("next step")
+                || trimmed.to_lowercase().contains("debugging step")
+                || trimmed.to_lowercase().contains("recommended step")
+            {
                 in_steps_section = true;
                 continue;
             }
 
             if in_steps_section {
                 // Look for numbered items
-                if trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) ||
-                   trimmed.starts_with('-') || trimmed.starts_with('*') {
+                if trimmed
+                    .chars()
+                    .next()
+                    .map(|c| c.is_ascii_digit())
+                    .unwrap_or(false)
+                    || trimmed.starts_with('-')
+                    || trimmed.starts_with('*')
+                {
                     let action = trimmed
-                        .trim_start_matches(|c: char| c == '-' || c == '*' || c.is_ascii_digit() || c == '.' || c == ')')
+                        .trim_start_matches(|c: char| {
+                            c == '-' || c == '*' || c.is_ascii_digit() || c == '.' || c == ')'
+                        })
                         .trim()
                         .to_string();
 
@@ -874,7 +897,8 @@ impl DebugEngine {
             });
             steps.push(InvestigationStep {
                 step: 2,
-                action: "Trace the data flow to understand how the error state was reached".to_string(),
+                action: "Trace the data flow to understand how the error state was reached"
+                    .to_string(),
                 rationale: "Finding the root cause often requires tracing backwards".to_string(),
             });
             steps.push(InvestigationStep {
@@ -887,4 +911,3 @@ impl DebugEngine {
         steps
     }
 }
-

@@ -9,10 +9,10 @@ use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use crate::config::DocsConfig;
-use crate::web::Crawl4AIClient;
 use super::discovery::{DiscoveryResult, DocsDiscovery};
 use super::models::{CrawlProgress, DocPage, DocsMetadata};
+use crate::config::DocsConfig;
+use crate::web::Crawl4AIClient;
 
 /// Progress callback type
 pub type ProgressCallback = Box<dyn Fn(&CrawlProgress) + Send + Sync>;

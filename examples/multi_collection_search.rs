@@ -9,8 +9,8 @@
 //!
 //! First, index some codebases:
 //! ```bash
-//! indexer index /path/to/project-a --name project-a
-//! indexer index /path/to/project-b --name project-b
+//! ctx index /path/to/project-a --name project-a
+//! ctx index /path/to/project-b --name project-b
 //! ```
 //!
 //! Then run:
@@ -24,9 +24,7 @@ use ctx::search::SearchEngine;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Initialize logging
-    tracing_subscriber::fmt()
-        .with_env_filter("info")
-        .init();
+    tracing_subscriber::fmt().with_env_filter("info").init();
 
     println!("=== Multi-Collection Search Example ===\n");
 
@@ -56,7 +54,7 @@ async fn main() -> anyhow::Result<()> {
 
     if indexes.is_empty() {
         println!("  No indexes found. Please index some codebases first:");
-        println!("    indexer index /path/to/project --name my-project");
+        println!("    ctx index /path/to/project --name my-project");
         return Ok(());
     }
 
@@ -78,9 +76,7 @@ async fn main() -> anyhow::Result<()> {
     for query in queries {
         println!("Query: \"{}\"", query);
 
-        let results = search_engine
-            .search_multi(&indexes, query, 3)
-            .await?;
+        let results = search_engine.search_multi(&indexes, query, 3).await?;
 
         if results.is_empty() {
             println!("  No results found.\n");
@@ -117,4 +113,3 @@ async fn main() -> anyhow::Result<()> {
     println!("\n=== Example complete ===");
     Ok(())
 }
-

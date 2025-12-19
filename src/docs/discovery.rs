@@ -11,8 +11,8 @@ use reqwest::Client;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::config::DocsConfig;
 use super::models::{LlmsTxtEntry, SitemapEntry};
+use crate::config::DocsConfig;
 
 /// Source of discovered documentation URLs
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,9 +50,7 @@ pub struct DocsDiscovery {
 
 impl DocsDiscovery {
     pub fn new(config: DocsConfig) -> Result<Self> {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()?;
+        let client = Client::builder().timeout(Duration::from_secs(30)).build()?;
 
         Ok(Self { config, client })
     }
@@ -116,10 +114,7 @@ impl DocsDiscovery {
             anyhow::bail!("{} not found (status: {})", filename, response.status());
         }
 
-        response
-            .text()
-            .await
-            .context("Failed to read file content")
+        response.text().await.context("Failed to read file content")
     }
 
     /// Try to fetch and parse llms.txt (URL list format)

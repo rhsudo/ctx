@@ -6,7 +6,7 @@
 //! - Native embed-rerank endpoints (/api/v1/rerank)
 //! - Fallback embedding-based similarity reranking
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{anyhow, Context, Result};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -110,12 +110,8 @@ impl RerankService {
         let start = std::time::Instant::now();
 
         let results = match self.config.provider {
-            RerankProvider::OpenAICompatible => {
-                self.rerank_openai_compatible(&request).await
-            }
-            RerankProvider::Native => {
-                self.rerank_native(&request).await
-            }
+            RerankProvider::OpenAICompatible => self.rerank_openai_compatible(&request).await,
+            RerankProvider::Native => self.rerank_native(&request).await,
             RerankProvider::Auto => {
                 // Try OpenAI-compatible first, fallback to native
                 match self.rerank_openai_compatible(&request).await {
@@ -151,7 +147,10 @@ impl RerankService {
                 Ok(results)
             }
             Err(e) => {
-                warn!("Reranking failed, falling back to embedding similarity: {}", e);
+                warn!(
+                    "Reranking failed, falling back to embedding similarity: {}",
+                    e
+                );
                 self.fallback_rerank(&request).await
             }
         }
@@ -180,12 +179,7 @@ impl RerankService {
                 "model": self.config.model,
             });
 
-            match self.client
-                .post(&endpoint)
-                .json(&body)
-                .send()
-                .await
-            {
+            match self.client.post(&endpoint).json(&body).send().await {
                 Ok(response) => {
                     let status = response.status();
                     if !status.is_success() {
@@ -196,7 +190,9 @@ impl RerankService {
 
                     match response.json::<OpenAIRerankResponse>().await {
                         Ok(resp) => {
-                            let results = resp.data.into_iter()
+                            let results = resp
+                                .data
+                                .into_iter()
                                 .map(|item| RerankResult {
                                     index: item.index,
                                     score: item.score,
@@ -235,7 +231,8 @@ impl RerankService {
             "top_k": request.top_k,
         });
 
-        let response = self.client
+        let response = self
+            .client
             .post(&endpoint)
             .json(&body)
             .send()
@@ -245,7 +242,11 @@ impl RerankService {
         let status = response.status();
         if !status.is_success() {
             let error_text = response.text().await.unwrap_or_default();
-            return Err(anyhow!("Rerank request failed with HTTP {}: {}", status, error_text));
+            return Err(anyhow!(
+                "Rerank request failed with HTTP {}: {}",
+                status,
+                error_text
+            ));
         }
 
         let resp: NativeRerankResponse = response
@@ -253,7 +254,9 @@ impl RerankService {
             .await
             .context("Failed to parse native rerank response")?;
 
-        let results = resp.results.into_iter()
+        let results = resp
+            .results
+            .into_iter()
             .map(|item| RerankResult {
                 index: item.index,
                 score: item.score,
@@ -286,7 +289,9 @@ impl RerankService {
 
     /// Get the API base URL, preferring config setting over embedding API base
     fn get_api_base(&self) -> Result<String> {
-        self.config.api_base.clone()
+        self.config
+            .api_base
+            .clone()
             .ok_or_else(|| anyhow!("No API base URL configured for reranking"))
     }
 

@@ -59,18 +59,12 @@ pub struct GitReview {
 impl GitReview {
     /// Initialize git review workflow for a repository
     pub fn new(repo_path: &Path, docs_path: &str) -> Result<Self> {
-        let repo = Repository::discover(repo_path)
-            .context("Failed to discover git repository")?;
+        let repo = Repository::discover(repo_path).context("Failed to discover git repository")?;
 
         let (original_branch, original_head) = {
             let head = repo.head().context("Failed to get HEAD")?;
-            let branch = head
-                .shorthand()
-                .unwrap_or("HEAD")
-                .to_string();
-            let oid = head
-                .target()
-                .context("Failed to get HEAD commit")?;
+            let branch = head.shorthand().unwrap_or("HEAD").to_string();
+            let oid = head.target().context("Failed to get HEAD commit")?;
             (branch, oid)
         };
 
@@ -166,12 +160,17 @@ impl GitReview {
         index.write().context("Failed to write index")?;
 
         let tree_id = index.write_tree().context("Failed to write tree")?;
-        let tree = self.repo.find_tree(tree_id).context("Failed to find tree")?;
+        let tree = self
+            .repo
+            .find_tree(tree_id)
+            .context("Failed to find tree")?;
 
         let head = self.repo.head().context("Failed to get HEAD")?;
-        let parent = head.peel_to_commit().context("Failed to peel HEAD to commit")?;
+        let parent = head
+            .peel_to_commit()
+            .context("Failed to peel HEAD to commit")?;
 
-        let sig = Signature::now("docgen", "docgen@indexer.local")
+        let sig = Signature::now("docgen", "docgen@ctx.local")
             .context("Failed to create signature")?;
 
         let commit_id = self
@@ -194,13 +193,21 @@ impl GitReview {
             .peel_to_commit()
             .context("Failed to get current commit")?;
 
-        let original_tree = original_commit.tree().context("Failed to get original tree")?;
-        let current_tree = current_commit.tree().context("Failed to get current tree")?;
+        let original_tree = original_commit
+            .tree()
+            .context("Failed to get original tree")?;
+        let current_tree = current_commit
+            .tree()
+            .context("Failed to get current tree")?;
 
         let mut diff_opts = DiffOptions::new();
         let diff = self
             .repo
-            .diff_tree_to_tree(Some(&original_tree), Some(&current_tree), Some(&mut diff_opts))
+            .diff_tree_to_tree(
+                Some(&original_tree),
+                Some(&current_tree),
+                Some(&mut diff_opts),
+            )
             .context("Failed to create diff")?;
 
         let stats = diff.stats().context("Failed to get diff stats")?;
@@ -316,7 +323,9 @@ impl GitReview {
             .reset(original_commit.as_object(), ResetType::Mixed, None)
             .context("Failed to reset to original commit")?;
 
-        let preview_tree = preview_commit.tree().context("Failed to get preview tree")?;
+        let preview_tree = preview_commit
+            .tree()
+            .context("Failed to get preview tree")?;
 
         let mut checkout_builder = git2::build::CheckoutBuilder::new();
         checkout_builder.force();
@@ -333,7 +342,10 @@ impl GitReview {
 
         self.delete_preview_branch()?;
 
-        println!("\n✅ Changes staged on '{}'. Review and commit when ready.", self.original_branch);
+        println!(
+            "\n✅ Changes staged on '{}'. Review and commit when ready.",
+            self.original_branch
+        );
 
         Ok(())
     }
@@ -377,9 +389,7 @@ impl GitReview {
             .find_branch(&self.preview_branch, git2::BranchType::Local)
             .context("Failed to find preview branch")?;
 
-        branch
-            .delete()
-            .context("Failed to delete preview branch")?;
+        branch.delete().context("Failed to delete preview branch")?;
 
         Ok(())
     }

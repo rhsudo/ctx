@@ -1,4 +1,7 @@
-use ctx::config::{Config, EmbeddingConfig, InitOptions, RerankConfig, RerankProvider, RerankWorkflow, RerankWorkflowConfig};
+use ctx::config::{
+    Config, EmbeddingConfig, InitOptions, RerankConfig, RerankProvider, RerankWorkflow,
+    RerankWorkflowConfig,
+};
 use tempfile::tempdir;
 
 #[test]
@@ -13,7 +16,10 @@ fn test_config_get_embedding_model() {
 #[test]
 fn test_config_get_embedding_vector_size() {
     let config = Config::default();
-    assert_eq!(config.get("embedding.vector_size"), Some("4096".to_string()));
+    assert_eq!(
+        config.get("embedding.vector_size"),
+        Some("4096".to_string())
+    );
 }
 
 #[test]
@@ -110,7 +116,7 @@ fn test_is_embeddings_not_configured_default() {
 #[test]
 fn test_config_save_and_load() {
     let dir = tempdir().unwrap();
-    let config_path = dir.path().join("indexer.toml");
+    let config_path = dir.path().join("ctx.toml");
 
     // Create and save config to specific path
     let mut config = Config::default();
@@ -359,8 +365,14 @@ web_research = true
 
     // Verify rerank config
     assert!(config.embedding.rerank.enabled);
-    assert_eq!(config.embedding.rerank.provider, RerankProvider::OpenAICompatible);
-    assert_eq!(config.embedding.rerank.api_base, Some("http://localhost:39000".to_string()));
+    assert_eq!(
+        config.embedding.rerank.provider,
+        RerankProvider::OpenAICompatible
+    );
+    assert_eq!(
+        config.embedding.rerank.api_base,
+        Some("http://localhost:39000".to_string())
+    );
     assert_eq!(config.embedding.rerank.model, "reranker-model");
     assert_eq!(config.embedding.rerank.top_k, 10);
     assert_eq!(config.embedding.rerank.score_threshold, 0.5);
@@ -415,7 +427,10 @@ api_base = "http://localhost:39000"
 
     // Specified fields
     assert!(config.embedding.rerank.enabled);
-    assert_eq!(config.embedding.rerank.api_base, Some("http://localhost:39000".to_string()));
+    assert_eq!(
+        config.embedding.rerank.api_base,
+        Some("http://localhost:39000".to_string())
+    );
 
     // Defaults for unspecified fields
     assert_eq!(config.embedding.rerank.provider, RerankProvider::Auto);
@@ -460,7 +475,10 @@ fn test_config_save_and_load_with_rerank() {
     assert_eq!(loaded.embedding.batch_size, 75);
     assert!(loaded.embedding.rerank.enabled);
     assert_eq!(loaded.embedding.rerank.provider, RerankProvider::Native);
-    assert_eq!(loaded.embedding.rerank.api_base, Some("http://embed-rerank:39000".to_string()));
+    assert_eq!(
+        loaded.embedding.rerank.api_base,
+        Some("http://embed-rerank:39000".to_string())
+    );
     assert_eq!(loaded.embedding.rerank.top_k, 15);
     assert!(!loaded.query.rerank.docs_search);
 }
@@ -566,4 +584,3 @@ fn test_is_rerank_enabled_for_workflow_selective() {
     assert!(!config.is_rerank_enabled_for_workflow(RerankWorkflow::DocsSearch));
     assert!(config.is_rerank_enabled_for_workflow(RerankWorkflow::WebResearch));
 }
-

@@ -61,8 +61,7 @@ impl GitRepo {
     /// Get the repository status
     pub fn status(&self) -> Result<GitStatus> {
         let mut opts = StatusOptions::new();
-        opts.include_untracked(true)
-            .recurse_untracked_dirs(true);
+        opts.include_untracked(true).recurse_untracked_dirs(true);
 
         let statuses = self.repo.statuses(Some(&mut opts))?;
 
@@ -119,7 +118,9 @@ impl GitRepo {
         }
 
         // Try as a general reference
-        let obj = self.repo.revparse_single(reference)
+        let obj = self
+            .repo
+            .revparse_single(reference)
             .with_context(|| format!("Cannot resolve reference: {}", reference))?;
         Ok(obj.id())
     }
@@ -130,7 +131,13 @@ impl GitRepo {
         let commit = self.repo.find_commit(oid)?;
 
         let author = commit.author();
-        let message = commit.message().unwrap_or("").lines().next().unwrap_or("").to_string();
+        let message = commit
+            .message()
+            .unwrap_or("")
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string();
 
         Ok(CommitInfo {
             sha: oid.to_string(),
@@ -158,7 +165,9 @@ impl GitRepo {
         let base_tree = base_commit.tree()?;
         let head_tree = head_commit.tree()?;
 
-        let diff = self.repo.diff_tree_to_tree(Some(&base_tree), Some(&head_tree), None)?;
+        let diff = self
+            .repo
+            .diff_tree_to_tree(Some(&base_tree), Some(&head_tree), None)?;
 
         let mut files = Vec::new();
         diff.foreach(

@@ -118,9 +118,27 @@ pub fn is_question(query: &str) -> bool {
 
     // Check for question words at the start
     let question_starters = [
-        "how ", "what ", "where ", "why ", "when ", "which ", "who ",
-        "can ", "could ", "does ", "do ", "is ", "are ", "was ", "were ",
-        "will ", "would ", "should ", "explain ", "describe ", "show ",
+        "how ",
+        "what ",
+        "where ",
+        "why ",
+        "when ",
+        "which ",
+        "who ",
+        "can ",
+        "could ",
+        "does ",
+        "do ",
+        "is ",
+        "are ",
+        "was ",
+        "were ",
+        "will ",
+        "would ",
+        "should ",
+        "explain ",
+        "describe ",
+        "show ",
     ];
 
     for starter in question_starters {
@@ -136,11 +154,27 @@ pub fn is_question(query: &str) -> bool {
 
     // Check for natural language patterns that suggest a question
     let question_patterns = [
-        "how does", "how do", "how to", "how can", "how is",
-        "what is", "what are", "what does", "what do",
-        "where is", "where are", "where does", "where do",
-        "why does", "why do", "why is", "why are",
-        "when does", "when do", "when is", "when was",
+        "how does",
+        "how do",
+        "how to",
+        "how can",
+        "how is",
+        "what is",
+        "what are",
+        "what does",
+        "what do",
+        "where is",
+        "where are",
+        "where does",
+        "where do",
+        "why does",
+        "why do",
+        "why is",
+        "why are",
+        "when does",
+        "when do",
+        "when is",
+        "when was",
     ];
 
     for pattern in question_patterns {
@@ -158,9 +192,19 @@ pub fn contains_error_patterns(query: &str) -> bool {
 
     // Error keywords
     let error_keywords = [
-        "error", "exception", "failed", "failure", "panic",
-        "crash", "abort", "fatal", "undefined", "null",
-        "traceback", "stacktrace", "stack trace",
+        "error",
+        "exception",
+        "failed",
+        "failure",
+        "panic",
+        "crash",
+        "abort",
+        "fatal",
+        "undefined",
+        "null",
+        "traceback",
+        "stacktrace",
+        "stack trace",
     ];
 
     for keyword in error_keywords {
@@ -170,8 +214,13 @@ pub fn contains_error_patterns(query: &str) -> bool {
     }
 
     // Stack trace patterns (file:line patterns)
-    if query.contains(".rs:") || query.contains(".py:") || query.contains(".js:")
-       || query.contains(".ts:") || query.contains(".java:") || query.contains(".go:") {
+    if query.contains(".rs:")
+        || query.contains(".py:")
+        || query.contains(".js:")
+        || query.contains(".ts:")
+        || query.contains(".java:")
+        || query.contains(".go:")
+    {
         return true;
     }
 
@@ -260,7 +309,8 @@ fn extract_error_terms(query: &str) -> Vec<String> {
     let mut terms = Vec::new();
 
     // Extract function-like names (snake_case or camelCase)
-    let func_pattern = regex::Regex::new(r"\b([a-z][a-z0-9_]*[a-z0-9]|[a-z][a-zA-Z0-9]*[a-z])\b").ok();
+    let func_pattern =
+        regex::Regex::new(r"\b([a-z][a-z0-9_]*[a-z0-9]|[a-z][a-zA-Z0-9]*[a-z])\b").ok();
     if let Some(re) = func_pattern {
         for cap in re.captures_iter(query) {
             let term = cap.get(1).map(|m| m.as_str().to_string());
@@ -281,9 +331,22 @@ fn extract_error_terms(query: &str) -> Vec<String> {
 fn is_common_word(word: &str) -> bool {
     matches!(
         word.to_lowercase().as_str(),
-        "error" | "failed" | "exception" | "null" | "undefined"
-            | "true" | "false" | "none" | "some" | "this" | "that"
-            | "with" | "from" | "into" | "have" | "been"
+        "error"
+            | "failed"
+            | "exception"
+            | "null"
+            | "undefined"
+            | "true"
+            | "false"
+            | "none"
+            | "some"
+            | "this"
+            | "that"
+            | "with"
+            | "from"
+            | "into"
+            | "have"
+            | "been"
     )
 }
 
@@ -330,7 +393,10 @@ mod tests {
             target: CollectionTarget::Code,
             query_type: QueryType::Question,
         };
-        assert_eq!(determine_strategy("How does auth work?", &ctx), QueryStrategy::HyDE);
+        assert_eq!(
+            determine_strategy("How does auth work?", &ctx),
+            QueryStrategy::HyDE
+        );
 
         // Debug with error text -> Expansion
         let ctx = QueryContext {
@@ -338,7 +404,10 @@ mod tests {
             target: CollectionTarget::Code,
             query_type: QueryType::ErrorText,
         };
-        assert_eq!(determine_strategy("Error E0425", &ctx), QueryStrategy::Expansion);
+        assert_eq!(
+            determine_strategy("Error E0425", &ctx),
+            QueryStrategy::Expansion
+        );
 
         // Log search -> None
         let ctx = QueryContext {
@@ -346,7 +415,10 @@ mod tests {
             target: CollectionTarget::Logs,
             query_type: QueryType::SearchTerm,
         };
-        assert_eq!(determine_strategy("connection timeout", &ctx), QueryStrategy::None);
+        assert_eq!(
+            determine_strategy("connection timeout", &ctx),
+            QueryStrategy::None
+        );
     }
 
     #[test]
@@ -384,4 +456,3 @@ mod tests {
         assert!(analysis.content_types.contains(&"docs".to_string()));
     }
 }
-

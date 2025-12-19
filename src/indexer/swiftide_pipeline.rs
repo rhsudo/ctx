@@ -24,7 +24,7 @@ use crate::symbols::SymbolExtractor;
 
 use super::content_type::ContentTypeClassifier;
 use super::language_detection::detect_language;
-use super::pdf::{PdfExtractor, PdfExtractionConfig};
+use super::pdf::{PdfExtractionConfig, PdfExtractor};
 use super::symbol_storage::{SymbolCollector, SymbolStorageTransformer};
 use super::{FileDiscovery, IndexingSummary};
 
@@ -67,8 +67,7 @@ impl SwiftidePipeline {
 
         // Delete collection if force is specified (using qdrant-client directly)
         if force {
-            let qdrant_client =
-                qdrant_client::Qdrant::from_url(&self.config.qdrant.url).build()?;
+            let qdrant_client = qdrant_client::Qdrant::from_url(&self.config.qdrant.url).build()?;
             let collections = qdrant_client.list_collections().await?;
             let exists = collections
                 .collections
@@ -86,7 +85,8 @@ impl SwiftidePipeline {
         // Track progress
         let chunks_created = Arc::new(AtomicU64::new(0));
         let chunks_counter = chunks_created.clone();
-        let errors: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let errors: Arc<std::sync::Mutex<Vec<String>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
         let errors_clone = errors.clone();
 
         let files_count = files.len();
@@ -101,12 +101,26 @@ impl SwiftidePipeline {
         // Create pipeline based on embedding provider
         let result = match self.config.embedding.provider {
             EmbeddingProvider::OpenAI => {
-                self.run_openai_pipeline(root, qdrant, chunks_counter, errors_clone, symbol_collector.clone(), index_name)
-                    .await
+                self.run_openai_pipeline(
+                    root,
+                    qdrant,
+                    chunks_counter,
+                    errors_clone,
+                    symbol_collector.clone(),
+                    index_name,
+                )
+                .await
             }
             EmbeddingProvider::FastEmbed => {
-                self.run_fastembed_pipeline(root, qdrant, chunks_counter, errors_clone, symbol_collector.clone(), index_name)
-                    .await
+                self.run_fastembed_pipeline(
+                    root,
+                    qdrant,
+                    chunks_counter,
+                    errors_clone,
+                    symbol_collector.clone(),
+                    index_name,
+                )
+                .await
             }
         };
 
@@ -140,18 +154,19 @@ impl SwiftidePipeline {
             if self.config.symbols.extract_calls && symbols_count > 0 {
                 tracing::info!("📊 Building symbol call graph index...");
                 match crate::symbols::SymbolStore::new(self.config.clone(), index_name).await {
-                    Ok(store) => {
-                        match store.build_reverse_call_index().await {
-                            Ok(count) => {
-                                tracing::info!("✅ Symbol call graph complete: {} relationships indexed", count);
+                    Ok(store) => match store.build_reverse_call_index().await {
+                        Ok(count) => {
+                            tracing::info!(
+                                "✅ Symbol call graph complete: {} relationships indexed",
                                 count
-                            }
-                            Err(e) => {
-                                tracing::warn!("Failed to build reverse call index: {}", e);
-                                0
-                            }
+                            );
+                            count
                         }
-                    }
+                        Err(e) => {
+                            tracing::warn!("Failed to build reverse call index: {}", e);
+                            0
+                        }
+                    },
                     Err(e) => {
                         tracing::warn!("Failed to connect to symbol store: {}", e);
                         0
@@ -228,8 +243,15 @@ impl SwiftidePipeline {
         );
 
         // Log batch size configuration for embed-rerank compatibility
-        if self.config.embedding.batch_size != 100 && self.config.embedding.api_base.as_ref()
-            .map(|b| b.contains("embed-rerank")).unwrap_or(false) {
+        if self.config.embedding.batch_size != 100
+            && self
+                .config
+                .embedding
+                .api_base
+                .as_ref()
+                .map(|b| b.contains("embed-rerank"))
+                .unwrap_or(false)
+        {
             tracing::warn!(
                 "Batch size is set to {} but embed-rerank enforces max 100. \
                 Consider setting batch_size = 100 in config to avoid validation errors.",
@@ -244,8 +266,16 @@ impl SwiftidePipeline {
             .default_embed_model(&self.config.embedding.model)
             .build()?;
 
-        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, openai, None, symbol_collector, index_name)
-            .await
+        self.run_pipeline_with_embedder(
+            root,
+            qdrant,
+            chunks_counter,
+            openai,
+            None,
+            symbol_collector,
+            index_name,
+        )
+        .await
     }
 
     async fn run_fastembed_pipeline(
@@ -273,8 +303,16 @@ impl SwiftidePipeline {
             None
         };
 
-        self.run_pipeline_with_embedder(root, qdrant, chunks_counter, fastembed, sparse_fastembed, symbol_collector, index_name)
-            .await
+        self.run_pipeline_with_embedder(
+            root,
+            qdrant,
+            chunks_counter,
+            fastembed,
+            sparse_fastembed,
+            symbol_collector,
+            index_name,
+        )
+        .await
     }
 
     /// Run the indexing pipeline with any embedder type
@@ -312,7 +350,10 @@ impl SwiftidePipeline {
         }
 
         if features.is_empty() {
-            tracing::info!("⚙️ Running with default settings (chunk_size={})", chunk_size);
+            tracing::info!(
+                "⚙️ Running with default settings (chunk_size={})",
+                chunk_size
+            );
         } else {
             tracing::info!("⚙️ Features enabled: {}", features.join(", "));
         }
@@ -335,7 +376,7 @@ impl SwiftidePipeline {
         progress.set_style(
             ProgressStyle::default_spinner()
                 .template("{spinner:.green} [{elapsed_precise}] {msg}")
-                .expect("Invalid progress bar template")
+                .expect("Invalid progress bar template"),
         );
         progress.enable_steady_tick(std::time::Duration::from_millis(100));
         progress.set_message("Starting pipeline...");
@@ -378,9 +419,7 @@ impl SwiftidePipeline {
         };
 
         // Log and filter out errors from chunking - don't abort the pipeline for one bad file
-        let pipeline = pipeline
-            .log_errors()
-            .filter_errors();
+        let pipeline = pipeline.log_errors().filter_errors();
 
         // Extract line numbers from byte offset and store in metadata
         // This must happen right after chunking while we still have the byte offset
@@ -438,20 +477,20 @@ impl SwiftidePipeline {
             if count == 1 {
                 progress_clone2.set_message("Generating embeddings (this takes the longest)...");
             } else if count.is_multiple_of(100) {
-                progress_clone2.set_message(format!("Generating embeddings... {} chunks queued", count));
+                progress_clone2
+                    .set_message(format!("Generating embeddings... {} chunks queued", count));
             }
             Ok(node)
         });
 
         // Add dense embeddings - this is where most of the time is spent
-        let pipeline = pipeline.then_in_batch(
-            Embed::new(embedder).with_batch_size(self.config.embedding.batch_size)
-        );
+        let pipeline = pipeline
+            .then_in_batch(Embed::new(embedder).with_batch_size(self.config.embedding.batch_size));
 
         // Add sparse embeddings if enabled (Phase 2)
         let pipeline = if let Some(sparse) = sparse_embedder {
             pipeline.then_in_batch(
-                SparseEmbed::new(sparse).with_batch_size(self.config.embedding.batch_size)
+                SparseEmbed::new(sparse).with_batch_size(self.config.embedding.batch_size),
             )
         } else {
             pipeline
@@ -485,7 +524,8 @@ impl SwiftidePipeline {
 
         let chunks_created = Arc::new(AtomicU64::new(0));
         let chunks_counter = chunks_created.clone();
-        let errors: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let errors: Arc<std::sync::Mutex<Vec<String>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
 
         // Get parent directory for the file loader
         let parent = file_path.parent().unwrap_or(file_path);
@@ -493,12 +533,26 @@ impl SwiftidePipeline {
         // Single file indexing doesn't collect symbols (full index handles that)
         let result = match self.config.embedding.provider {
             EmbeddingProvider::OpenAI => {
-                self.run_openai_pipeline(parent, qdrant, chunks_counter, errors.clone(), None, index_name)
-                    .await
+                self.run_openai_pipeline(
+                    parent,
+                    qdrant,
+                    chunks_counter,
+                    errors.clone(),
+                    None,
+                    index_name,
+                )
+                .await
             }
             EmbeddingProvider::FastEmbed => {
-                self.run_fastembed_pipeline(parent, qdrant, chunks_counter, errors.clone(), None, index_name)
-                    .await
+                self.run_fastembed_pipeline(
+                    parent,
+                    qdrant,
+                    chunks_counter,
+                    errors.clone(),
+                    None,
+                    index_name,
+                )
+                .await
             }
         };
 
@@ -578,7 +632,9 @@ impl AdaptiveCodeChunker {
 
     /// Check if a language has full AST chunking support in swiftide-integrations v0.30.1
     /// Some languages have unimplemented!() panics in code_tree.rs:124 (C, C++, Elixir, HTML)
-    fn has_ast_chunking_support(lang: &swiftide::integrations::treesitter::SupportedLanguages) -> bool {
+    fn has_ast_chunking_support(
+        lang: &swiftide::integrations::treesitter::SupportedLanguages,
+    ) -> bool {
         use swiftide::integrations::treesitter::SupportedLanguages;
         matches!(
             lang,
@@ -614,7 +670,11 @@ impl AdaptiveCodeChunker {
                 let chunk_lines = chunk.matches('\n').count() + 1;
                 let end_line = (start_line + chunk_lines).min(total_lines);
 
-                for item in covered.iter_mut().skip(start_line).take(end_line - start_line) {
+                for item in covered
+                    .iter_mut()
+                    .skip(start_line)
+                    .take(end_line - start_line)
+                {
                     *item = true;
                 }
             }
@@ -720,7 +780,9 @@ impl ChunkerTransformer for AdaptiveCodeChunker {
                                         return chunker.transform_node(node).await;
                                     } else {
                                         // Gaps detected - use text chunking to ensure full coverage
-                                        let coverage_pct = (covered.iter().filter(|&&x| x).count() * 100) / covered.len().max(1);
+                                        let coverage_pct = (covered.iter().filter(|&&x| x).count()
+                                            * 100)
+                                            / covered.len().max(1);
                                         tracing::debug!(
                                             "AST chunking has gaps for {} ({} chunks, {}% coverage, {} uncovered ranges) - falling back to text chunking for full coverage",
                                             path.display(),
@@ -804,7 +866,11 @@ impl AdaptiveCodeChunker {
             return IndexingStream::empty();
         }
 
-        tracing::debug!("Extracted {} pages from PDF: {}", pages.len(), path.display());
+        tracing::debug!(
+            "Extracted {} pages from PDF: {}",
+            pages.len(),
+            path.display()
+        );
 
         // Convert pages to nodes wrapped in Result
         let nodes: Vec<Result<Node, anyhow::Error>> = pages
@@ -814,15 +880,23 @@ impl AdaptiveCodeChunker {
                 new_node.path = path.clone();
 
                 // Store PDF-specific metadata
-                new_node.metadata.insert("page_number", page.page_number as i64);
-                new_node.metadata.insert("total_pages", page.total_pages as i64);
+                new_node
+                    .metadata
+                    .insert("page_number", page.page_number as i64);
+                new_node
+                    .metadata
+                    .insert("total_pages", page.total_pages as i64);
                 new_node.metadata.insert("content_type", "docs".to_string());
                 new_node.metadata.insert("file_type", "pdf".to_string());
 
                 // For PDFs, use page number as line range (since PDFs are page-based, not line-based)
                 // This prevents showing "lines 0-0" in search results
-                new_node.metadata.insert("start_line", page.page_number as i64);
-                new_node.metadata.insert("end_line", page.page_number as i64);
+                new_node
+                    .metadata
+                    .insert("start_line", page.page_number as i64);
+                new_node
+                    .metadata
+                    .insert("end_line", page.page_number as i64);
 
                 // Store image path if available
                 if let Some(ref img_path) = page.image_path {
@@ -848,7 +922,9 @@ impl MetadataExtractor {
 
     /// Check if a language has refs/defs extraction support in swiftide-integrations v0.30.1
     /// Code tree refs/defs has unimplemented!() at code_tree.rs:124 for C, C++, Elixir, HTML
-    fn has_refs_defs_support(lang: &swiftide::integrations::treesitter::SupportedLanguages) -> bool {
+    fn has_refs_defs_support(
+        lang: &swiftide::integrations::treesitter::SupportedLanguages,
+    ) -> bool {
         use swiftide::integrations::treesitter::SupportedLanguages;
         matches!(
             lang,
@@ -1140,7 +1216,8 @@ impl WithIndexingDefaults for ContentTypeTransformer {}
 impl Transformer for ContentTypeTransformer {
     async fn transform_node(&self, mut node: Node) -> Result<Node> {
         let content_type = self.classifier.classify(&node.path);
-        node.metadata.insert("content_type", content_type.as_str().to_string());
+        node.metadata
+            .insert("content_type", content_type.as_str().to_string());
         Ok(node)
     }
 
@@ -1196,7 +1273,10 @@ impl SymbolScopeExtractor {
                     let trait_name = Self::extract_identifier(rest);
                     let type_part = &rest[for_idx + 5..];
                     let type_name = Self::extract_identifier(type_part.trim());
-                    return Some((format!("{} for {}", trait_name, type_name), "impl".to_string()));
+                    return Some((
+                        format!("{} for {}", trait_name, type_name),
+                        "impl".to_string(),
+                    ));
                 } else {
                     let name = Self::extract_identifier(rest);
                     if !name.is_empty() {
@@ -1255,8 +1335,7 @@ impl SymbolScopeExtractor {
 
             // class ClassName
             if let Some(rest) = trimmed.strip_prefix("class ") {
-                let name_end = rest.find(['(', ':'])
-                    .unwrap_or(rest.len());
+                let name_end = rest.find(['(', ':']).unwrap_or(rest.len());
                 let name = rest[..name_end].trim();
                 if !name.is_empty() {
                     return Some((name.to_string(), "class".to_string()));
@@ -1419,15 +1498,24 @@ impl SymbolScopeExtractor {
             }
 
             // Method: looks like "ReturnType methodName("
-            if trimmed.contains('(') && !trimmed.starts_with("if ") && !trimmed.starts_with("for ")
-                && !trimmed.starts_with("while ") && !trimmed.contains("new ") {
+            if trimmed.contains('(')
+                && !trimmed.starts_with("if ")
+                && !trimmed.starts_with("for ")
+                && !trimmed.starts_with("while ")
+                && !trimmed.contains("new ")
+            {
                 if let Some(paren_idx) = trimmed.find('(') {
                     let before_paren = &trimmed[..paren_idx];
                     let parts: Vec<&str> = before_paren.split_whitespace().collect();
                     if parts.len() >= 2 {
                         let name = parts.last().unwrap();
                         // Skip constructors (capitalized names)
-                        if !name.chars().next().map(|c| c.is_uppercase()).unwrap_or(true) {
+                        if !name
+                            .chars()
+                            .next()
+                            .map(|c| c.is_uppercase())
+                            .unwrap_or(true)
+                        {
                             return Some((name.to_string(), "method".to_string()));
                         }
                     }
@@ -1465,7 +1553,8 @@ impl WithIndexingDefaults for SymbolScopeExtractor {}
 impl Transformer for SymbolScopeExtractor {
     async fn transform_node(&self, mut node: Node) -> Result<Node> {
         // Only extract scope for code content types
-        let content_type = node.metadata
+        let content_type = node
+            .metadata
             .get("content_type")
             .and_then(|v| v.as_str())
             .unwrap_or("code");

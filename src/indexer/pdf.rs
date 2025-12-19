@@ -64,23 +64,24 @@ impl PdfExtractor {
     }
 
     /// Extract text from PDF bytes using mupdf for proper page-by-page extraction
-    pub fn extract_text_from_bytes(&self, bytes: &[u8], source_path: &Path) -> Result<Vec<PdfPageChunk>> {
+    pub fn extract_text_from_bytes(
+        &self,
+        bytes: &[u8],
+        source_path: &Path,
+    ) -> Result<Vec<PdfPageChunk>> {
         use mupdf::Document;
 
         // Load PDF document using mupdf
         let document = Document::from_bytes(bytes, "")
             .map_err(|e| anyhow::anyhow!("Failed to open PDF: {}", e))?;
 
-        let page_count = document.page_count()
+        let page_count = document
+            .page_count()
             .map_err(|e| anyhow::anyhow!("Failed to get page count: {}", e))?;
 
         let total_pages = page_count as u32;
 
-        tracing::debug!(
-            "PDF {} has {} pages",
-            source_path.display(),
-            total_pages
-        );
+        tracing::debug!("PDF {} has {} pages", source_path.display(), total_pages);
 
         let file_hash = if self.config.capture_images {
             Some(self.compute_file_hash(bytes))
@@ -94,7 +95,11 @@ impl PdfExtractor {
                 match self.render_pages_to_images(bytes, source_path, hash, total_pages) {
                     Ok(rendered) => rendered,
                     Err(e) => {
-                        tracing::warn!("Failed to render PDF images for {}: {}", source_path.display(), e);
+                        tracing::warn!(
+                            "Failed to render PDF images for {}: {}",
+                            source_path.display(),
+                            e
+                        );
                         0
                     }
                 }
@@ -133,9 +138,9 @@ impl PdfExtractor {
 
             // Only set image_path if the image was actually rendered (within the limit)
             let image_path = if self.config.capture_images && page_number <= pages_with_images {
-                file_hash.as_ref().map(|hash| {
-                    self.get_image_path(source_path, hash, page_number)
-                })
+                file_hash
+                    .as_ref()
+                    .map(|hash| self.get_image_path(source_path, hash, page_number))
             } else {
                 None
             };
@@ -259,14 +264,15 @@ impl PdfExtractor {
 
     /// Get the path where a page image would be stored
     fn get_image_path(&self, _source_path: &Path, file_hash: &str, page_number: u32) -> String {
-        let base_dir = self.config.image_dir.as_deref().unwrap_or("~/.indexer/pdf_images");
+        let base_dir = self
+            .config
+            .image_dir
+            .as_deref()
+            .unwrap_or("~/.ctx/pdf_images");
         let base_dir = shellexpand::tilde(base_dir);
         format!(
             "{}/{}/{}/{}.png",
-            base_dir,
-            self.config.index_name,
-            file_hash,
-            page_number
+            base_dir, self.config.index_name, file_hash, page_number
         )
     }
 

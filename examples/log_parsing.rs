@@ -46,7 +46,10 @@ fn main() -> anyhow::Result<()> {
     for entry in &entries {
         println!(
             "  {} | {} | {}",
-            entry.timestamp.map(|t| t.format("%H:%M:%S").to_string()).unwrap_or_default(),
+            entry
+                .timestamp
+                .map(|t| t.format("%H:%M:%S").to_string())
+                .unwrap_or_default(),
             entry.level,
             entry.message.chars().take(60).collect::<String>()
         );
@@ -62,9 +65,16 @@ fn main() -> anyhow::Result<()> {
 2024-01-15T10:30:03Z ERROR Failed to send notification: connection reset"#;
 
     let entries = parser.parse_content(mixed_logs, "api.log", None)?;
-    let errors: Vec<_> = entries.iter().filter(|e| e.level >= LogLevel::Error).collect();
+    let errors: Vec<_> = entries
+        .iter()
+        .filter(|e| e.level >= LogLevel::Error)
+        .collect();
 
-    println!("  Found {} error entries out of {} total:", errors.len(), entries.len());
+    println!(
+        "  Found {} error entries out of {} total:",
+        errors.len(),
+        entries.len()
+    );
     for error in errors {
         println!("    - {}", error.message);
     }
@@ -112,4 +122,3 @@ fn main() -> anyhow::Result<()> {
     println!("\n=== Example complete ===");
     Ok(())
 }
-

@@ -45,7 +45,12 @@ impl IndexingPipeline {
     }
 
     /// Index a directory and store vectors in Qdrant
-    pub async fn index(&self, root: &Path, index_name: &str, force: bool) -> Result<IndexingSummary> {
+    pub async fn index(
+        &self,
+        root: &Path,
+        index_name: &str,
+        force: bool,
+    ) -> Result<IndexingSummary> {
         let start = Instant::now();
 
         // Discover files
@@ -333,7 +338,8 @@ impl IndexingPipeline {
         for line in lines {
             let line_with_newline = format!("{}\n", line);
 
-            if current_chunk.len() + line_with_newline.len() > chunk_size && !current_chunk.is_empty()
+            if current_chunk.len() + line_with_newline.len() > chunk_size
+                && !current_chunk.is_empty()
             {
                 // Save current chunk
                 chunks.push((
@@ -350,7 +356,9 @@ impl IndexingPipeline {
                     slice_start += 1;
                 }
                 current_chunk = current_chunk[slice_start..].to_string();
-                chunk_start_line = current_line.saturating_sub((overlap_bytes / 50) as u32).max(1);
+                chunk_start_line = current_line
+                    .saturating_sub((overlap_bytes / 50) as u32)
+                    .max(1);
             }
 
             current_chunk.push_str(&line_with_newline);

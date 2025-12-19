@@ -123,8 +123,10 @@ mod tests {
 
     #[test]
     fn test_glob_match_directory() {
-        assert!(glob_match("node_modules/", "/project/node_modules/index.js"));
+        assert!(glob_match(
+            "node_modules/",
+            "/project/node_modules/index.js"
+        ));
         assert!(!glob_match("node_modules/", "/project/src/index.js"));
     }
 }
-

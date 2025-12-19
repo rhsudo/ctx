@@ -6,11 +6,10 @@
 //! - Multi-service correlation with temporal ordering
 //! - Integration with codebase search for root cause analysis
 
+mod engine;
 mod models;
 mod parser;
-mod engine;
 
-pub use models::{LogEntry, LogLevel, LogAnalysis, TimelineEvent, LogReference, Correlation};
-pub use parser::LogParser;
 pub use engine::LogAnalysisEngine;
-
+pub use models::{Correlation, LogAnalysis, LogEntry, LogLevel, LogReference, TimelineEvent};
+pub use parser::LogParser;
