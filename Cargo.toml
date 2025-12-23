@@ -6,6 +6,10 @@ members = [
     "packages/ctx-mcp",
     "packages/ctx-symbols",
     "packages/ctx-symbols-mcp",
+    "packages/ctx-ai",
+    "packages/ctx-ai-mcp",
+    "packages/ctx-git",
+    "packages/ctx-git-mcp",
 ]
 
 [workspace.package]

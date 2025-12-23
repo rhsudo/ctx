@@ -1,0 +1,42 @@
+[package]
+name = "ctx-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AI/RAG plugin for ctx - ask questions, debug issues, analyze logs"
+
+[lib]
+name = "ctx_ai"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ctx-ai"
+path = "src/bin/ctx-ai.rs"
+
+[dependencies]
+# Core library
+ctx-core = { path = "../ctx-core" }
+
+# ctx library (for search and debug engine access)
+ctx = { path = "../ctx" }
+
+# CLI
+clap = { workspace = true }
+
+# Async runtime
+tokio = { workspace = true }
+
+# Configuration
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Error handling
+anyhow = { workspace = true }
+
+# Utilities
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+colored = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
