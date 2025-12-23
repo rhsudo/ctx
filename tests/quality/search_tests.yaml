@@ -1,0 +1,72 @@
+# Quality tests for code search functionality
+name: "Code Search Quality Tests"
+description: "Validates that code search returns relevant results for common queries"
+
+defaults:
+  collection: "ctx"
+  limit: 10
+  timeout_ms: 5000
+
+tests:
+  # Basic function search
+  - name: "Find function by name"
+    query: "search function implementation"
+    assertions:
+      - type: not_empty
+      - type: score_above
+        threshold: 0.6
+      - type: max_latency
+        ms: 2000
+
+  # Symbol search
+  - name: "Find struct definition"
+    query: "SearchResult struct fields"
+    assertions:
+      - type: not_empty
+      - type: contains_text
+        text: "struct"
+      - type: score_above
+        threshold: 0.5
+
+  # API search
+  - name: "Find API endpoint handlers"
+    query: "MCP tool handler implementation"
+    assertions:
+      - type: not_empty
+      - type: result_count
+        min: 1
+        max: 20
+
+  # Error handling search
+  - name: "Find error types"
+    query: "error handling Result anyhow"
+    assertions:
+      - type: not_empty
+      - type: contains_text
+        text: "Error"
+
+  # Configuration search
+  - name: "Find configuration parsing"
+    query: "Config TOML parsing load"
+    tags: ["config"]
+    assertions:
+      - type: not_empty
+      - type: contains_file
+        pattern: "config"
+      - type: score_above
+        threshold: 0.5
+
+  # Test search
+  - name: "Find test implementations"
+    query: "unit test mock assertion"
+    tags: ["tests"]
+    assertions:
+      - type: not_empty
+      - type: contains_text
+        text: "test"
+
+  # Documentation search
+  - name: "Find documentation comments"
+    query: "documentation API usage examples"
+    assertions:
+      - type: not_empty

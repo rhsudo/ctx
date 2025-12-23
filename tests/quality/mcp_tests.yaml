@@ -1,0 +1,72 @@
+# Quality tests for MCP tool functionality
+name: "MCP Tool Quality Tests"
+description: "Validates MCP tool outputs for the VSCode extension"
+
+defaults:
+  collection: "ctx"
+  limit: 10
+
+tests:
+  # search_code tool tests
+  - name: "search_code returns relevant results"
+    query: "authentication login"
+    tags: ["mcp", "search"]
+    assertions:
+      - type: not_empty
+      - type: score_above
+        threshold: 0.4
+      - type: max_latency
+        ms: 3000
+
+  - name: "search_code handles complex queries"
+    query: "async function error handling retry logic"
+    tags: ["mcp", "search"]
+    assertions:
+      - type: not_empty
+      - type: result_count
+        min: 1
+
+  # Symbol-related tests
+  - name: "Find symbol definitions"
+    query: "TracingContext struct"
+    tags: ["mcp", "symbols"]
+    assertions:
+      - type: not_empty
+      - type: contains_text
+        text: "TracingContext"
+
+  # Code intelligence tests
+  - name: "Find function implementations"
+    query: "impl SearchEngine new"
+    tags: ["mcp", "intelligence"]
+    assertions:
+      - type: not_empty
+      - type: score_above
+        threshold: 0.3
+
+  # Error case handling
+  - name: "Empty collection handling"
+    query: "nonexistent function xyz123"
+    collection: "nonexistent_collection"
+    skip: true  # Skip this test - it tests error handling
+    assertions:
+      - type: result_count
+        max: 0
+
+  # Performance tests
+  - name: "Quick search response"
+    query: "main entry point"
+    tags: ["mcp", "performance"]
+    assertions:
+      - type: not_empty
+      - type: max_latency
+        ms: 1000
+
+  # Multi-file results
+  - name: "Results span multiple files"
+    query: "config configuration settings"
+    tags: ["mcp"]
+    assertions:
+      - type: not_empty
+      - type: result_count
+        min: 2

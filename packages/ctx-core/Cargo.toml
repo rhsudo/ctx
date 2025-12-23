@@ -22,6 +22,25 @@ shellexpand = { workspace = true }
 async-trait = { workspace = true }
 dirs = "5"
 
+# Observability (optional)
+prometheus = { workspace = true, optional = true }
+once_cell = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+rand = { workspace = true, optional = true }
+
+# Testing (optional)
+tempfile = { workspace = true, optional = true }
+serde_yaml = { version = "0.9", optional = true }
+regex = { workspace = true, optional = true }
+
+[features]
+default = []
+observability = ["prometheus", "once_cell", "reqwest", "tokio", "uuid", "chrono", "rand", "regex"]
+testing = ["tempfile", "serde_yaml", "regex"]
+
 [lib]
 name = "ctx_core"
 path = "src/lib.rs"

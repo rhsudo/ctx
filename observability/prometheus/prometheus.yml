@@ -1,0 +1,27 @@
+# Prometheus configuration for ctx observability
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+# Alerting configuration
+alerting:
+  alertmanagers: []
+
+# Rule files
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+# Scrape configurations
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # ctx metrics endpoint
+  # Uncomment when running ctx with metrics enabled
+  # - job_name: "ctx"
+  #   static_configs:
+  #     - targets: ["host.docker.internal:9091"]
+  #   metrics_path: /metrics
+  #   scrape_interval: 10s

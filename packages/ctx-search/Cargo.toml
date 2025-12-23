@@ -43,3 +43,9 @@ probe-code = { path = "../probe-code" }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+criterion = { workspace = true }
+rand = { workspace = true }
+
+[[bench]]
+name = "search_bench"
+harness = false
