@@ -28,6 +28,7 @@ use crate::search::{
     HybridSearch, ProbeSearch, QueryContext, SearchEngine, SearchFilter, SearchResult,
 };
 use ctx_core::config::Config;
+use ctx_core::observability::{SpanKind, TracingContext};
 
 /// MCP Server for ctx - exposes core search functionality
 pub struct McpServer {
@@ -596,53 +597,106 @@ impl ServerHandler for McpHandler {
         request: CallToolRequestParam,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
+        // Start tracing span for MCP tool call
+        let tracing_ctx = TracingContext::global();
+        let span = tracing_ctx.start_trace("mcp_call_tool", SpanKind::McpTool);
+        span.set_attribute("tool_name", request.name.to_string());
+
         let args = request.arguments.unwrap_or_default();
         let args_value: Value = serde_json::to_value(&args)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
-        match request.name.as_ref() {
+        let result = match request.name.as_ref() {
             "search_code" => match self.handle_search_code(&args_value).await {
-                Ok(value) => Ok(CallToolResult::success(vec![Content::text(
-                    serde_json::to_string_pretty(&value).unwrap_or_default(),
-                )])),
-                Err(e) => Ok(CallToolResult::error(vec![Content::text(format!(
-                    "Error: {}",
-                    e
-                ))])),
+                Ok(value) => {
+                    span.set_attribute("success", true);
+                    if let Some(count) = value.get("count").and_then(|v| v.as_i64()) {
+                        span.set_attribute("results_count", count);
+                    }
+                    span.end_ok();
+                    Ok(CallToolResult::success(vec![Content::text(
+                        serde_json::to_string_pretty(&value).unwrap_or_default(),
+                    )]))
+                }
+                Err(e) => {
+                    span.set_attribute("success", false);
+                    span.end_error(&e.to_string());
+                    Ok(CallToolResult::error(vec![Content::text(format!(
+                        "Error: {}",
+                        e
+                    ))]))
+                }
             },
 
             "list_files" => match self.handle_list_files(&args_value) {
-                Ok(value) => Ok(CallToolResult::success(vec![Content::text(
-                    serde_json::to_string_pretty(&value).unwrap_or_default(),
-                )])),
-                Err(e) => Ok(CallToolResult::error(vec![Content::text(format!(
-                    "Error: {}",
-                    e
-                ))])),
+                Ok(value) => {
+                    span.set_attribute("success", true);
+                    if let Some(count) = value.get("count").and_then(|v| v.as_i64()) {
+                        span.set_attribute("files_count", count);
+                    }
+                    span.end_ok();
+                    Ok(CallToolResult::success(vec![Content::text(
+                        serde_json::to_string_pretty(&value).unwrap_or_default(),
+                    )]))
+                }
+                Err(e) => {
+                    span.set_attribute("success", false);
+                    span.end_error(&e.to_string());
+                    Ok(CallToolResult::error(vec![Content::text(format!(
+                        "Error: {}",
+                        e
+                    ))]))
+                }
             },
 
             "get_file" => match self.handle_get_file(&args_value) {
-                Ok(content) => Ok(CallToolResult::success(vec![Content::text(content)])),
-                Err(e) => Ok(CallToolResult::error(vec![Content::text(format!(
-                    "Error: {}",
-                    e
-                ))])),
+                Ok(content) => {
+                    span.set_attribute("success", true);
+                    span.set_attribute("content_length", content.len() as i64);
+                    span.end_ok();
+                    Ok(CallToolResult::success(vec![Content::text(content)]))
+                }
+                Err(e) => {
+                    span.set_attribute("success", false);
+                    span.end_error(&e.to_string());
+                    Ok(CallToolResult::error(vec![Content::text(format!(
+                        "Error: {}",
+                        e
+                    ))]))
+                }
             },
 
             "query_structure" => match self.handle_query_structure(&args_value).await {
-                Ok(value) => Ok(CallToolResult::success(vec![Content::text(
-                    serde_json::to_string_pretty(&value).unwrap_or_default(),
-                )])),
-                Err(e) => Ok(CallToolResult::error(vec![Content::text(format!(
-                    "Error: {}",
-                    e
-                ))])),
+                Ok(value) => {
+                    span.set_attribute("success", true);
+                    if let Some(count) = value.get("count").and_then(|v| v.as_i64()) {
+                        span.set_attribute("results_count", count);
+                    }
+                    span.end_ok();
+                    Ok(CallToolResult::success(vec![Content::text(
+                        serde_json::to_string_pretty(&value).unwrap_or_default(),
+                    )]))
+                }
+                Err(e) => {
+                    span.set_attribute("success", false);
+                    span.end_error(&e.to_string());
+                    Ok(CallToolResult::error(vec![Content::text(format!(
+                        "Error: {}",
+                        e
+                    ))]))
+                }
             },
 
-            _ => Err(McpError::invalid_params(
-                format!("Unknown tool: {}", request.name),
-                None,
-            )),
-        }
+            _ => {
+                span.set_attribute("success", false);
+                span.end_error("Unknown tool");
+                Err(McpError::invalid_params(
+                    format!("Unknown tool: {}", request.name),
+                    None,
+                ))
+            }
+        };
+
+        result
     }
 }

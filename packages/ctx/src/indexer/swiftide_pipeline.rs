@@ -20,6 +20,7 @@ use swiftide::integrations::treesitter::CodeSplitter;
 use swiftide::traits::{ChunkerTransformer, EmbeddingModel, Transformer, WithIndexingDefaults};
 
 use ctx_core::config::{Config, EmbeddingProvider};
+use ctx_core::observability::{SpanKind, TracingContext};
 use ctx_symbols::SymbolExtractor;
 
 use super::content_type::ContentTypeClassifier;
@@ -47,11 +48,32 @@ impl SwiftidePipeline {
     ) -> Result<IndexingSummary> {
         let start = Instant::now();
 
+        // Start tracing span for the entire indexing operation
+        let tracing_ctx = TracingContext::global();
+        let root_span = tracing_ctx.start_trace("swiftide_pipeline_index", SpanKind::Indexing);
+        root_span.set_attribute("index_name", index_name);
+        root_span.set_attribute("root_path", root.to_string_lossy().to_string());
+        root_span.set_attribute("force", force);
+
         // Discover files using existing FileDiscovery to count
+        let discovery_span = root_span.child("file_discovery", SpanKind::FileProcess);
         let discovery = FileDiscovery::new(self.config.indexing.clone());
-        let files = discovery.discover(root)?;
+        let files = match discovery.discover(root) {
+            Ok(f) => {
+                discovery_span.set_attribute("files_found", f.len() as i64);
+                discovery_span.end_ok();
+                f
+            }
+            Err(e) => {
+                discovery_span.end_error(&e.to_string());
+                root_span.end_error(&e.to_string());
+                return Err(e);
+            }
+        };
 
         if files.is_empty() {
+            root_span.set_attribute("result", "no_files");
+            root_span.end_ok();
             return Ok(IndexingSummary {
                 files_processed: 0,
                 chunks_created: 0,
@@ -62,6 +84,7 @@ impl SwiftidePipeline {
         }
 
         tracing::info!("📁 Discovered {} files to index", files.len());
+        root_span.set_attribute("files_count", files.len() as i64);
 
         let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
 
@@ -181,9 +204,22 @@ impl SwiftidePipeline {
 
         let final_errors = errors.lock().unwrap().clone();
 
+        // Record final metrics and close span
+        let chunks_count = chunks_created.load(Ordering::Relaxed);
+        root_span.set_attribute("chunks_created", chunks_count as i64);
+        root_span.set_attribute("symbols_extracted", symbols_updated as i64);
+        root_span.set_attribute("error_count", final_errors.len() as i64);
+
+        if final_errors.is_empty() {
+            root_span.end_ok();
+        } else {
+            root_span.set_attribute("has_errors", true);
+            root_span.end_ok(); // Still mark as OK since we completed, just with errors
+        }
+
         Ok(IndexingSummary {
             files_processed: files_count as u64,
-            chunks_created: chunks_created.load(Ordering::Relaxed),
+            chunks_created: chunks_count,
             symbols_extracted: symbols_updated,
             errors: final_errors,
             duration_secs: start.elapsed().as_secs_f64(),

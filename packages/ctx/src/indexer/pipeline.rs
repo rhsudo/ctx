@@ -14,6 +14,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use ctx_core::config::Config;
+use ctx_core::observability::{SpanKind, TracingContext};
 
 use super::{ChunkMetadata, FileDiscovery, IndexingSummary};
 
@@ -53,11 +54,33 @@ impl IndexingPipeline {
     ) -> Result<IndexingSummary> {
         let start = Instant::now();
 
+        // Start tracing span for the entire indexing operation
+        let tracing_ctx = TracingContext::global();
+        let root_span = tracing_ctx.start_trace("indexing_pipeline_index", SpanKind::Indexing);
+        root_span.set_attribute("index_name", index_name);
+        root_span.set_attribute("root_path", root.to_string_lossy().to_string());
+        root_span.set_attribute("force", force);
+        root_span.set_attribute("pipeline_type", "primitive");
+
         // Discover files
+        let discovery_span = root_span.child("file_discovery", SpanKind::FileProcess);
         let discovery = FileDiscovery::new(self.config.indexing.clone());
-        let files = discovery.discover(root)?;
+        let files = match discovery.discover(root) {
+            Ok(f) => {
+                discovery_span.set_attribute("files_found", f.len() as i64);
+                discovery_span.end_ok();
+                f
+            }
+            Err(e) => {
+                discovery_span.end_error(&e.to_string());
+                root_span.end_error(&e.to_string());
+                return Err(e);
+            }
+        };
 
         if files.is_empty() {
+            root_span.set_attribute("result", "no_files");
+            root_span.end_ok();
             return Ok(IndexingSummary {
                 files_processed: 0,
                 chunks_created: 0,
@@ -66,6 +89,8 @@ impl IndexingPipeline {
                 duration_secs: start.elapsed().as_secs_f64(),
             });
         }
+
+        root_span.set_attribute("files_count", files.len() as i64);
 
         // Set up progress bar
         let progress = ProgressBar::new(files.len() as u64);
@@ -114,6 +139,17 @@ impl IndexingPipeline {
         }
 
         progress.finish_with_message("Indexing complete");
+
+        // Record final metrics and close span
+        root_span.set_attribute("chunks_created", chunks_created as i64);
+        root_span.set_attribute("error_count", errors.len() as i64);
+
+        if errors.is_empty() {
+            root_span.end_ok();
+        } else {
+            root_span.set_attribute("has_errors", true);
+            root_span.end_ok(); // Still mark as OK since we completed
+        }
 
         Ok(IndexingSummary {
             files_processed: files.len() as u64,
@@ -307,12 +343,33 @@ impl IndexingPipeline {
             return Ok(vec![]);
         }
 
+        // Start tracing span for embedding generation
+        let tracing_ctx = TracingContext::global();
+        let span = tracing_ctx.start_trace("generate_embeddings", SpanKind::Embedding);
+        span.set_attribute("text_count", texts.len() as i64);
+        span.set_attribute("model", self.config.embedding.model.clone());
+
+        // Estimate token count (rough approximation: ~4 chars per token)
+        let total_chars: usize = texts.iter().map(|t| t.len()).sum();
+        let estimated_tokens = total_chars / 4;
+        span.set_attribute("estimated_tokens", estimated_tokens as i64);
+
         let request = CreateEmbeddingRequestArgs::default()
             .model(&self.config.embedding.model)
             .input(EmbeddingInput::StringArray(texts.to_vec()))
             .build()?;
 
-        let response = client.embeddings().create(request).await?;
+        let response = match client.embeddings().create(request).await {
+            Ok(r) => {
+                span.set_attribute("embeddings_returned", r.data.len() as i64);
+                span.end_ok();
+                r
+            }
+            Err(e) => {
+                span.end_error(&e.to_string());
+                return Err(e.into());
+            }
+        };
 
         let mut embeddings: Vec<(usize, Vec<f32>)> = response
             .data

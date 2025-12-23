@@ -11,7 +11,7 @@ path = "src/lib.rs"
 
 [dependencies]
 # Core library (for Config)
-ctx-core = { path = "../ctx-core" }
+ctx-core = { path = "../ctx-core", features = ["observability"] }
 
 # Async runtime
 tokio = { workspace = true }

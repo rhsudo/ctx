@@ -8,6 +8,7 @@ use super::{
     SwiftideSearchEngine,
 };
 use anyhow::Result;
+use ctx_core::observability::{SpanKind, TracingContext};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -73,13 +74,32 @@ impl HybridSearch {
         context: &QueryContext,
         filter: &SearchFilter,
     ) -> Result<Vec<SearchResult>> {
+        // Start tracing span for hybrid search
+        let tracing_ctx = TracingContext::global();
+        let span = tracing_ctx.start_trace("hybrid_search", SpanKind::Search);
+        span.set_attribute("index_name", index_name);
+        span.set_attribute("query", query);
+        span.set_attribute("limit", limit as i64);
+        span.set_attribute("rrf_k", self.rrf_k);
+
         // If probe isn't available, fall back to semantic-only
         if !self.is_lexical_available() {
             tracing::debug!("Probe not available, falling back to semantic-only search");
-            return search_engine
+            span.set_attribute("search_mode", "semantic_only");
+            let result = search_engine
                 .search_with_filters(index_name, query, limit, context, filter)
                 .await;
+            match &result {
+                Ok(r) => {
+                    span.set_attribute("results_count", r.len() as i64);
+                    span.end_ok();
+                }
+                Err(e) => span.end_error(&e.to_string()),
+            }
+            return result;
         }
+
+        span.set_attribute("search_mode", "hybrid");
 
         // Run semantic and lexical search in parallel
         let semantic_limit = limit * 2; // Get more candidates for better fusion
@@ -90,18 +110,34 @@ impl HybridSearch {
             self.probe.lexical_search(query, lexical_limit, None)
         );
 
-        let semantic_results = semantic_result?;
+        let semantic_results = match semantic_result {
+            Ok(r) => {
+                span.set_attribute("semantic_results_count", r.len() as i64);
+                r
+            }
+            Err(e) => {
+                span.end_error(&e.to_string());
+                return Err(e);
+            }
+        };
+
         let lexical_results: Vec<SearchResult> = lexical_result
             .unwrap_or_else(|e| {
                 tracing::warn!("Lexical search failed, using semantic only: {}", e);
+                span.set_attribute("lexical_search_failed", true);
                 vec![]
             })
             .into_iter()
             .map(|r| r.to_search_result())
             .collect();
 
+        span.set_attribute("lexical_results_count", lexical_results.len() as i64);
+
         // Merge using RRF
         let merged = self.merge_rrf(semantic_results, lexical_results, limit);
+        span.set_attribute("merged_results_count", merged.len() as i64);
+        span.end_ok();
+
         Ok(merged)
     }
 

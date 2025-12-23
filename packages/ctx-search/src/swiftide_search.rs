@@ -14,6 +14,7 @@ use swiftide::integrations::openai::OpenAI;
 use swiftide::traits::EmbeddingModel;
 
 use ctx_core::config::{Config, EmbeddingProvider};
+use ctx_core::observability::{SpanKind, TracingContext};
 
 use super::rerank::RerankService;
 use super::strategy::{
@@ -313,13 +314,23 @@ impl SwiftideSearchEngine {
         context: &QueryContext,
         filter: &SearchFilter,
     ) -> Result<Vec<SearchResult>> {
+        // Start tracing span for search operation
+        let tracing_ctx = TracingContext::global();
+        let span = tracing_ctx.start_trace("search_with_filters", SpanKind::Search);
+        span.set_attribute("index_name", index_name);
+        span.set_attribute("query", query);
+        span.set_attribute("limit", limit as i64);
+        span.set_attribute("query_source", format!("{:?}", context.source));
+        span.set_attribute("query_target", format!("{:?}", context.target));
+
         let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
 
         // Validate collection schema matches current config
         tracing::debug!("Validating schema for collection: {}", collection_name);
-        self.validate_collection_schema(&collection_name)
-            .await
-            .context("Collection schema validation failed")?;
+        if let Err(e) = self.validate_collection_schema(&collection_name).await {
+            span.end_error(&e.to_string());
+            return Err(e.context("Collection schema validation failed"));
+        }
         tracing::debug!("Schema validation passed");
 
         // Determine query strategy based on context
@@ -389,6 +400,13 @@ impl SwiftideSearchEngine {
         if filter.file_patterns.is_some() || filter.exclude_patterns.is_some() {
             results.retain(|r| filter.matches_result(r));
         }
+
+        // Record results in span
+        span.set_attribute("results_count", results.len() as i64);
+        if let Some(first_result) = results.first() {
+            span.set_attribute("top_score", first_result.score as f64);
+        }
+        span.end_ok();
 
         Ok(results)
     }

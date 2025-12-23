@@ -11,7 +11,7 @@ path = "src/bin/ctx.rs"
 
 [dependencies]
 # Core library
-ctx-core = { path = "../ctx-core" }
+ctx-core = { path = "../ctx-core", features = ["observability"] }
 ctx-search = { path = "../ctx-search" }
 ctx-symbols = { path = "../ctx-symbols" }
 probe-code = { path = "../probe-code" }
