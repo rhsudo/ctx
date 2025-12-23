@@ -13,7 +13,7 @@ mod store;
 
 pub use call_graph::{CallDirection, CallExtractor, CallGraphNode, CallSite};
 pub use extractor::SymbolExtractor;
-pub use index::{SymbolIndex, SymbolQuery};
+pub use index::{SymbolIndex, SymbolIndexStats, SymbolQuery};
 pub use store::SymbolStore;
 
 use serde::{Deserialize, Serialize};

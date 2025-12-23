@@ -143,7 +143,7 @@ impl SymbolIndex {
 }
 
 /// Statistics about a symbol index
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct SymbolIndexStats {
     pub total_symbols: u64,
     pub functions: u64,

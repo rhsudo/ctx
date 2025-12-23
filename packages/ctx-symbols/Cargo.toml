@@ -1,0 +1,42 @@
+[package]
+name = "ctx-symbols"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Symbol analysis plugin for ctx - code intelligence and call graph analysis"
+
+[lib]
+name = "ctx_symbols"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ctx-symbols"
+path = "src/bin/ctx-symbols.rs"
+
+[dependencies]
+# Core library
+ctx-core = { path = "../ctx-core" }
+
+# ctx library (for search and indexer access)
+ctx = { path = "../ctx" }
+
+# CLI
+clap = { workspace = true }
+
+# Async runtime
+tokio = { workspace = true }
+
+# Configuration
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Error handling
+anyhow = { workspace = true }
+
+# Utilities
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+colored = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
