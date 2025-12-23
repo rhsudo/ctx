@@ -29,6 +29,7 @@ pub struct Cli {
 }
 
 #[derive(Subcommand)]
+#[command(allow_external_subcommands = true)]
 pub enum Commands {
     /// Index a codebase directory
     Index {
@@ -220,6 +221,10 @@ pub enum Commands {
 
     /// List discovered plugins
     ListPlugins,
+
+    /// External plugin command (ctx-<name>)
+    #[command(external_subcommand)]
+    External(Vec<String>),
 }
 
 #[derive(Subcommand)]

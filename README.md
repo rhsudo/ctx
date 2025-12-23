@@ -77,11 +77,54 @@ make serve
 ## Installation
 
 ```bash
-# From source
-cargo install --path .
+# From source (core only)
+cargo install --path packages/ctx
 
-# Or just build
+# Or build everything
 make release
+```
+
+### Plugins
+
+ctx uses a modular plugin architecture. The core `ctx` binary provides indexing, search, and MCP server functionality. Additional features are available as separate plugins:
+
+| Plugin | Description | Commands |
+|--------|-------------|----------|
+| `ctx-symbols` | Code intelligence: symbol search, call graphs, type hierarchy | `find`, `definition`, `references`, `callers`, `callees`, `implementations`, `hierarchy`, `impact`, `generics`, `stats`, `build-index` |
+| `ctx-git` | Git integration: diff analysis, blame search, change impact | `diff-analyze`, `blame-search`, `change-impact`, `blame` |
+| `ctx-ai` | AI-powered analysis: ask, debug, evaluate | `ask`, `debug`, `analyze`, `eval`, `session` |
+| `ctx-web` | Web research: search, multi-iteration research | `search`, `research` |
+| `ctx-docs` | Documentation indexing and search | `index`, `search`, `list`, `summarize` |
+
+Install plugins as needed:
+
+```bash
+cargo install --path packages/ctx-symbols
+cargo install --path packages/ctx-git
+cargo install --path packages/ctx-ai
+cargo install --path packages/ctx-web
+cargo install --path packages/ctx-docs
+```
+
+### MCP Servers
+
+Each plugin has a corresponding MCP server for LLM integration:
+
+| Server | Tools |
+|--------|-------|
+| `ctx-mcp` | `search_code`, `list_files`, `get_file`, `list_indexes` |
+| `ctx-symbols-mcp` | `find_symbol`, `find_definition`, `find_references`, `call_graph`, `find_implementations`, `type_hierarchy`, `impact_analysis`, `find_generic_instantiations` |
+| `ctx-git-mcp` | `diff_analyze`, `blame_search`, `change_impact` |
+| `ctx-ai-mcp` | `ask_codebase`, `debug_issue`, `analyze_logs`, `get_session_summary`, `record_attempt` |
+| `ctx-web-mcp` | `web_search`, `web_research` |
+| `ctx-docs-mcp` | `index_docs`, `search_docs`, `list_docs`, `summarize_docs` |
+
+Install MCP servers:
+
+```bash
+cargo install --path packages/ctx-mcp
+cargo install --path packages/ctx-symbols-mcp
+# etc.
 ```
 
 ## Examples

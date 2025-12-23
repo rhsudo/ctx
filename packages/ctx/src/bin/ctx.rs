@@ -544,7 +544,40 @@ async fn main() -> Result<()> {
                     for name in &found {
                         println!("  ctx-{}", name);
                     }
-                    println!("\nRun 'ctx-<plugin> --help' for usage information.");
+                    println!("\nRun 'ctx <plugin> --help' for usage information.");
+                }
+            }
+        }
+
+        Commands::External(args) => {
+            // Delegate to external plugin: ctx foo -> ctx-foo
+            if args.is_empty() {
+                anyhow::bail!("No external command specified");
+            }
+
+            let plugin_name = format!("ctx-{}", &args[0]);
+            let plugin_args = &args[1..];
+
+            // Try to find and execute the plugin
+            let status = std::process::Command::new(&plugin_name)
+                .args(plugin_args)
+                .status();
+
+            match status {
+                Ok(status) => {
+                    if !status.success() {
+                        std::process::exit(status.code().unwrap_or(1));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    eprintln!("error: '{}' is not a ctx command or plugin", args[0]);
+                    eprintln!();
+                    eprintln!("To see available commands: ctx --help");
+                    eprintln!("To see installed plugins:  ctx list-plugins");
+                    std::process::exit(1);
+                }
+                Err(e) => {
+                    anyhow::bail!("Failed to run plugin '{}': {}", plugin_name, e);
                 }
             }
         }
