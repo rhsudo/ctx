@@ -2,7 +2,7 @@
 
 use regex::Regex;
 
-use crate::spec::schema::{Delta, Requirement, Scenario};
+use crate::schema::{Delta, Requirement, Scenario};
 
 /// Parser for delta operations in change spec files.
 pub struct DeltaParser;
@@ -218,7 +218,7 @@ impl DeltaParser {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::schema::DeltaOperation;
+    use crate::schema::DeltaOperation;
 
     const SAMPLE_DELTA_SPEC: &str = r#"# cli
 

@@ -503,7 +503,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Spec { args } => {
-            ctx::spec::commands::execute(args).await?;
+            ctx_spec::commands::execute(args).await?;
         }
 
         Commands::ListPlugins => {

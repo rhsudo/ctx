@@ -15,6 +15,7 @@ ctx-core = { path = "../ctx-core", features = ["observability"] }
 ctx-search = { path = "../ctx-search" }
 ctx-symbols = { path = "../ctx-symbols" }
 probe-code = { path = "../probe-code" }
+ctx-spec = { path = "../ctx-spec" }
 
 # CLI
 clap = { workspace = true }
@@ -78,9 +79,6 @@ image = { workspace = true }
 dialoguer = { workspace = true }
 urlencoding = { workspace = true }
 quick-xml = { workspace = true }
-
-# Markdown parsing (for OpenSpec)
-pulldown-cmark = "0.12"
 
 # probe_embedded is set dynamically by build.rs when probe binary is found
 [features]

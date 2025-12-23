@@ -1,7 +1,7 @@
 //! Validation rules for specs and changes.
 
 use super::ValidationIssue;
-use crate::spec::schema::{Change, Requirement, Spec};
+use crate::schema::{Change, Requirement, Spec};
 
 /// A validation rule that can be applied to specs or changes.
 pub trait ValidationRule {
@@ -232,7 +232,7 @@ fn truncate_text(text: &str, max_len: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::schema::Scenario;
+    use crate::schema::Scenario;
 
     #[test]
     fn test_spec_has_purpose() {

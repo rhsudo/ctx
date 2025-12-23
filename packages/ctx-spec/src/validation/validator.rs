@@ -2,7 +2,7 @@
 
 use super::rules::ValidationRules;
 use super::{ValidationIssue, ValidationReport};
-use crate::spec::schema::{Change, Spec};
+use crate::schema::{Change, Spec};
 
 /// Configuration for the validator.
 #[derive(Debug, Clone)]
@@ -201,7 +201,7 @@ impl Default for Validator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::schema::{Delta, Requirement, Scenario};
+    use crate::schema::{Delta, Requirement, Scenario};
 
     fn sample_valid_spec() -> Spec {
         let mut spec = Spec::new("auth", "This spec defines authentication requirements");

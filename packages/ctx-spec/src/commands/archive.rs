@@ -7,10 +7,10 @@ use dialoguer::{theme::ColorfulTheme, Confirm};
 use serde_json::json;
 use std::path::Path;
 
-use crate::spec::parsers::ChangeParser;
-use crate::spec::schema::DeltaOperation;
-use crate::spec::utils::{find_change, find_openspec_root};
-use crate::spec::validation::Validator;
+use crate::parsers::ChangeParser;
+use crate::schema::DeltaOperation;
+use crate::utils::{find_change, find_openspec_root};
+use crate::validation::Validator;
 
 /// Archive a completed change.
 pub async fn archive(
@@ -130,7 +130,7 @@ pub async fn archive(
 /// Apply a delta to its target spec.
 fn apply_delta(
     openspec_root: &Path,
-    delta: &crate::spec::schema::Delta,
+    delta: &crate::schema::Delta,
 ) -> Result<()> {
     let spec_dir = openspec_root.join("specs").join(&delta.spec);
     let spec_file = spec_dir.join("spec.md");

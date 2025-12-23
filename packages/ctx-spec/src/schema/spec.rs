@@ -76,7 +76,7 @@ impl Spec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::schema::Scenario;
+    use crate::schema::Scenario;
 
     #[test]
     fn test_spec_creation() {

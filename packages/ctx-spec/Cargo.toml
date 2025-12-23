@@ -1,0 +1,40 @@
+[package]
+name = "ctx-spec"
+version.workspace = true
+edition.workspace = true
+description = "OpenSpec plugin for spec-driven development workflows"
+license.workspace = true
+
+[[bin]]
+name = "ctx-spec"
+path = "src/bin/ctx-spec.rs"
+
+[dependencies]
+# CLI
+clap = { workspace = true }
+
+# Async runtime
+tokio = { workspace = true }
+
+# Configuration
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Error handling
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+
+# Utilities
+colored = { workspace = true }
+regex = { workspace = true }
+chrono = { workspace = true }
+walkdir = { workspace = true }
+
+# Interactive prompts
+dialoguer = { workspace = true }
+
+# Markdown parsing
+pulldown-cmark = "0.12"
+
+[dev-dependencies]
+tempfile = { workspace = true }

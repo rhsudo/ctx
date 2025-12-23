@@ -5,8 +5,8 @@ use colored::Colorize;
 use serde_json::json;
 use std::path::Path;
 
-use crate::spec::parsers::ChangeParser;
-use crate::spec::utils::{discover_changes, discover_specs, find_openspec_root, ItemType};
+use crate::parsers::ChangeParser;
+use crate::utils::{discover_changes, discover_specs, find_openspec_root, ItemType};
 
 /// List changes or specs.
 pub async fn list(path: &Path, show_specs: bool, include_archive: bool, json: bool) -> Result<()> {

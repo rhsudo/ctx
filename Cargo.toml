@@ -15,6 +15,7 @@ members = [
     "packages/ctx-docs",
     "packages/ctx-docs-mcp",
     "packages/probe-code",
+    "packages/ctx-spec",
 ]
 
 [workspace.package]

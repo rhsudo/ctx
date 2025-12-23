@@ -4,10 +4,10 @@ use anyhow::Result;
 use colored::Colorize;
 use std::path::Path;
 
-use crate::spec::configurators::{ClaudeConfigurator, CodexConfigurator, CopilotConfigurator, Configurator};
-use crate::spec::templates;
-use crate::spec::utils::interactive::{AiTool, ToolSelector};
-use crate::spec::utils::write_file;
+use crate::configurators::{ClaudeConfigurator, CodexConfigurator, CopilotConfigurator, Configurator};
+use crate::templates;
+use crate::utils::interactive::{AiTool, ToolSelector};
+use crate::utils::write_file;
 
 /// Initialize OpenSpec directory structure.
 pub async fn init(path: &Path, tools_str: Option<&str>, non_interactive: bool) -> Result<()> {

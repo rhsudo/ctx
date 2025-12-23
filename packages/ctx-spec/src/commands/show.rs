@@ -5,9 +5,9 @@ use colored::Colorize;
 use serde_json::json;
 use std::path::Path;
 
-use crate::spec::parsers::{ChangeParser, MarkdownParser, RequirementBlockParser};
-use crate::spec::schema::DeltaOperation;
-use crate::spec::utils::{find_change, find_item, find_openspec_root, find_spec, ItemType};
+use crate::parsers::{ChangeParser, MarkdownParser, RequirementBlockParser};
+use crate::schema::DeltaOperation;
+use crate::utils::{find_change, find_item, find_openspec_root, find_spec, ItemType};
 
 /// Show details of a change or spec.
 pub async fn show(

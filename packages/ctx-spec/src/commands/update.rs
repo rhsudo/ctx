@@ -5,9 +5,9 @@ use colored::Colorize;
 use serde_json::json;
 use std::path::Path;
 
-use crate::spec::configurators::{ClaudeConfigurator, CodexConfigurator, CopilotConfigurator, Configurator};
-use crate::spec::templates;
-use crate::spec::utils::{find_openspec_root, write_file};
+use crate::configurators::{ClaudeConfigurator, CodexConfigurator, CopilotConfigurator, Configurator};
+use crate::templates;
+use crate::utils::{find_openspec_root, write_file};
 
 /// Update AI tool instruction files.
 pub async fn update(path: &Path, json_output: bool) -> Result<()> {

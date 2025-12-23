@@ -14,7 +14,7 @@ pub use show::show;
 pub use update::update;
 pub use validate::validate;
 
-use crate::spec::cli::{SpecArgs, SpecCommand};
+use crate::cli::{SpecArgs, SpecCommand};
 use anyhow::Result;
 
 /// Execute a spec command.

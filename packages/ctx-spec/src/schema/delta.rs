@@ -166,7 +166,7 @@ impl Delta {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::schema::Scenario;
+    use crate::schema::Scenario;
 
     #[test]
     fn test_delta_operation_from_header() {

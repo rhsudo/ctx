@@ -148,7 +148,7 @@ impl Change {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::schema::{Requirement, Scenario};
+    use crate::schema::{Requirement, Scenario};
 
     #[test]
     fn test_change_creation() {

@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use regex::Regex;
 
 use super::{DeltaParser, MarkdownParser};
-use crate::spec::schema::{Change, Task, TaskStatus};
+use crate::schema::{Change, Task, TaskStatus};
 
 /// Parser for change directories.
 pub struct ChangeParser;

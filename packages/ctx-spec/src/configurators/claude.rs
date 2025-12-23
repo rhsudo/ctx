@@ -4,8 +4,8 @@ use anyhow::Result;
 use std::path::Path;
 
 use super::Configurator;
-use crate::spec::templates;
-use crate::spec::utils::write_file;
+use crate::templates;
+use crate::utils::write_file;
 
 /// Configurator for Claude Code.
 pub struct ClaudeConfigurator;

@@ -1,8 +1,8 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
-// Re-export spec CLI types
-pub use crate::spec::cli::{SpecArgs, SpecCommand};
+// Re-export spec CLI types from ctx-spec
+pub use ctx_spec::cli::{SpecArgs, SpecCommand};
 
 /// Pipeline implementation to use for indexing
 #[derive(Debug, Clone, Copy, Default, ValueEnum)]

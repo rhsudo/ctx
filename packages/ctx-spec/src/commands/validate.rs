@@ -5,10 +5,10 @@ use colored::Colorize;
 use serde_json::json;
 use std::path::Path;
 
-use crate::spec::parsers::{ChangeParser, MarkdownParser, RequirementBlockParser};
-use crate::spec::schema::Spec;
-use crate::spec::utils::{discover_changes, discover_specs, find_item, find_openspec_root, ItemType};
-use crate::spec::validation::{ValidationLevel, ValidationReport, Validator, ValidatorConfig};
+use crate::parsers::{ChangeParser, MarkdownParser, RequirementBlockParser};
+use crate::schema::Spec;
+use crate::utils::{discover_changes, discover_specs, find_item, find_openspec_root, ItemType};
+use crate::validation::{ValidationLevel, ValidationReport, Validator, ValidatorConfig};
 
 /// Validate changes or specs.
 pub async fn validate(

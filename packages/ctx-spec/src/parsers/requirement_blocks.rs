@@ -2,7 +2,7 @@
 
 use regex::Regex;
 
-use crate::spec::schema::{Requirement, Scenario};
+use crate::schema::{Requirement, Scenario};
 
 /// Parser for extracting requirements from markdown content.
 pub struct RequirementBlockParser;
