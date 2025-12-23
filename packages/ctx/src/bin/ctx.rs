@@ -502,6 +502,10 @@ async fn main() -> Result<()> {
             println!("Configuration saved to {}", path.display());
         }
 
+        Commands::Spec { args } => {
+            ctx::spec::commands::execute(args).await?;
+        }
+
         Commands::ListPlugins => {
             println!("Discovering plugins...\n");
 

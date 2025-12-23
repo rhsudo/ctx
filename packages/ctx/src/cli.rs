@@ -1,6 +1,9 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
+// Re-export spec CLI types
+pub use crate::spec::cli::{SpecArgs, SpecCommand};
+
 /// Pipeline implementation to use for indexing
 #[derive(Debug, Clone, Copy, Default, ValueEnum)]
 pub enum PipelineType {
@@ -221,6 +224,12 @@ pub enum Commands {
 
     /// List discovered plugins
     ListPlugins,
+
+    /// OpenSpec functionality for spec-driven development
+    Spec {
+        #[command(flatten)]
+        args: SpecArgs,
+    },
 
     /// External plugin command (ctx-<name>)
     #[command(external_subcommand)]

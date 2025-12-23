@@ -29,6 +29,7 @@
 pub mod cli;
 pub mod indexer;
 pub mod mcp;
+pub mod spec;
 
 // Re-export core types from ctx-core for convenience
 pub use ctx_core::config;
