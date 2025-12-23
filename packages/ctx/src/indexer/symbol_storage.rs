@@ -3,9 +3,9 @@
 //! This module provides a transformer that extracts symbols from node metadata
 //! and stores them in a dedicated symbol collection for code intelligence features.
 
+use anyhow::Result;
 use ctx_core::config::Config;
 use ctx_symbols::{Symbol, SymbolStore};
-use anyhow::Result;
 use std::sync::Arc;
 use swiftide::indexing::Node;
 use swiftide::traits::{Transformer, WithIndexingDefaults};

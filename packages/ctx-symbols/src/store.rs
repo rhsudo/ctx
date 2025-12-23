@@ -5,8 +5,8 @@ use super::{
     AffectedSymbol, GenericInstantiation, ImpactAnalysisResult, ImpactType, Symbol, SymbolKind,
     SymbolRelations, SymbolSearchResult, TypeHierarchyDirection, TypeHierarchyNode, Visibility,
 };
-use ctx_core::config::{Config, EmbeddingProvider};
 use anyhow::{Context, Result};
+use ctx_core::config::{Config, EmbeddingProvider};
 use qdrant_client::qdrant::{
     Condition, CreateCollectionBuilder, Distance, Filter, PointStruct, ScrollPointsBuilder,
     SearchPointsBuilder, UpsertPointsBuilder, Value as QdrantValue, VectorParamsBuilder,

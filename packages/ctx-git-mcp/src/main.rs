@@ -125,16 +125,19 @@ async fn serve_stdio(config: Config, index_name: Option<String>) -> Result<()> {
     Ok(())
 }
 
-async fn serve_sse(host: &str, port: u16, config: Config, index_name: Option<String>) -> Result<()> {
+async fn serve_sse(
+    host: &str,
+    port: u16,
+    config: Config,
+    index_name: Option<String>,
+) -> Result<()> {
     let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
     let sse_server = SseServer::serve(addr).await?;
 
     let ct = sse_server.with_service(move || {
         let config = config.clone();
         let index_name = index_name.clone();
-        futures::executor::block_on(async {
-            GitMcpHandler::new(config, index_name).await.unwrap()
-        })
+        futures::executor::block_on(async { GitMcpHandler::new(config, index_name).await.unwrap() })
     });
 
     ct.cancelled().await;
@@ -266,7 +269,10 @@ impl GitMcpHandler {
             .and_then(|v| v.as_str())
             .ok_or_else(|| McpError::invalid_params("range is required", None))?;
 
-        let files_only = args.get("files_only").and_then(|v| v.as_bool()).unwrap_or(false);
+        let files_only = args
+            .get("files_only")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let index_name = self.get_index_name(args);
 
         if files_only {
@@ -335,14 +341,11 @@ impl GitMcpHandler {
             .and_then(|v| v.as_str())
             .ok_or_else(|| McpError::invalid_params("query is required", None))?;
 
-        let files = args
-            .get("files")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect()
-            });
+        let files = args.get("files").and_then(|v| v.as_array()).map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        });
 
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
 
@@ -371,7 +374,10 @@ impl GitMcpHandler {
             .and_then(|v| v.as_str())
             .ok_or_else(|| McpError::invalid_params("file is required", None))?;
 
-        let transitive = args.get("transitive").and_then(|v| v.as_bool()).unwrap_or(false);
+        let transitive = args
+            .get("transitive")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let index_name = self.get_index_name(args);
 
         let result = commands::analyze_change_impact(file, &index_name, transitive)
@@ -388,12 +394,15 @@ impl GitMcpHandler {
         });
 
         if let Some(callers) = result.transitive_callers {
-            response["transitive_callers"] = json!(callers.iter().map(|c| json!({
-                "name": c.name,
-                "file_path": c.file_path,
-                "line": c.line,
-                "depth": c.depth
-            })).collect::<Vec<_>>());
+            response["transitive_callers"] = json!(callers
+                .iter()
+                .map(|c| json!({
+                    "name": c.name,
+                    "file_path": c.file_path,
+                    "line": c.line,
+                    "depth": c.depth
+                }))
+                .collect::<Vec<_>>());
         }
 
         Ok(response)

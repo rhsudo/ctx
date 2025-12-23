@@ -20,8 +20,8 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ctx_core::config::{ChatConfig, ReasoningConfig};
 use crate::{SearchEngine, SearchResult};
+use ctx_core::config::{ChatConfig, ReasoningConfig};
 
 /// Answer from the reasoning pipeline
 #[derive(Debug, Clone, Serialize, Deserialize)]

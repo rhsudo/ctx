@@ -3,12 +3,12 @@
 //! This module provides the command implementations for the ctx-git CLI
 //! and MCP server.
 
+use crate::{
+    analyze_diff_impact, analyze_file_impact, BlameEntry, BlameInfo, DiffAnalysis, FileImpact,
+    FileImpactAnalysis, GitRepo,
+};
 use anyhow::Result;
 use ctx_core::config::Config;
-use crate::{
-    analyze_diff_impact, analyze_file_impact, BlameEntry, BlameInfo, DiffAnalysis,
-    FileImpact, FileImpactAnalysis, GitRepo,
-};
 use ctx_symbols::{CallGraphNode, SymbolStore};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -178,11 +178,7 @@ fn collect_all_callers(node: &CallGraphNode, callers: &mut Vec<CallerInfo>) {
     }
 }
 
-fn collect_all_callers_recursive(
-    node: &CallGraphNode,
-    callers: &mut Vec<CallerInfo>,
-    depth: u32,
-) {
+fn collect_all_callers_recursive(node: &CallGraphNode, callers: &mut Vec<CallerInfo>, depth: u32) {
     for child in &node.children {
         callers.push(CallerInfo {
             name: child.name.clone(),

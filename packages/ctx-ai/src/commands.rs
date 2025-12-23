@@ -3,10 +3,10 @@
 //! This module provides the command implementations for the ctx-ai CLI
 //! and MCP server.
 
-use anyhow::{Context, Result};
-use ctx_core::config::Config;
 use crate::debug::{DebugAnalysis, DebugEngine};
 use crate::eval::{EvalResult, EvalSet, RagasEvaluator};
+use anyhow::{Context, Result};
+use ctx_core::config::Config;
 use ctx_search::{ReasoningAnswer, ReasoningPipeline, SearchEngine};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -98,7 +98,13 @@ pub async fn ask_codebase_streaming<W: Write>(
     )?;
 
     pipeline
-        .reason_streaming(question, options.hyde, options.expand, options.limit, writer)
+        .reason_streaming(
+            question,
+            options.hyde,
+            options.expand,
+            options.limit,
+            writer,
+        )
         .await
 }
 
@@ -147,7 +153,9 @@ pub async fn debug_issue_streaming<W: Write>(
     let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
     let debug_engine = DebugEngine::new(chat_config, search_engine, index_name.to_string())?;
 
-    debug_engine.analyze_streaming(description, error_text, writer).await
+    debug_engine
+        .analyze_streaming(description, error_text, writer)
+        .await
 }
 
 /// Options for analyze command

@@ -315,7 +315,9 @@ mod tests {
 
     fn parse_yaml(source: &str) -> tree_sitter::Tree {
         let mut parser = Parser::new();
-        parser.set_language(&tree_sitter_yaml::LANGUAGE.into()).unwrap();
+        parser
+            .set_language(&tree_sitter_yaml::LANGUAGE.into())
+            .unwrap();
         parser.parse(source, None).unwrap()
     }
 

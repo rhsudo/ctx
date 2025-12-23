@@ -150,11 +150,7 @@ async fn main() -> Result<()> {
                 if json {
                     println!("{}", serde_json::to_string_pretty(&diff)?);
                 } else {
-                    println!(
-                        "{} analyzing {}",
-                        "Diff".bold().green(),
-                        range.cyan()
-                    );
+                    println!("{} analyzing {}", "Diff".bold().green(), range.cyan());
                     println!(
                         "  {} files changed ({} additions, {} deletions)\n",
                         diff.changed_files.len(),
@@ -186,11 +182,7 @@ async fn main() -> Result<()> {
                 if json {
                     println!("{}", serde_json::to_string_pretty(&result)?);
                 } else {
-                    println!(
-                        "{} analyzing {}",
-                        "Diff".bold().green(),
-                        range.cyan()
-                    );
+                    println!("{} analyzing {}", "Diff".bold().green(), range.cyan());
                     println!(
                         "  {} files changed ({} additions, {} deletions)\n",
                         result.diff.changed_files.len(),
@@ -227,14 +219,8 @@ async fn main() -> Result<()> {
                                 ctx_git::RiskLevel::Critical => "Critical".red().bold(),
                             }
                         );
-                        println!(
-                            "  Overall Impact Score: {:.2}",
-                            impact.overall_impact_score
-                        );
-                        println!(
-                            "  Total Affected Files: {}",
-                            impact.total_affected_files
-                        );
+                        println!("  Overall Impact Score: {:.2}", impact.overall_impact_score);
+                        println!("  Total Affected Files: {}", impact.total_affected_files);
 
                         if !impact.recommendations.is_empty() {
                             println!("\n  {}:", "Recommendations".bold());
@@ -264,7 +250,11 @@ async fn main() -> Result<()> {
                 println!(
                     "{} {} matching '{}':\n",
                     results.len().to_string().bold(),
-                    if results.len() == 1 { "result" } else { "results" },
+                    if results.len() == 1 {
+                        "result"
+                    } else {
+                        "results"
+                    },
                     query.cyan()
                 );
 
@@ -299,11 +289,7 @@ async fn main() -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else {
-                println!(
-                    "{} for {}:\n",
-                    "Change Impact".bold().green(),
-                    file.cyan()
-                );
+                println!("{} for {}:\n", "Change Impact".bold().green(), file.cyan());
 
                 let impact = &result.file_impact;
                 println!("  Impact Score: {:.2}", impact.impact_score);
@@ -341,10 +327,7 @@ async fn main() -> Result<()> {
                         println!("    - {}", dep.dimmed());
                     }
                     if impact.dependent_files.len() > 10 {
-                        println!(
-                            "    ... and {} more",
-                            impact.dependent_files.len() - 10
-                        );
+                        println!("    ... and {} more", impact.dependent_files.len() - 10);
                     }
                 }
 

@@ -3,12 +3,12 @@
 //! This module provides the command implementations for the ctx-docs CLI
 //! and MCP server.
 
-use anyhow::Result;
-use ctx_core::config::Config;
 use crate::{
     DocsCrawler, DocsIndexingPipeline, DocsSearchEngine, DocsSearchResult, DocsSummarizer,
     DocsSummary,
 };
+use anyhow::Result;
+use ctx_core::config::Config;
 use serde::{Deserialize, Serialize};
 
 /// Index documentation from a URL or local path

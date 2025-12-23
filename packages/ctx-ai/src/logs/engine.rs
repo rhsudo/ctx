@@ -20,9 +20,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::debug::{InvestigationStep, LikelyCause};
+use ctx_core::config::ChatConfig;
 use ctx_core::types::CodeReference;
 use ctx_search::{QueryContext, SearchEngine, SearchResult};
-use ctx_core::config::ChatConfig;
 
 use super::models::{Correlation, LogAnalysis, LogEntry, LogLevel, LogReference, TimelineEvent};
 use super::parser::LogParser;
@@ -197,7 +197,13 @@ impl LogAnalysisEngine {
                             let results = self.search_indexes(query, limit, index).await?;
 
                             for result in &results {
-                                all_code_refs.push(CodeReference::from_search_result(result.file_path.clone(), result.start_line, result.end_line, result.content.clone(), result.language.clone()));
+                                all_code_refs.push(CodeReference::from_search_result(
+                                    result.file_path.clone(),
+                                    result.start_line,
+                                    result.end_line,
+                                    result.content.clone(),
+                                    result.language.clone(),
+                                ));
                             }
 
                             self.format_search_results(&results)
@@ -392,7 +398,13 @@ impl LogAnalysisEngine {
                             let results = self.search_indexes(query, limit, index).await?;
 
                             for result in &results {
-                                all_code_refs.push(CodeReference::from_search_result(result.file_path.clone(), result.start_line, result.end_line, result.content.clone(), result.language.clone()));
+                                all_code_refs.push(CodeReference::from_search_result(
+                                    result.file_path.clone(),
+                                    result.start_line,
+                                    result.end_line,
+                                    result.content.clone(),
+                                    result.language.clone(),
+                                ));
                             }
 
                             self.format_search_results(&results)

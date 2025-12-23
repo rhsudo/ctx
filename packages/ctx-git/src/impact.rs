@@ -2,9 +2,9 @@
 
 use super::diff::DiffAnalysis;
 use super::repo::GitRepo;
+use anyhow::Result;
 use ctx_core::config::Config;
 use ctx_symbols::SymbolStore;
-use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 

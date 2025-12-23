@@ -21,9 +21,7 @@ pub struct ProbeSymbolAdapter {
 impl ProbeSymbolAdapter {
     /// Create a new Probe symbol adapter
     pub fn new() -> Self {
-        Self {
-            min_name_length: 2,
-        }
+        Self { min_name_length: 2 }
     }
 
     /// Check if a language is supported by Probe
@@ -41,10 +39,7 @@ impl ProbeSymbolAdapter {
         file_path: &Path,
         start_line_offset: u32,
     ) -> Vec<Symbol> {
-        let extension = file_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("");
+        let extension = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
         // Check if language is supported
         if !Self::is_language_supported(extension) {
@@ -57,10 +52,7 @@ impl ProbeSymbolAdapter {
 
         // Parse with Probe to get code blocks
         let blocks = match parse_file_for_code_blocks(
-            content,
-            extension,
-            &all_lines,
-            true, // allow_tests - we filter separately
+            content, extension, &all_lines, true, // allow_tests - we filter separately
             None,
         ) {
             Ok(blocks) => blocks,
@@ -180,7 +172,9 @@ impl ProbeSymbolAdapter {
     /// Extract signature from code
     fn extract_signature(&self, code: &str) -> Option<String> {
         // Get the first line or the line containing the opening brace
-        let sig_end = code.find('{').unwrap_or_else(|| code.find('\n').unwrap_or(code.len()));
+        let sig_end = code
+            .find('{')
+            .unwrap_or_else(|| code.find('\n').unwrap_or(code.len()));
         let signature = code[..sig_end].trim();
 
         if signature.is_empty() {
@@ -667,7 +661,9 @@ pub trait Auth {
         assert!(!symbols.is_empty());
 
         let names: Vec<&str> = symbols.iter().map(|s| s.name.as_str()).collect();
-        assert!(names.contains(&"authenticate") || names.iter().any(|n| n.contains("authenticate")));
+        assert!(
+            names.contains(&"authenticate") || names.iter().any(|n| n.contains("authenticate"))
+        );
     }
 
     #[test]

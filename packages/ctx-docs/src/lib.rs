@@ -23,11 +23,11 @@
 
 pub mod crawler;
 mod discovery;
+pub mod docgen;
 mod indexer;
 mod models;
 mod search;
 mod summarizer;
-pub mod docgen;
 
 pub mod commands;
 

@@ -238,9 +238,10 @@ impl ChunkerTransformer for ProbeChunker {
                             .collect(),
                     ),
                 );
-                new_node
-                    .metadata
-                    .insert("chunker".to_string(), serde_json::Value::String("probe".to_string()));
+                new_node.metadata.insert(
+                    "chunker".to_string(),
+                    serde_json::Value::String("probe".to_string()),
+                );
 
                 Ok(new_node)
             })

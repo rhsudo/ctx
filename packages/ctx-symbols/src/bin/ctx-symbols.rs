@@ -24,7 +24,10 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use colored::Colorize;
-use ctx_symbols::{commands, CallGraphNode, Symbol, SymbolKind, TypeHierarchyDirection, TypeHierarchyNode, Visibility};
+use ctx_symbols::{
+    commands, CallGraphNode, Symbol, SymbolKind, TypeHierarchyDirection, TypeHierarchyNode,
+    Visibility,
+};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 /// Symbol analysis plugin for ctx
@@ -274,8 +277,8 @@ async fn main() -> Result<()> {
             let index_name = index.unwrap_or(default_index);
             let kind = kind.and_then(|k| SymbolKind::parse(&k));
 
-            let results = commands::find_symbols(&name, kind, file.as_deref(), &index_name, limit)
-                .await?;
+            let results =
+                commands::find_symbols(&name, kind, file.as_deref(), &index_name, limit).await?;
 
             if output == "json" {
                 println!("{}", serde_json::to_string_pretty(&results)?);
@@ -285,7 +288,11 @@ async fn main() -> Result<()> {
                 println!(
                     "{} {} matching '{}':\n",
                     results.len().to_string().bold(),
-                    if results.len() == 1 { "symbol" } else { "symbols" },
+                    if results.len() == 1 {
+                        "symbol"
+                    } else {
+                        "symbols"
+                    },
                     name.cyan()
                 );
                 for result in results {
@@ -294,7 +301,11 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Definition { name, index, output } => {
+        Commands::Definition {
+            name,
+            index,
+            output,
+        } => {
             let index_name = index.unwrap_or(default_index);
 
             match commands::find_definition(&name, &index_name).await? {
@@ -330,7 +341,11 @@ async fn main() -> Result<()> {
                 println!(
                     "{} {} to '{}':\n",
                     refs.len().to_string().bold(),
-                    if refs.len() == 1 { "reference" } else { "references" },
+                    if refs.len() == 1 {
+                        "reference"
+                    } else {
+                        "references"
+                    },
                     name.cyan()
                 );
                 for r in refs {
@@ -419,8 +434,8 @@ async fn main() -> Result<()> {
             output,
         } => {
             let index_name = index.unwrap_or(default_index);
-            let dir = TypeHierarchyDirection::parse(&direction)
-                .unwrap_or(TypeHierarchyDirection::Both);
+            let dir =
+                TypeHierarchyDirection::parse(&direction).unwrap_or(TypeHierarchyDirection::Both);
 
             let hierarchy = commands::get_type_hierarchy(&name, &index_name, dir, depth).await?;
 
@@ -549,7 +564,10 @@ async fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&stats)?);
             } else {
                 println!("Symbol statistics for '{}':\n", index_name.cyan());
-                println!("  Total symbols: {}", stats.total_symbols.to_string().bold());
+                println!(
+                    "  Total symbols: {}",
+                    stats.total_symbols.to_string().bold()
+                );
                 println!("  Functions:     {}", stats.functions);
                 println!("  Methods:       {}", stats.methods);
                 println!("  Classes:       {}", stats.classes);
@@ -562,10 +580,7 @@ async fn main() -> Result<()> {
         Commands::BuildIndex { index } => {
             let index_name = index.unwrap_or(default_index);
 
-            println!(
-                "Building reverse call index for '{}'...",
-                index_name.cyan()
-            );
+            println!("Building reverse call index for '{}'...", index_name.cyan());
 
             let updated = commands::build_reverse_index(&index_name).await?;
 

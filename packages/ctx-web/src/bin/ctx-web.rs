@@ -136,11 +136,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Research { query, json } => {
-            println!(
-                "{} '{}'...",
-                "Researching".bold().green(),
-                query.cyan()
-            );
+            println!("{} '{}'...", "Researching".bold().green(), query.cyan());
 
             let result = commands::research(&query).await?;
 

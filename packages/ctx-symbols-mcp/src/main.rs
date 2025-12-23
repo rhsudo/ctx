@@ -39,7 +39,9 @@ use ctx_symbols::{SymbolKind, SymbolStore, TypeHierarchyDirection};
 /// MCP server for ctx-symbols - symbol analysis tools
 #[derive(Parser)]
 #[command(name = "ctx-symbols-mcp")]
-#[command(about = "MCP server for ctx-symbols - provides symbol analysis tools for LLM integration")]
+#[command(
+    about = "MCP server for ctx-symbols - provides symbol analysis tools for LLM integration"
+)]
 #[command(version)]
 struct Cli {
     /// Path to configuration file
@@ -125,7 +127,12 @@ async fn serve_stdio(config: Config, index_name: Option<String>) -> Result<()> {
     Ok(())
 }
 
-async fn serve_sse(host: &str, port: u16, config: Config, index_name: Option<String>) -> Result<()> {
+async fn serve_sse(
+    host: &str,
+    port: u16,
+    config: Config,
+    index_name: Option<String>,
+) -> Result<()> {
     let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
     let sse_server = SseServer::serve(addr).await?;
 
@@ -209,9 +216,7 @@ impl SymbolsMcpHandler {
             Tool {
                 name: Cow::Borrowed("find_definition"),
                 title: Some("Find Definition".to_string()),
-                description: Some(Cow::Borrowed(
-                    "Find the definition location of a symbol",
-                )),
+                description: Some(Cow::Borrowed("Find the definition location of a symbol")),
                 input_schema: Arc::new(create_schema(json!({
                     "type": "object",
                     "properties": {
@@ -234,9 +239,7 @@ impl SymbolsMcpHandler {
             Tool {
                 name: Cow::Borrowed("find_references"),
                 title: Some("Find References".to_string()),
-                description: Some(Cow::Borrowed(
-                    "Find all references to a symbol",
-                )),
+                description: Some(Cow::Borrowed("Find all references to a symbol")),
                 input_schema: Arc::new(create_schema(json!({
                     "type": "object",
                     "properties": {

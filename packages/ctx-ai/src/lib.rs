@@ -31,10 +31,15 @@ pub mod logs;
 pub mod commands;
 
 // Re-export debug types
-pub use debug::{DebugAnalysis, DebugEngine, ErrorParser, ErrorType, InvestigationStep, LikelyCause, ParsedError};
+pub use debug::{
+    DebugAnalysis, DebugEngine, ErrorParser, ErrorType, InvestigationStep, LikelyCause, ParsedError,
+};
 
 // Re-export eval types
 pub use eval::{EvalMetrics, EvalResult, EvalSample, EvalSet, RagasEvaluator};
 
 // Re-export logs types
-pub use logs::{Correlation, LogAnalysis, LogAnalysisEngine, LogEntry, LogLevel, LogParser, LogReference, TimelineEvent};
+pub use logs::{
+    Correlation, LogAnalysis, LogAnalysisEngine, LogEntry, LogLevel, LogParser, LogReference,
+    TimelineEvent,
+};

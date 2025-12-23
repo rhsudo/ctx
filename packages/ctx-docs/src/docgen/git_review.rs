@@ -170,8 +170,8 @@ impl GitReview {
             .peel_to_commit()
             .context("Failed to peel HEAD to commit")?;
 
-        let sig = Signature::now("docgen", "docgen@ctx.local")
-            .context("Failed to create signature")?;
+        let sig =
+            Signature::now("docgen", "docgen@ctx.local").context("Failed to create signature")?;
 
         let commit_id = self
             .repo

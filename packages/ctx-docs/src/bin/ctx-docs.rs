@@ -194,10 +194,7 @@ async fn main() -> Result<()> {
                 } else {
                     for collection in &result.collections {
                         println!("\n{}", collection.name.bold().cyan());
-                        println!(
-                            "  Chunks: {}",
-                            collection.page_count.to_string().yellow()
-                        );
+                        println!("  Chunks: {}", collection.page_count.to_string().yellow());
                     }
                 }
             }

@@ -130,14 +130,20 @@ mod tests {
 
         // Test regular plugin
         let plugin = Plugin::from_path(symbols_path.clone());
-        assert!(plugin.is_some(), "ctx-symbols should be detected as a plugin");
+        assert!(
+            plugin.is_some(),
+            "ctx-symbols should be detected as a plugin"
+        );
         let plugin = plugin.unwrap();
         assert_eq!(plugin.name, "symbols");
         assert!(!plugin.is_mcp_server);
 
         // Test MCP server plugin
         let plugin = Plugin::from_path(symbols_mcp_path.clone());
-        assert!(plugin.is_some(), "ctx-symbols-mcp should be detected as a plugin");
+        assert!(
+            plugin.is_some(),
+            "ctx-symbols-mcp should be detected as a plugin"
+        );
         let plugin = plugin.unwrap();
         assert_eq!(plugin.name, "symbols");
         assert!(plugin.is_mcp_server);

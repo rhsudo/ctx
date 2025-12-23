@@ -3,13 +3,13 @@
 //! This module provides the command implementations for the ctx-symbols CLI
 //! and MCP server.
 
-use anyhow::Result;
-use ctx_core::config::Config;
 use crate::{
     CallGraphNode, GenericInstantiation, ImpactAnalysisResult, Symbol, SymbolIndex,
     SymbolIndexStats, SymbolKind, SymbolQuery, SymbolSearchResult, SymbolStore,
     TypeHierarchyDirection, TypeHierarchyNode,
 };
+use anyhow::Result;
+use ctx_core::config::Config;
 
 /// Find symbols matching a query
 pub async fn find_symbols(
@@ -43,33 +43,21 @@ pub async fn find_definition(name: &str, index_name: &str) -> Result<Option<Symb
 }
 
 /// Find references to a symbol
-pub async fn find_references(
-    name: &str,
-    index_name: &str,
-    limit: usize,
-) -> Result<Vec<Symbol>> {
+pub async fn find_references(name: &str, index_name: &str, limit: usize) -> Result<Vec<Symbol>> {
     let config = Config::load(None)?;
     let store = SymbolStore::new(config, index_name).await?;
     store.find_references_to(name, limit).await
 }
 
 /// Get symbols that call a given function/method
-pub async fn get_callers(
-    symbol_name: &str,
-    index_name: &str,
-    depth: u32,
-) -> Result<CallGraphNode> {
+pub async fn get_callers(symbol_name: &str, index_name: &str, depth: u32) -> Result<CallGraphNode> {
     let config = Config::load(None)?;
     let store = SymbolStore::new(config, index_name).await?;
     store.get_callers(symbol_name, depth).await
 }
 
 /// Get functions/methods called by a given symbol
-pub async fn get_callees(
-    symbol_name: &str,
-    index_name: &str,
-    depth: u32,
-) -> Result<CallGraphNode> {
+pub async fn get_callees(symbol_name: &str, index_name: &str, depth: u32) -> Result<CallGraphNode> {
     let config = Config::load(None)?;
     let store = SymbolStore::new(config, index_name).await?;
     store.get_callees(symbol_name, depth).await

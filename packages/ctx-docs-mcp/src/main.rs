@@ -125,7 +125,12 @@ async fn serve_stdio(config: Config, index_name: Option<String>) -> Result<()> {
     Ok(())
 }
 
-async fn serve_sse(host: &str, port: u16, config: Config, index_name: Option<String>) -> Result<()> {
+async fn serve_sse(
+    host: &str,
+    port: u16,
+    config: Config,
+    index_name: Option<String>,
+) -> Result<()> {
     let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
     let sse_server = SseServer::serve(addr).await?;
 
@@ -338,7 +343,6 @@ impl DocsMcpHandler {
             })).collect::<Vec<_>>()
         }))
     }
-
 }
 
 impl ServerHandler for DocsMcpHandler {

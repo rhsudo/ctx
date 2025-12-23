@@ -3,9 +3,9 @@
 //! This module provides the command implementations for the ctx-web CLI
 //! and MCP server.
 
+use crate::{ResearchEngine, ResearchReport, SessionManager, WebSearchAnswer, WebSearchEngine};
 use anyhow::Result;
 use ctx_core::config::Config;
-use crate::{ResearchEngine, ResearchReport, SessionManager, WebSearchAnswer, WebSearchEngine};
 use serde::{Deserialize, Serialize};
 
 /// Perform a web search and synthesize an answer using AI
@@ -17,9 +17,7 @@ pub async fn web_search(
     let config = Config::load(None)?;
     let engine = WebSearchEngine::new(config.clone())?;
 
-    let answer = engine
-        .search(query, include_code_index, index_name)
-        .await?;
+    let answer = engine.search(query, include_code_index, index_name).await?;
 
     Ok(WebSearchWithAnswer {
         query: query.to_string(),
@@ -53,9 +51,7 @@ pub async fn research(query: &str) -> Result<ResearchResult> {
     let engine = ResearchEngine::new(config.clone())?;
     let manager = SessionManager::new();
 
-    let report = engine
-        .research(query, false, None, &manager, false)
-        .await?;
+    let report = engine.research(query, false, None, &manager, false).await?;
 
     Ok(ResearchResult {
         query: query.to_string(),

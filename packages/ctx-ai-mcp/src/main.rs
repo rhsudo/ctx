@@ -33,8 +33,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use ctx_core::config::Config;
 use ctx_ai::commands::{self, AskOptions, DebugOptions};
+use ctx_core::config::Config;
 
 /// MCP server for ctx-ai - AI/RAG tools
 #[derive(Parser)]
@@ -125,16 +125,19 @@ async fn serve_stdio(config: Config, index_name: Option<String>) -> Result<()> {
     Ok(())
 }
 
-async fn serve_sse(host: &str, port: u16, config: Config, index_name: Option<String>) -> Result<()> {
+async fn serve_sse(
+    host: &str,
+    port: u16,
+    config: Config,
+    index_name: Option<String>,
+) -> Result<()> {
     let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
     let sse_server = SseServer::serve(addr).await?;
 
     let ct = sse_server.with_service(move || {
         let config = config.clone();
         let index_name = index_name.clone();
-        futures::executor::block_on(async {
-            AiMcpHandler::new(config, index_name).await.unwrap()
-        })
+        futures::executor::block_on(async { AiMcpHandler::new(config, index_name).await.unwrap() })
     });
 
     ct.cancelled().await;
@@ -323,7 +326,10 @@ impl AiMcpHandler {
         let index_name = self.get_index_name(args);
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
         let hyde = args.get("hyde").and_then(|v| v.as_bool()).unwrap_or(false);
-        let expand = args.get("expand").and_then(|v| v.as_bool()).unwrap_or(false);
+        let expand = args
+            .get("expand")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
 
         let options = AskOptions {
             hyde,
@@ -392,14 +398,11 @@ impl AiMcpHandler {
             .and_then(|v| v.as_str())
             .ok_or_else(|| McpError::invalid_params("log_content is required", None))?;
 
-        let indexes = args
-            .get("indexes")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect()
-            });
+        let indexes = args.get("indexes").and_then(|v| v.as_array()).map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        });
 
         let options = commands::AnalyzeOptions {
             indexes,

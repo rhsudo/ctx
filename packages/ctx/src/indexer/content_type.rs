@@ -378,7 +378,7 @@ mod tests {
             ContentType::Test
         );
         assert_eq!(
-            classifier.classify_str("src/test/auth_spec.py"),  // Need /test/ pattern
+            classifier.classify_str("src/test/auth_spec.py"), // Need /test/ pattern
             ContentType::Test
         );
         assert_eq!(
@@ -527,7 +527,7 @@ mod tests {
 
             // Both should detect these - using paths that both Probe and fallback can recognize
             let common_tests = [
-                "src/auth_test.rs",        // filename pattern: *_test.rs
+                "src/auth_test.rs",         // filename pattern: *_test.rs
                 "src/tests/integration.rs", // directory pattern: /tests/
             ];
             for path in common_tests {

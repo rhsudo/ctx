@@ -24,9 +24,9 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ctx_core::config::ChatConfig;
 use ctx_core::types::CodeReference;
 use ctx_search::{classify_query_type, QueryContext, SearchEngine, SearchResult};
-use ctx_core::config::ChatConfig;
 
 use super::error_parser::{ErrorParser, ParsedError};
 
@@ -241,7 +241,13 @@ impl DebugEngine {
 
                             // Collect references
                             for result in &results {
-                                all_references.push(CodeReference::from_search_result(result.file_path.clone(), result.start_line, result.end_line, result.content.clone(), result.language.clone()));
+                                all_references.push(CodeReference::from_search_result(
+                                    result.file_path.clone(),
+                                    result.start_line,
+                                    result.end_line,
+                                    result.content.clone(),
+                                    result.language.clone(),
+                                ));
                                 if !related_files.contains(&result.file_path) {
                                     related_files.push(result.file_path.clone());
                                 }
@@ -431,7 +437,13 @@ impl DebugEngine {
                                 .await?;
 
                             for result in &results {
-                                all_references.push(CodeReference::from_search_result(result.file_path.clone(), result.start_line, result.end_line, result.content.clone(), result.language.clone()));
+                                all_references.push(CodeReference::from_search_result(
+                                    result.file_path.clone(),
+                                    result.start_line,
+                                    result.end_line,
+                                    result.content.clone(),
+                                    result.language.clone(),
+                                ));
                                 if !related_files.contains(&result.file_path) {
                                     related_files.push(result.file_path.clone());
                                 }

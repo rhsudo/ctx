@@ -1,8 +1,8 @@
 //! Symbol index operations for querying and managing symbol data
 
 use super::{Symbol, SymbolKind, SymbolSearchResult};
-use ctx_core::config::Config;
 use anyhow::Result;
+use ctx_core::config::Config;
 
 /// Query parameters for symbol search
 #[derive(Debug, Clone, Default)]

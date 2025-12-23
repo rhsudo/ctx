@@ -10,13 +10,13 @@ pub mod test_detection;
 mod watcher;
 
 pub use content_type::{ContentType, ContentTypeClassifier};
-pub use test_detection::{is_test_file, is_test_file_str};
 pub use discovery::FileDiscovery;
 pub use pdf::{PdfExtractionConfig, PdfExtractor, PdfPageChunk};
 pub use pipeline::IndexingPipeline;
 pub use probe_chunker::{ChunkInfo, ProbeChunker};
 pub use swiftide_pipeline::SwiftidePipeline;
 pub use symbol_storage::{SymbolCollector, SymbolStorageTransformer};
+pub use test_detection::{is_test_file, is_test_file_str};
 pub use watcher::{FileWatcher, WatchEvent};
 
 use serde::{Deserialize, Serialize};

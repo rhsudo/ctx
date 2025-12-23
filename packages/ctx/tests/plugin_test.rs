@@ -15,7 +15,10 @@ fn workspace_root() -> PathBuf {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    manifest_dir.join("../..").canonicalize().unwrap_or(manifest_dir)
+    manifest_dir
+        .join("../..")
+        .canonicalize()
+        .unwrap_or(manifest_dir)
 }
 
 /// Get path to a plugin binary
@@ -148,7 +151,10 @@ fn test_ctx_mcp_help() {
     assert!(output.status.success(), "ctx-mcp --help should succeed");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("stdio") || stdout.contains("sse") || stdout.contains("MCP") || stdout.contains("mcp"),
+        stdout.contains("stdio")
+            || stdout.contains("sse")
+            || stdout.contains("MCP")
+            || stdout.contains("mcp"),
         "Help should mention MCP transport options"
     );
 }
@@ -166,7 +172,10 @@ fn test_ctx_symbols_mcp_help() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("stdio") || stdout.contains("sse") || stdout.contains("mcp") || stdout.contains("MCP"),
+        stdout.contains("stdio")
+            || stdout.contains("sse")
+            || stdout.contains("mcp")
+            || stdout.contains("MCP"),
         "Help should mention MCP transport options"
     );
 }
@@ -181,7 +190,10 @@ fn test_ctx_git_mcp_help() {
     assert!(output.status.success(), "ctx-git-mcp --help should succeed");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("stdio") || stdout.contains("sse") || stdout.contains("mcp") || stdout.contains("MCP"),
+        stdout.contains("stdio")
+            || stdout.contains("sse")
+            || stdout.contains("mcp")
+            || stdout.contains("MCP"),
         "Help should mention MCP transport options"
     );
 }
@@ -196,7 +208,10 @@ fn test_ctx_web_mcp_help() {
     assert!(output.status.success(), "ctx-web-mcp --help should succeed");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("stdio") || stdout.contains("sse") || stdout.contains("mcp") || stdout.contains("MCP"),
+        stdout.contains("stdio")
+            || stdout.contains("sse")
+            || stdout.contains("mcp")
+            || stdout.contains("MCP"),
         "Help should mention MCP transport options"
     );
 }
@@ -214,7 +229,10 @@ fn test_ctx_docs_mcp_help() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("stdio") || stdout.contains("sse") || stdout.contains("mcp") || stdout.contains("MCP"),
+        stdout.contains("stdio")
+            || stdout.contains("sse")
+            || stdout.contains("mcp")
+            || stdout.contains("MCP"),
         "Help should mention MCP transport options"
     );
 }
@@ -229,7 +247,10 @@ fn test_ctx_ai_mcp_help() {
     assert!(output.status.success(), "ctx-ai-mcp --help should succeed");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("stdio") || stdout.contains("sse") || stdout.contains("mcp") || stdout.contains("MCP"),
+        stdout.contains("stdio")
+            || stdout.contains("sse")
+            || stdout.contains("mcp")
+            || stdout.contains("MCP"),
         "Help should mention MCP transport options"
     );
 }

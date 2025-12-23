@@ -39,7 +39,9 @@ use ctx_web::commands;
 /// MCP server for ctx-web - web search and research tools
 #[derive(Parser)]
 #[command(name = "ctx-web-mcp")]
-#[command(about = "MCP server for ctx-web - provides web search and research tools for LLM integration")]
+#[command(
+    about = "MCP server for ctx-web - provides web search and research tools for LLM integration"
+)]
 #[command(version)]
 struct Cli {
     /// Path to configuration file
@@ -125,16 +127,19 @@ async fn serve_stdio(config: Config, index_name: Option<String>) -> Result<()> {
     Ok(())
 }
 
-async fn serve_sse(host: &str, port: u16, config: Config, index_name: Option<String>) -> Result<()> {
+async fn serve_sse(
+    host: &str,
+    port: u16,
+    config: Config,
+    index_name: Option<String>,
+) -> Result<()> {
     let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
     let sse_server = SseServer::serve(addr).await?;
 
     let ct = sse_server.with_service(move || {
         let config = config.clone();
         let index_name = index_name.clone();
-        futures::executor::block_on(async {
-            WebMcpHandler::new(config, index_name).await.unwrap()
-        })
+        futures::executor::block_on(async { WebMcpHandler::new(config, index_name).await.unwrap() })
     });
 
     ct.cancelled().await;

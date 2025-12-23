@@ -291,13 +291,9 @@ async fn main() -> Result<()> {
             let desc = description.unwrap_or_else(|| "Analyzing error".to_string());
 
             if json {
-                let analysis = commands::debug_issue(
-                    &desc,
-                    error_text.as_deref(),
-                    &index_name,
-                    options,
-                )
-                .await?;
+                let analysis =
+                    commands::debug_issue(&desc, error_text.as_deref(), &index_name, options)
+                        .await?;
                 println!("{}", serde_json::to_string_pretty(&analysis)?);
             } else {
                 // Stream the analysis

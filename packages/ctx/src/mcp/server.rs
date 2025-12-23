@@ -24,7 +24,9 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::search::{HybridSearch, ProbeSearch, QueryContext, SearchEngine, SearchFilter, SearchResult};
+use crate::search::{
+    HybridSearch, ProbeSearch, QueryContext, SearchEngine, SearchFilter, SearchResult,
+};
 use ctx_core::config::Config;
 
 /// MCP Server for ctx - exposes core search functionality
@@ -122,15 +124,16 @@ impl McpHandler {
         let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
 
         // Create HybridSearch and ProbeSearch if probe is enabled and root_path is set
-        let (hybrid_search, probe_search) = if let (true, Some(path)) = (config.probe.enabled, root_path.as_ref()) {
-            let rrf_k = config.probe.rrf_k;
-            (
-                Some(Arc::new(HybridSearch::with_rrf_k(path, rrf_k))),
-                Some(Arc::new(ProbeSearch::new(path))),
-            )
-        } else {
-            (None, None)
-        };
+        let (hybrid_search, probe_search) =
+            if let (true, Some(path)) = (config.probe.enabled, root_path.as_ref()) {
+                let rrf_k = config.probe.rrf_k;
+                (
+                    Some(Arc::new(HybridSearch::with_rrf_k(path, rrf_k))),
+                    Some(Arc::new(ProbeSearch::new(path))),
+                )
+            } else {
+                (None, None)
+            };
 
         Ok(Self {
             search_engine,
@@ -273,10 +276,9 @@ impl McpHandler {
         }
 
         // Discover all indexes
-        self.search_engine
-            .discover_indexes()
-            .await
-            .map_err(|e| McpError::internal_error(format!("Failed to discover indexes: {}", e), None))
+        self.search_engine.discover_indexes().await.map_err(|e| {
+            McpError::internal_error(format!("Failed to discover indexes: {}", e), None)
+        })
     }
 
     /// Search code across indexes
@@ -492,8 +494,9 @@ impl McpHandler {
             .ok_or_else(|| McpError::invalid_params("Missing 'language' parameter", None))?;
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
 
-        let probe = self.probe_search.as_ref()
-            .ok_or_else(|| McpError::invalid_params("AST query not available - no root path configured", None))?;
+        let probe = self.probe_search.as_ref().ok_or_else(|| {
+            McpError::invalid_params("AST query not available - no root path configured", None)
+        })?;
 
         let matches = probe
             .ast_query(pattern, language, limit)

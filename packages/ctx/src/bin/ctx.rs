@@ -520,7 +520,8 @@ async fn main() -> Result<()> {
                                 && !name_str.ends_with("-mcp")
                                 && !name_str.contains('.')
                             {
-                                let plugin_name = name_str.strip_prefix("ctx-").unwrap_or(&name_str);
+                                let plugin_name =
+                                    name_str.strip_prefix("ctx-").unwrap_or(&name_str);
                                 if !found.contains(&plugin_name.to_string()) {
                                     found.push(plugin_name.to_string());
                                 }
@@ -657,8 +658,15 @@ async fn ensure_embeddings_configured(config: &mut Config) -> Result<()> {
 
     match client.embeddings().create(request).await {
         Ok(response) => {
-            let actual_dims = response.data.first().map(|e| e.embedding.len()).unwrap_or(0);
-            println!("✓ Connection successful! Model returned {} dimensions.", actual_dims);
+            let actual_dims = response
+                .data
+                .first()
+                .map(|e| e.embedding.len())
+                .unwrap_or(0);
+            println!(
+                "✓ Connection successful! Model returned {} dimensions.",
+                actual_dims
+            );
 
             if actual_dims > 0 && actual_dims != config.embedding.vector_size as usize {
                 println!(
