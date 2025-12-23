@@ -1045,10 +1045,13 @@ name = "ctx-mcp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "clap",
+ "ctx",
  "ctx-core",
  "rmcp",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

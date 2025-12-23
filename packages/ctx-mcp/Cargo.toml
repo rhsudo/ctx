@@ -10,8 +10,14 @@ name = "ctx-mcp"
 path = "src/main.rs"
 
 [dependencies]
-# Core library
+# Core library (for config)
 ctx-core = { path = "../ctx-core" }
+
+# ctx library (for MCP server implementation)
+ctx = { path = "../ctx" }
+
+# CLI
+clap = { workspace = true }
 
 # MCP server
 rmcp = { workspace = true }
@@ -22,3 +28,4 @@ anyhow = { workspace = true }
 # Utilities
 tokio = { workspace = true }
 tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

@@ -102,25 +102,51 @@ pub fn discover_mcp_plugins() -> Vec<Plugin> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::{self, File};
+    use std::os::unix::fs::PermissionsExt;
+
+    fn create_executable_file(path: &std::path::Path) {
+        File::create(path).unwrap();
+        let mut perms = fs::metadata(path).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(path, perms).unwrap();
+    }
 
     #[test]
     fn test_plugin_from_path() {
+        // Create a temp directory with mock plugin binaries
+        let temp_dir = std::env::temp_dir().join("ctx-plugin-test");
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        // Create mock plugin binaries
+        let symbols_path = temp_dir.join("ctx-symbols");
+        let symbols_mcp_path = temp_dir.join("ctx-symbols-mcp");
+        let git_path = temp_dir.join("git");
+
+        create_executable_file(&symbols_path);
+        create_executable_file(&symbols_mcp_path);
+        create_executable_file(&git_path);
+
         // Test regular plugin
-        let plugin = Plugin::from_path(PathBuf::from("/usr/bin/ctx-symbols"));
-        assert!(plugin.is_some());
+        let plugin = Plugin::from_path(symbols_path.clone());
+        assert!(plugin.is_some(), "ctx-symbols should be detected as a plugin");
         let plugin = plugin.unwrap();
         assert_eq!(plugin.name, "symbols");
         assert!(!plugin.is_mcp_server);
 
         // Test MCP server plugin
-        let plugin = Plugin::from_path(PathBuf::from("/usr/bin/ctx-symbols-mcp"));
-        assert!(plugin.is_some());
+        let plugin = Plugin::from_path(symbols_mcp_path.clone());
+        assert!(plugin.is_some(), "ctx-symbols-mcp should be detected as a plugin");
         let plugin = plugin.unwrap();
         assert_eq!(plugin.name, "symbols");
         assert!(plugin.is_mcp_server);
 
         // Test non-ctx binary
-        let plugin = Plugin::from_path(PathBuf::from("/usr/bin/git"));
-        assert!(plugin.is_none());
+        let plugin = Plugin::from_path(git_path);
+        assert!(plugin.is_none(), "git should not be detected as a plugin");
+
+        // Cleanup
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
