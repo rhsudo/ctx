@@ -14,6 +14,7 @@ use async_openai::{
     },
     Client,
 };
+use ctx_core::observability::tracing::{SpanKind, TracingContext};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -182,35 +183,84 @@ impl RagasEvaluator {
 
     /// Evaluate a single sample
     pub async fn evaluate(&self, sample: &EvalSample) -> Result<EvalResult> {
+        // Start tracing span for RAGAS evaluation
+        let tracing_ctx = TracingContext::global();
+        let span = tracing_ctx.start_trace("ragas_evaluate", SpanKind::Llm);
+        span.set_attribute("question_length", sample.question.len() as i64);
+        span.set_attribute("context_chunks", sample.context.len() as i64);
+        span.set_attribute("has_answer", sample.answer.is_some());
+        span.set_attribute("model", self.model.clone());
+
         let context_str = sample.context.join("\n\n---\n\n");
         let answer = sample.answer.as_deref().unwrap_or("No answer provided");
 
         // Evaluate context relevance
-        let context_relevance = self
+        let context_relevance_span =
+            tracing_ctx.start_trace("ragas_context_relevance", SpanKind::Llm);
+        let context_relevance = match self
             .score_metric(
                 &CONTEXT_RELEVANCE_PROMPT
                     .replace("{question}", &sample.question)
                     .replace("{context}", &context_str),
             )
-            .await?;
+            .await
+        {
+            Ok(score) => {
+                context_relevance_span.set_attribute("score", score);
+                context_relevance_span.end_ok();
+                score
+            }
+            Err(e) => {
+                context_relevance_span.end_error(&e.to_string());
+                span.record_error("context_relevance failed");
+                return Err(e);
+            }
+        };
 
         // Evaluate faithfulness
-        let faithfulness = self
+        let faithfulness_span = tracing_ctx.start_trace("ragas_faithfulness", SpanKind::Llm);
+        let faithfulness = match self
             .score_metric(
                 &FAITHFULNESS_PROMPT
                     .replace("{context}", &context_str)
                     .replace("{answer}", answer),
             )
-            .await?;
+            .await
+        {
+            Ok(score) => {
+                faithfulness_span.set_attribute("score", score);
+                faithfulness_span.end_ok();
+                score
+            }
+            Err(e) => {
+                faithfulness_span.end_error(&e.to_string());
+                span.record_error("faithfulness failed");
+                return Err(e);
+            }
+        };
 
         // Evaluate answer relevance
-        let answer_relevance = self
+        let answer_relevance_span =
+            tracing_ctx.start_trace("ragas_answer_relevance", SpanKind::Llm);
+        let answer_relevance = match self
             .score_metric(
                 &ANSWER_RELEVANCE_PROMPT
                     .replace("{question}", &sample.question)
                     .replace("{answer}", answer),
             )
-            .await?;
+            .await
+        {
+            Ok(score) => {
+                answer_relevance_span.set_attribute("score", score);
+                answer_relevance_span.end_ok();
+                score
+            }
+            Err(e) => {
+                answer_relevance_span.end_error(&e.to_string());
+                span.record_error("answer_relevance failed");
+                return Err(e);
+            }
+        };
 
         let mut metrics = EvalMetrics {
             context_relevance,
@@ -219,6 +269,13 @@ impl RagasEvaluator {
             overall: 0.0,
         };
         metrics.calculate_overall();
+
+        // Record final metrics on parent span
+        span.set_attribute("context_relevance", context_relevance);
+        span.set_attribute("faithfulness", faithfulness);
+        span.set_attribute("answer_relevance", answer_relevance);
+        span.set_attribute("overall", metrics.overall);
+        span.end_ok();
 
         let feedback = format!(
             "Context relevance: {:.1}/10, Faithfulness: {:.1}/10, Answer relevance: {:.1}/10",

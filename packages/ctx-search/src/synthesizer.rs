@@ -12,6 +12,7 @@ use async_openai::{
     },
     Client,
 };
+use ctx_core::observability::tracing::{SpanKind, TracingContext};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
@@ -67,7 +68,16 @@ impl ResultSynthesizer {
         query_analysis: Option<&QueryAnalysis>,
         results: &[SearchResult],
     ) -> Result<SearchSynthesis> {
+        // Start tracing span for LLM synthesis
+        let tracing_ctx = TracingContext::global();
+        let span = tracing_ctx.start_trace("synthesize", SpanKind::Llm);
+        span.set_attribute("query", query);
+        span.set_attribute("result_count", results.len() as i64);
+        span.set_attribute("model", self.model.clone());
+
         if results.is_empty() {
+            span.set_attribute("early_return", "empty_results");
+            span.end_ok();
             return Ok(SearchSynthesis {
                 summary: "No results found for this query.".to_string(),
                 key_findings: vec![],
@@ -79,6 +89,10 @@ impl ResultSynthesizer {
 
         let system_prompt = SYNTHESIS_SYSTEM_PROMPT;
         let user_prompt = self.build_synthesis_prompt(query, query_analysis, results);
+
+        // Track prompt length for token estimation
+        let prompt_chars = system_prompt.len() + user_prompt.len();
+        span.set_attribute("prompt_chars", prompt_chars as i64);
 
         let messages: Vec<ChatCompletionRequestMessage> = vec![
             ChatCompletionRequestSystemMessageArgs::default()
@@ -97,13 +111,32 @@ impl ResultSynthesizer {
             .temperature(0.1)
             .build()?;
 
-        let response = self.client.chat().create(request).await?;
+        let response = match self.client.chat().create(request).await {
+            Ok(r) => r,
+            Err(e) => {
+                span.end_error(&e.to_string());
+                return Err(e.into());
+            }
+        };
+
+        // Track usage if available
+        if let Some(usage) = &response.usage {
+            span.set_attribute("prompt_tokens", usage.prompt_tokens as i64);
+            span.set_attribute("completion_tokens", usage.completion_tokens as i64);
+            span.set_attribute("total_tokens", usage.total_tokens as i64);
+        }
 
         let content = response
             .choices
             .first()
             .and_then(|c| c.message.content.as_ref())
-            .ok_or_else(|| anyhow::anyhow!("No response from LLM"))?;
+            .ok_or_else(|| {
+                span.record_error("No response from LLM");
+                anyhow::anyhow!("No response from LLM")
+            })?;
+
+        span.set_attribute("response_chars", content.len() as i64);
+        span.end_ok();
 
         self.parse_synthesis_response(content, results.len(), content)
     }
@@ -115,13 +148,27 @@ impl ResultSynthesizer {
         query_analysis: Option<&QueryAnalysis>,
         results: &[SearchResult],
     ) -> Result<()> {
+        // Start tracing span for streaming LLM synthesis
+        let tracing_ctx = TracingContext::global();
+        let span = tracing_ctx.start_trace("synthesize_streaming", SpanKind::Llm);
+        span.set_attribute("query", query);
+        span.set_attribute("result_count", results.len() as i64);
+        span.set_attribute("model", self.model.clone());
+        span.set_attribute("streaming", true);
+
         if results.is_empty() {
             println!("No results found for this query.");
+            span.set_attribute("early_return", "empty_results");
+            span.end_ok();
             return Ok(());
         }
 
         let system_prompt = STREAMING_SYNTHESIS_PROMPT;
         let user_prompt = self.build_synthesis_prompt(query, query_analysis, results);
+
+        // Track prompt length for token estimation
+        let prompt_chars = system_prompt.len() + user_prompt.len();
+        span.set_attribute("prompt_chars", prompt_chars as i64);
 
         let messages: Vec<ChatCompletionRequestMessage> = vec![
             ChatCompletionRequestSystemMessageArgs::default()
@@ -141,7 +188,16 @@ impl ResultSynthesizer {
             .stream(true)
             .build()?;
 
-        let mut stream = self.client.chat().create_stream(request).await?;
+        let mut stream = match self.client.chat().create_stream(request).await {
+            Ok(s) => s,
+            Err(e) => {
+                span.end_error(&e.to_string());
+                return Err(e.into());
+            }
+        };
+
+        let mut total_chars = 0;
+        let mut chunk_count = 0;
 
         while let Some(response) = stream.next().await {
             match response {
@@ -150,15 +206,22 @@ impl ResultSynthesizer {
                         if let Some(ref content) = choice.delta.content {
                             print!("{}", content);
                             io::stdout().flush()?;
+                            total_chars += content.len();
+                            chunk_count += 1;
                         }
                     }
                 }
                 Err(e) => {
                     tracing::warn!("Stream error: {}", e);
+                    span.record_error(&e.to_string());
                 }
             }
         }
         println!();
+
+        span.set_attribute("response_chars", total_chars as i64);
+        span.set_attribute("chunk_count", chunk_count as i64);
+        span.end_ok();
 
         Ok(())
     }
