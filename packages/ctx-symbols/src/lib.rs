@@ -26,6 +26,7 @@
 mod call_graph;
 mod extractor;
 mod index;
+pub mod probe_adapter;
 mod store;
 
 pub mod commands;
@@ -33,6 +34,7 @@ pub mod commands;
 pub use call_graph::{CallDirection, CallExtractor, CallGraphNode, CallSite};
 pub use extractor::SymbolExtractor;
 pub use index::{SymbolIndex, SymbolIndexStats, SymbolQuery};
+pub use probe_adapter::ProbeSymbolAdapter;
 pub use store::SymbolStore;
 
 use serde::{Deserialize, Serialize};

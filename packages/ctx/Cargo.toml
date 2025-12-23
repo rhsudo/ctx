@@ -14,6 +14,7 @@ path = "src/bin/ctx.rs"
 ctx-core = { path = "../ctx-core" }
 ctx-search = { path = "../ctx-search" }
 ctx-symbols = { path = "../ctx-symbols" }
+probe-code = { path = "../probe-code" }
 
 # CLI
 clap = { workspace = true }

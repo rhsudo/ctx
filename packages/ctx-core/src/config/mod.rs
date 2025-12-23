@@ -76,6 +76,17 @@ pub struct IndexingConfig {
     pub advanced: AdvancedIndexingConfig,
 }
 
+/// Backend for code chunking
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ChunkingBackend {
+    /// Swiftide's tree-sitter based chunking (default)
+    #[default]
+    Swiftide,
+    /// Probe's AST-aware code extraction for more semantic chunking
+    Probe,
+}
+
 /// Advanced indexing features powered by Swiftide's tree-sitter integration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdvancedIndexingConfig {
@@ -83,6 +94,11 @@ pub struct AdvancedIndexingConfig {
     /// Falls back to text chunking for unsupported languages
     #[serde(default = "default_true")]
     pub code_chunking: bool,
+
+    /// Backend for code chunking: "swiftide" (default) or "probe"
+    /// Probe provides semantic chunking based on code blocks
+    #[serde(default)]
+    pub chunking_backend: ChunkingBackend,
 
     /// Extract function/class references and definitions as metadata (Phase 1)
     #[serde(default = "default_true")]
@@ -115,6 +131,7 @@ impl Default for AdvancedIndexingConfig {
     fn default() -> Self {
         Self {
             code_chunking: true,
+            chunking_backend: ChunkingBackend::default(),
             extract_refs_defs: true,
             generate_outline: true,
             outline_min_file_size: default_outline_min_size(),
@@ -906,6 +923,17 @@ fn default_docs_collection_prefix() -> String {
     "ctx_docs".to_string()
 }
 
+/// Backend for symbol extraction
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SymbolBackend {
+    /// Line-based regex parsing (original implementation)
+    #[default]
+    Regex,
+    /// Probe's tree-sitter based AST parsing (more accurate)
+    Probe,
+}
+
 /// Symbol index configuration for code intelligence features
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SymbolsConfig {
@@ -924,6 +952,11 @@ pub struct SymbolsConfig {
     /// Collection suffix for symbol indexes
     #[serde(default = "default_symbols_collection_suffix")]
     pub collection_suffix: String,
+
+    /// Backend for symbol extraction: "regex" (default) or "probe"
+    /// Probe provides more accurate AST-based extraction for supported languages
+    #[serde(default)]
+    pub backend: SymbolBackend,
 }
 
 impl Default for SymbolsConfig {
@@ -933,6 +966,7 @@ impl Default for SymbolsConfig {
             extract_calls: true,
             extract_types: true,
             collection_suffix: default_symbols_collection_suffix(),
+            backend: SymbolBackend::default(),
         }
     }
 }

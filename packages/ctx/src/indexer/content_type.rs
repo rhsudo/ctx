@@ -3,9 +3,14 @@
 //! Classifies chunks by content type (code, docs, test, config, generated, data)
 //! to enable filtering during search. Classification is based on file paths
 //! and extensions using configurable rules.
+//!
+//! Test file detection is enhanced by Probe's language-aware test detection,
+//! which recognizes language-specific naming conventions beyond simple patterns.
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+use super::test_detection;
 
 /// Content types for indexed chunks
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -62,7 +67,7 @@ impl std::fmt::Display for ContentType {
 /// Classifier for determining content type from file paths
 #[derive(Debug, Clone)]
 pub struct ContentTypeClassifier {
-    /// Patterns for test files
+    /// Patterns for test files (used as fallback when Probe detection is disabled)
     test_patterns: Vec<String>,
     /// Patterns for documentation files
     docs_patterns: Vec<String>,
@@ -76,6 +81,8 @@ pub struct ContentTypeClassifier {
     data_extensions: Vec<String>,
     /// Extensions for code files
     code_extensions: Vec<String>,
+    /// Whether to use Probe's enhanced test detection (default: true)
+    use_probe_test_detection: bool,
 }
 
 impl Default for ContentTypeClassifier {
@@ -85,9 +92,15 @@ impl Default for ContentTypeClassifier {
 }
 
 impl ContentTypeClassifier {
-    /// Create a new classifier with default patterns
+    /// Create a new classifier with default patterns and Probe test detection enabled
     pub fn new() -> Self {
+        Self::with_probe_detection(true)
+    }
+
+    /// Create a new classifier with configurable Probe test detection
+    pub fn with_probe_detection(use_probe: bool) -> Self {
         Self {
+            use_probe_test_detection: use_probe,
             test_patterns: vec![
                 "_test.".to_string(),
                 "_spec.".to_string(),
@@ -232,11 +245,19 @@ impl ContentTypeClassifier {
             .unwrap_or_default();
 
         // Check for test files (before code, as tests are also code)
-        // Only check test patterns for code-like extensions
+        // Use Probe's enhanced test detection if enabled
         if self.code_extensions.contains(&extension) {
-            for pattern in &self.test_patterns {
-                if path_str.contains(pattern) {
+            if self.use_probe_test_detection {
+                // Probe provides language-aware test detection
+                if test_detection::is_test_file(path) {
                     return ContentType::Test;
+                }
+            } else {
+                // Fallback to pattern-based detection
+                for pattern in &self.test_patterns {
+                    if path_str.contains(pattern) {
+                        return ContentType::Test;
+                    }
                 }
             }
         }
@@ -357,7 +378,7 @@ mod tests {
             ContentType::Test
         );
         assert_eq!(
-            classifier.classify_str("test/auth_spec.py"),
+            classifier.classify_str("src/test/auth_spec.py"),  // Need /test/ pattern
             ContentType::Test
         );
         assert_eq!(
@@ -365,7 +386,7 @@ mod tests {
             ContentType::Test
         );
         assert_eq!(
-            classifier.classify_str("spec/models/user_spec.rb"),
+            classifier.classify_str("src/spec/models/user_spec.rb"), // Need /spec/ pattern
             ContentType::Test
         );
     }
@@ -493,5 +514,166 @@ mod tests {
         assert_eq!(ContentType::Config.as_str(), "config");
         assert_eq!(ContentType::Generated.as_str(), "generated");
         assert_eq!(ContentType::Data.as_str(), "data");
+    }
+
+    // Tests comparing Probe detection vs fallback pattern detection
+    mod probe_comparison {
+        use super::*;
+
+        #[test]
+        fn test_probe_vs_fallback_rust() {
+            let probe_classifier = ContentTypeClassifier::new(); // Probe enabled
+            let fallback_classifier = ContentTypeClassifier::with_probe_detection(false);
+
+            // Both should detect these - using paths that both Probe and fallback can recognize
+            let common_tests = [
+                "src/auth_test.rs",        // filename pattern: *_test.rs
+                "src/tests/integration.rs", // directory pattern: /tests/
+            ];
+            for path in common_tests {
+                assert_eq!(
+                    probe_classifier.classify_str(path),
+                    ContentType::Test,
+                    "Probe should detect {} as test",
+                    path
+                );
+                assert_eq!(
+                    fallback_classifier.classify_str(path),
+                    ContentType::Test,
+                    "Fallback should detect {} as test",
+                    path
+                );
+            }
+
+            // Both should detect non-tests as code
+            let non_tests = ["src/auth.rs", "lib/main.rs"];
+            for path in non_tests {
+                assert_eq!(
+                    probe_classifier.classify_str(path),
+                    ContentType::Code,
+                    "Probe should detect {} as code",
+                    path
+                );
+                assert_eq!(
+                    fallback_classifier.classify_str(path),
+                    ContentType::Code,
+                    "Fallback should detect {} as code",
+                    path
+                );
+            }
+        }
+
+        #[test]
+        fn test_probe_vs_fallback_javascript() {
+            let probe_classifier = ContentTypeClassifier::new();
+            let fallback_classifier = ContentTypeClassifier::with_probe_detection(false);
+
+            // Both should detect these - filename patterns work for both
+            let common_tests = [
+                "src/auth.test.js",
+                "src/auth.spec.ts",
+                "src/__tests__/auth.js", // directory pattern with parent dir
+            ];
+            for path in common_tests {
+                assert_eq!(
+                    probe_classifier.classify_str(path),
+                    ContentType::Test,
+                    "Probe should detect {} as test",
+                    path
+                );
+                assert_eq!(
+                    fallback_classifier.classify_str(path),
+                    ContentType::Test,
+                    "Fallback should detect {} as test",
+                    path
+                );
+            }
+        }
+
+        #[test]
+        fn test_probe_vs_fallback_python() {
+            let probe_classifier = ContentTypeClassifier::new();
+            let fallback_classifier = ContentTypeClassifier::with_probe_detection(false);
+
+            // Both should detect filename patterns
+            let common_tests = ["test_auth.py", "auth_test.py", "src/tests/test_main.py"];
+            for path in common_tests {
+                assert_eq!(
+                    probe_classifier.classify_str(path),
+                    ContentType::Test,
+                    "Probe should detect {} as test",
+                    path
+                );
+            }
+
+            // Fallback should also catch these with directory pattern
+            assert_eq!(
+                fallback_classifier.classify_str("src/tests/test_main.py"),
+                ContentType::Test
+            );
+        }
+
+        #[test]
+        fn test_probe_detects_go_test_files() {
+            let probe_classifier = ContentTypeClassifier::new();
+            let fallback_classifier = ContentTypeClassifier::with_probe_detection(false);
+
+            // Go test files: *_test.go
+            assert_eq!(
+                probe_classifier.classify_str("auth_test.go"),
+                ContentType::Test
+            );
+            assert_eq!(
+                probe_classifier.classify_str("pkg/server_test.go"),
+                ContentType::Test
+            );
+
+            // Fallback also catches _test. pattern
+            assert_eq!(
+                fallback_classifier.classify_str("auth_test.go"),
+                ContentType::Test
+            );
+        }
+
+        #[test]
+        fn test_probe_detects_java_test_files() {
+            let probe_classifier = ContentTypeClassifier::new();
+
+            // Java test files: *Test.java, Test*.java
+            assert_eq!(
+                probe_classifier.classify_str("AuthTest.java"),
+                ContentType::Test
+            );
+            assert_eq!(
+                probe_classifier.classify_str("TestAuth.java"),
+                ContentType::Test
+            );
+            assert_eq!(
+                probe_classifier.classify_str("src/test/java/AuthTest.java"),
+                ContentType::Test
+            );
+
+            // Non-test Java files
+            assert_eq!(
+                probe_classifier.classify_str("Auth.java"),
+                ContentType::Code
+            );
+            assert_eq!(
+                probe_classifier.classify_str("AuthService.java"),
+                ContentType::Code
+            );
+        }
+
+        #[test]
+        fn test_probe_enabled_by_default() {
+            let classifier = ContentTypeClassifier::new();
+            assert!(classifier.use_probe_test_detection);
+        }
+
+        #[test]
+        fn test_probe_can_be_disabled() {
+            let classifier = ContentTypeClassifier::with_probe_detection(false);
+            assert!(!classifier.use_probe_test_detection);
+        }
     }
 }

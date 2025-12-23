@@ -53,5 +53,8 @@ reqwest = { workspace = true }
 # OpenAI embeddings (needed for generating symbol embeddings)
 async-openai = { workspace = true }
 
+# Probe integration for enhanced symbol extraction
+probe-code = { path = "../probe-code" }
+
 [dev-dependencies]
 tempfile = { workspace = true }
