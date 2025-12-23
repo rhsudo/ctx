@@ -1,0 +1,46 @@
+[package]
+name = "ctx-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Web plugin for ctx - web search and research capabilities"
+
+[lib]
+name = "ctx_web"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ctx-web"
+path = "src/bin/ctx-web.rs"
+
+[dependencies]
+# Core library
+ctx-core = { path = "../ctx-core" }
+
+# ctx library (for web and search access)
+ctx = { path = "../ctx" }
+
+# CLI
+clap = { workspace = true }
+
+# Async runtime
+tokio = { workspace = true }
+
+# HTTP client
+reqwest = { workspace = true }
+
+# Configuration
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Error handling
+anyhow = { workspace = true }
+
+# Utilities
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+colored = { workspace = true }
+indicatif = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

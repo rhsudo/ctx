@@ -1078,6 +1078,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "ctx-docs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "colored",
+ "ctx",
+ "ctx-core",
+ "indicatif",
+ "reqwest 0.12.24",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "ctx-docs-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "ctx",
+ "ctx-core",
+ "ctx-docs",
+ "futures",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "ctx-git"
 version = "0.1.0"
 dependencies = [
@@ -1156,6 +1196,45 @@ dependencies = [
  "ctx",
  "ctx-core",
  "ctx-symbols",
+ "futures",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "ctx-web"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "colored",
+ "ctx",
+ "ctx-core",
+ "indicatif",
+ "reqwest 0.12.24",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "ctx-web-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "ctx",
+ "ctx-core",
+ "ctx-web",
  "futures",
  "rmcp",
  "serde",

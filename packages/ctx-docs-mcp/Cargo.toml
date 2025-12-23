@@ -1,0 +1,41 @@
+[package]
+name = "ctx-docs-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MCP server for ctx-docs - documentation tools for LLM integration"
+
+[[bin]]
+name = "ctx-docs-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# Core library (for config)
+ctx-core = { path = "../ctx-core" }
+
+# ctx library (for docs access)
+ctx = { path = "../ctx" }
+
+# ctx-docs (for high-level commands)
+ctx-docs = { path = "../ctx-docs" }
+
+# CLI
+clap = { workspace = true }
+
+# MCP server
+rmcp = { workspace = true }
+
+# Error handling
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Utilities
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
