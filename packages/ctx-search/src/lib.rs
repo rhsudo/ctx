@@ -4,7 +4,6 @@
 //! for consistent embedding handling between indexing and querying.
 
 mod hybrid;
-mod probe_binary;
 mod probe_search;
 mod query_analyzer;
 mod reasoning;
@@ -18,9 +17,18 @@ use serde::{Deserialize, Serialize};
 // Re-export hybrid search
 pub use hybrid::HybridSearch;
 
-// Re-export probe search types
-pub use probe_binary::{get_probe_path, get_probe_version, is_probe_available};
+// Re-export probe search types (probe is always available as library)
 pub use probe_search::{ProbeAstMatch, ProbeCapture, ProbeSearch, ProbeSearchResult};
+
+/// Check if probe search is available (always true with library integration)
+pub fn is_probe_available() -> bool {
+    true
+}
+
+/// Get the probe version
+pub fn get_probe_version() -> Option<String> {
+    Some(probe_code::version::get_version().to_string())
+}
 
 // Re-export strategy types
 pub use strategy::{

@@ -1,16 +1,17 @@
 //! Probe search wrapper - lexical BM25 search and AST pattern matching
 //!
-//! This module provides a high-level interface to the probe CLI for:
+//! This module provides a high-level interface to the probe_code library for:
 //! - Lexical (BM25) search for keyword-based code search
 //! - AST pattern matching using tree-sitter queries
 
 use anyhow::{Context, Result};
+use probe_code::{
+    query::{perform_query, QueryOptions},
+    search::{perform_probe, SearchOptions},
+    AstMatch, SearchResult as ProbeResult,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use tokio::process::Command;
-
-use super::probe_binary;
 
 /// A lexical search result from probe
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,14 +24,6 @@ pub struct ProbeSearchResult {
     pub rank: usize,
 }
 
-/// An AST pattern match result from probe (internal deserialization format)
-#[derive(Debug, Clone, Deserialize)]
-struct ProbeQueryResult {
-    pub file: String,
-    pub lines: Vec<usize>, // [start_line, end_line]
-    pub content: String,
-}
-
 /// An AST pattern match result from probe (public API)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProbeAstMatch {
@@ -39,12 +32,6 @@ pub struct ProbeAstMatch {
     pub pattern: String,
     pub code: String,
     pub captures: Vec<ProbeCapture>,
-}
-
-/// Wrapper for probe query JSON response
-#[derive(Debug, Deserialize)]
-struct ProbeQueryResponse {
-    results: Vec<ProbeQueryResult>,
 }
 
 /// A capture from an AST pattern match
@@ -58,27 +45,24 @@ pub struct ProbeCapture {
 #[derive(Debug, Clone)]
 pub struct ProbeSearch {
     root_path: PathBuf,
-    probe_path: Option<PathBuf>,
 }
 
 impl ProbeSearch {
     /// Create a new probe search instance for the given root path
     pub fn new(root_path: impl AsRef<Path>) -> Self {
-        let probe_path = probe_binary::get_probe_path().cloned();
         Self {
             root_path: root_path.as_ref().to_path_buf(),
-            probe_path,
         }
     }
 
-    /// Check if probe is available
+    /// Check if probe is available (always true with library integration)
     pub fn is_available(&self) -> bool {
-        self.probe_path.is_some()
+        true
     }
 
-    /// Get the probe version if available
+    /// Get the probe version
     pub fn version(&self) -> Option<String> {
-        probe_binary::get_probe_version()
+        Some(probe_code::version::get_version().to_string())
     }
 
     /// Perform a lexical (BM25) search
@@ -91,51 +75,52 @@ impl ProbeSearch {
         &self,
         query: &str,
         limit: usize,
-        file_pattern: Option<&str>,
+        _file_pattern: Option<&str>,
     ) -> Result<Vec<ProbeSearchResult>> {
-        let probe_path = self
-            .probe_path
-            .as_ref()
-            .context("Probe binary not available")?;
+        let root_path = self.root_path.clone();
+        let query = query.to_string();
 
-        let mut cmd = Command::new(probe_path);
-        cmd.arg("search")
-            .arg(query)
-            .arg(&self.root_path)
-            .arg("--limit")
-            .arg(limit.to_string())
-            .arg("--format")
-            .arg("json")
-            .current_dir(&self.root_path)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        // Run probe search in a blocking task since it's CPU-bound
+        let results = tokio::task::spawn_blocking(move || {
+            let queries = vec![query];
+            let options = SearchOptions {
+                path: root_path.as_path(),
+                queries: &queries,
+                files_only: false,
+                custom_ignores: &[],
+                exclude_filenames: false,
+                reranker: "bm25",
+                frequency_search: true,
+                exact: false,
+                language: None,
+                max_results: Some(limit),
+                max_bytes: None,
+                max_tokens: Some(100_000),
+                allow_tests: false,
+                no_merge: false,
+                merge_threshold: None,
+                dry_run: false,
+                session: None,
+                timeout: 30,
+                question: None,
+                no_gitignore: false,
+            };
 
-        if let Some(pattern) = file_pattern {
-            cmd.arg("--files-only").arg(pattern);
-        }
+            perform_probe(&options)
+        })
+        .await
+        .context("Failed to spawn blocking task")?
+        .context("Probe search failed")?;
 
-        let output = cmd
-            .output()
-            .await
-            .context("Failed to execute probe search")?;
+        // Convert probe results to our result type
+        let converted: Vec<ProbeSearchResult> = results
+            .results
+            .into_iter()
+            .enumerate()
+            .map(|(rank, r)| convert_probe_result(r, rank))
+            .collect();
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if stderr.contains("No results found") || output.stdout.is_empty() {
-                return Ok(vec![]);
-            }
-            anyhow::bail!("Probe search failed: {}", stderr);
-        }
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if stdout.trim().is_empty() {
-            return Ok(vec![]);
-        }
-
-        let results: Vec<ProbeSearchResult> =
-            serde_json::from_str(&stdout).context("Failed to parse probe search results")?;
-
-        Ok(results)
+        Ok(converted)
     }
 
     /// Perform an AST pattern query
@@ -150,68 +135,37 @@ impl ProbeSearch {
         language: &str,
         limit: usize,
     ) -> Result<Vec<ProbeAstMatch>> {
-        let probe_path = self
-            .probe_path
-            .as_ref()
-            .context("Probe binary not available")?;
+        let root_path = self.root_path.clone();
+        let pattern_owned = pattern.to_string();
+        let pattern_for_result = pattern.to_string();
+        let language = language.to_string();
 
-        let output = Command::new(probe_path)
-            .arg("query")
-            .arg(pattern)
-            .arg(&self.root_path)
-            .arg("--language")
-            .arg(language)
-            .arg("--max-results")
-            .arg(limit.to_string())
-            .arg("--format")
-            .arg("json")
-            .current_dir(&self.root_path)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .await
-            .context("Failed to execute probe query")?;
+        // Run query in a blocking task since it's CPU-bound
+        let matches = tokio::task::spawn_blocking(move || {
+            let options = QueryOptions {
+                path: root_path.as_path(),
+                pattern: &pattern_owned,
+                language: Some(&language),
+                ignore: &[],
+                allow_tests: false,
+                max_results: Some(limit),
+                format: "json",
+                no_gitignore: false,
+            };
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if stderr.contains("No matches found") || output.stdout.is_empty() {
-                return Ok(vec![]);
-            }
-            anyhow::bail!("Probe query failed: {}", stderr);
-        }
+            perform_query(&options)
+        })
+        .await
+        .context("Failed to spawn blocking task")?
+        .context("Probe query failed")?;
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if stdout.trim().is_empty() {
-            return Ok(vec![]);
-        }
-
-        let response: ProbeQueryResponse =
-            serde_json::from_str(&stdout).context("Failed to parse probe query results")?;
-
-        // Convert internal format to public API format
-        let results = response
-            .results
+        // Convert to our AST match type
+        let converted: Vec<ProbeAstMatch> = matches
             .into_iter()
-            .map(|r| {
-                let lines_str = if r.lines.len() >= 2 {
-                    format!("{}-{}", r.lines[0], r.lines[1])
-                } else if r.lines.len() == 1 {
-                    r.lines[0].to_string()
-                } else {
-                    "0".to_string()
-                };
-
-                ProbeAstMatch {
-                    file: r.file,
-                    lines: lines_str,
-                    pattern: pattern.to_string(),
-                    code: r.content,
-                    captures: vec![], // Probe doesn't currently return captures in JSON
-                }
-            })
+            .map(|m| convert_ast_match(m, &pattern_for_result))
             .collect();
 
-        Ok(results)
+        Ok(converted)
     }
 
     /// Find all function definitions matching a name pattern
@@ -288,6 +242,35 @@ impl ProbeSearch {
         };
 
         self.ast_query(&pattern, language, limit).await
+    }
+}
+
+/// Convert a probe_code SearchResult to our ProbeSearchResult
+fn convert_probe_result(result: ProbeResult, rank: usize) -> ProbeSearchResult {
+    // ProbeResult has: file, lines: (usize, usize), node_type: String, code, score: Option<f64>
+    let lines = format!("{}-{}", result.lines.0, result.lines.1);
+
+    ProbeSearchResult {
+        file: result.file,
+        lines,
+        node_type: Some(result.node_type),
+        code: result.code,
+        score: result.score.unwrap_or(0.0),
+        rank,
+    }
+}
+
+/// Convert a probe_code AstMatch to our ProbeAstMatch
+fn convert_ast_match(result: AstMatch, pattern: &str) -> ProbeAstMatch {
+    // AstMatch has: file_path: PathBuf, line_start, line_end, column_start, column_end, matched_text
+    let lines = format!("{}-{}", result.line_start, result.line_end);
+
+    ProbeAstMatch {
+        file: result.file_path.to_string_lossy().to_string(),
+        lines,
+        pattern: pattern.to_string(),
+        code: result.matched_text,
+        captures: vec![], // Probe doesn't currently expose captures
     }
 }
 
@@ -410,13 +393,15 @@ mod tests {
         assert_eq!(search.root_path, PathBuf::from("/tmp/test"));
     }
 
-    #[tokio::test]
-    async fn test_lexical_search_no_probe() {
-        let mut search = ProbeSearch::new("/tmp/test");
-        search.probe_path = None;
+    #[test]
+    fn test_probe_always_available() {
+        let search = ProbeSearch::new("/tmp/test");
+        assert!(search.is_available());
+    }
 
-        let result = search.lexical_search("test", 10, None).await;
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("not available"));
+    #[test]
+    fn test_probe_has_version() {
+        let search = ProbeSearch::new("/tmp/test");
+        assert!(search.version().is_some());
     }
 }

@@ -24,7 +24,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::search::{HybridSearch, QueryContext, SearchEngine, SearchFilter, SearchResult};
+use crate::search::{HybridSearch, ProbeSearch, QueryContext, SearchEngine, SearchFilter, SearchResult};
 use ctx_core::config::Config;
 
 /// MCP Server for ctx - exposes core search functionality
@@ -104,6 +104,7 @@ fn create_schema(schema: Value) -> Map<String, Value> {
 struct McpHandler {
     search_engine: Arc<SearchEngine>,
     hybrid_search: Option<Arc<HybridSearch>>,
+    probe_search: Option<Arc<ProbeSearch>>,
     /// Optional index name. When None, searches across all available indexes.
     index_name: Option<String>,
     #[allow(dead_code)]
@@ -120,17 +121,21 @@ impl McpHandler {
     ) -> Result<Self> {
         let search_engine = Arc::new(SearchEngine::new(config.clone()).await?);
 
-        // Create HybridSearch if probe is available and root_path is set
-        let hybrid_search = if let (true, Some(path)) = (config.probe.enabled, root_path.as_ref()) {
+        // Create HybridSearch and ProbeSearch if probe is enabled and root_path is set
+        let (hybrid_search, probe_search) = if let (true, Some(path)) = (config.probe.enabled, root_path.as_ref()) {
             let rrf_k = config.probe.rrf_k;
-            Some(Arc::new(HybridSearch::with_rrf_k(path, rrf_k)))
+            (
+                Some(Arc::new(HybridSearch::with_rrf_k(path, rrf_k))),
+                Some(Arc::new(ProbeSearch::new(path))),
+            )
         } else {
-            None
+            (None, None)
         };
 
         Ok(Self {
             search_engine,
             hybrid_search,
+            probe_search,
             index_name,
             config,
             root_path,
@@ -217,6 +222,40 @@ impl McpHandler {
                         }
                     },
                     "required": ["path"]
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            },
+            Tool {
+                name: Cow::Borrowed("query_structure"),
+                title: Some("Query Code Structure".to_string()),
+                description: Some(Cow::Borrowed(
+                    "Search for code structures using AST pattern matching. \
+                    Use patterns like 'fn $NAME($$$PARAMS) $$$' for Rust functions, \
+                    'def $NAME($$$PARAMS): $$$BODY' for Python, or \
+                    'function $NAME($$$PARAMS) { $$$BODY }' for JavaScript/TypeScript. \
+                    $NAME matches identifiers, $$$ matches any sequence of code.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "pattern": {
+                            "type": "string",
+                            "description": "AST pattern to match (e.g., 'fn $NAME($$$PARAMS) $$$' for Rust functions)"
+                        },
+                        "language": {
+                            "type": "string",
+                            "description": "Programming language: rust, python, typescript, javascript, go, java, cpp, c, ruby, php, swift, csharp"
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "Maximum number of results to return (default: 10)",
+                            "default": 10
+                        }
+                    },
+                    "required": ["pattern", "language"]
                 }))),
                 output_schema: None,
                 annotations: None,
@@ -441,6 +480,39 @@ impl McpHandler {
 
         self.get_file(path, start_line, end_line)
     }
+
+    async fn handle_query_structure(&self, args: &Value) -> Result<Value, McpError> {
+        let pattern = args
+            .get("pattern")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing 'pattern' parameter", None))?;
+        let language = args
+            .get("language")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| McpError::invalid_params("Missing 'language' parameter", None))?;
+        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+
+        let probe = self.probe_search.as_ref()
+            .ok_or_else(|| McpError::invalid_params("AST query not available - no root path configured", None))?;
+
+        let matches = probe
+            .ast_query(pattern, language, limit)
+            .await
+            .map_err(|e| McpError::internal_error(format!("AST query failed: {}", e), None))?;
+
+        Ok(json!({
+            "count": matches.len(),
+            "pattern": pattern,
+            "language": language,
+            "results": matches.iter().map(|m| {
+                json!({
+                    "file": m.file,
+                    "lines": m.lines,
+                    "code": m.code,
+                })
+            }).collect::<Vec<_>>()
+        }))
+    }
 }
 
 /// Simple glob pattern matching
@@ -548,6 +620,16 @@ impl ServerHandler for McpHandler {
 
             "get_file" => match self.handle_get_file(&args_value) {
                 Ok(content) => Ok(CallToolResult::success(vec![Content::text(content)])),
+                Err(e) => Ok(CallToolResult::error(vec![Content::text(format!(
+                    "Error: {}",
+                    e
+                ))])),
+            },
+
+            "query_structure" => match self.handle_query_structure(&args_value).await {
+                Ok(value) => Ok(CallToolResult::success(vec![Content::text(
+                    serde_json::to_string_pretty(&value).unwrap_or_default(),
+                )])),
                 Err(e) => Ok(CallToolResult::error(vec![Content::text(format!(
                     "Error: {}",
                     e

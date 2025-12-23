@@ -1,0 +1,96 @@
+[package]
+name = "probe-code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AI-friendly, fully local, semantic code search tool for large codebases"
+repository = "https://github.com/probelabs/probe"
+# Forked and adapted for tree-sitter 0.25.x compatibility with ctx/swiftide
+
+[lints.clippy]
+# Allow uninlined format args for existing code - will be addressed in future cleanup
+uninlined_format_args = "allow"
+
+[dependencies]
+ahash = "0.8.6"
+dashmap = "5.5.3"
+anyhow = { workspace = true }
+atty = "0.2.13"
+colored = { workspace = true }
+dirs = "5.0.1"
+ignore = { workspace = true }
+
+# Tree-sitter 0.25.x for compatibility with swiftide
+tree-sitter = "0.25"
+
+# Language parsers - versions from ast-grep-language 0.40 for tree-sitter 0.25 compatibility
+tree-sitter-rust = "0.24"
+tree-sitter-javascript = "0.25"
+tree-sitter-typescript = "0.23.2"
+tree-sitter-python = "0.25"
+tree-sitter-go = "0.25"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-ruby = "0.23"
+tree-sitter-php = "0.24"
+tree-sitter-swift = "0.7"
+tree-sitter-c-sharp = "0.23"
+tree-sitter-html = "0.23"
+tree-sitter-md = "0.5"
+tree-sitter-yaml = "0.7"
+
+# AST-grep for pattern matching - versions compatible with tree-sitter 0.25
+ast-grep-core = "0.40"
+ast-grep-language = "0.40"
+
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rust-stemmers = "1.2"
+tokio = { workspace = true }
+tiktoken-rs = "0.6.0"
+regex = { workspace = true }
+rayon = "1.8"
+once_cell = "1.19.0"
+decompound = "0.3.0"
+lazy_static = "1.4.0"
+rand = { workspace = true }
+glob = "0.3.1"
+arboard = "3.4.1"
+md5 = "0.7.0"
+lru = "0.12.5"
+simsimd = "6.1.0"
+memchr = "2.7"
+aho-corasick = "1.1"
+num_cpus = "1.16"
+
+# BERT reranker dependencies - optional
+candle-core = { version = "0.8", optional = true }
+candle-nn = { version = "0.8", optional = true }
+candle-transformers = { version = "0.8", optional = true }
+tokenizers = { version = "0.20", optional = true }
+hf-hub = { version = "0.3", features = ["tokio"], optional = true }
+parking_lot = { version = "0.12", optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+proptest = "1.2"
+criterion = "0.5"
+roxmltree = "0.18.0"
+jsonschema = "0.17.1"
+
+[lib]
+name = "probe_code"
+path = "src/lib.rs"
+
+[features]
+default = []
+bert-reranker = [
+    "candle-core",
+    "candle-nn",
+    "candle-transformers",
+    "tokenizers",
+    "hf-hub",
+    "parking_lot"
+]
