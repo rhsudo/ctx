@@ -8,23 +8,30 @@
 //! # Example
 //!
 //! ```no_run
-//! use ctx_web::commands;
+//! use ctx_web::WebSearchEngine;
+//! use ctx_core::config::Config;
 //!
 //! # async fn example() -> anyhow::Result<()> {
-//! // Perform a web search
-//! let results = commands::web_search("rust async patterns", false, None).await?;
-//!
-//! // Conduct deep research
-//! let report = commands::research("how to implement a web crawler in rust").await?;
+//! let config = Config::load(None)?;
+//! let engine = WebSearchEngine::new(config)?;
+//! // Perform a web search...
 //! # Ok(())
 //! # }
 //! ```
 
+mod client;
+mod models;
+mod research;
+mod search;
+mod session;
+
 pub mod commands;
 
-// Re-export web types from ctx for convenience
-pub use ctx::web::{
-    CodeReference, CrawledPage, Crawl4AIClient, ProgressCallback, ResearchEngine, ResearchReport,
-    ResearchSection, SearXNGClient, SessionManager, TaskItem, TaskStatus, WebSearchAnswer,
-    WebSearchEngine, WebSearchResult, WebSession, WebSessionConfig, WebSource,
+pub use client::{Crawl4AIClient, SearXNGClient};
+pub use models::{
+    CodeReference, CrawledPage, ResearchReport, ResearchSection, WebSearchAnswer, WebSearchResult,
+    WebSession, WebSessionConfig, WebSource,
 };
+pub use research::ResearchEngine;
+pub use search::{ProgressCallback, WebSearchEngine};
+pub use session::{SessionManager, TaskItem, TaskStatus};

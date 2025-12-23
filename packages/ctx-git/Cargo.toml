@@ -14,11 +14,11 @@ name = "ctx-git"
 path = "src/bin/ctx-git.rs"
 
 [dependencies]
-# Core library
+# Core library (for Config)
 ctx-core = { path = "../ctx-core" }
 
-# ctx library (for git and symbol access)
-ctx = { path = "../ctx" }
+# Symbol analysis (for impact analysis)
+ctx-symbols = { path = "../ctx-symbols" }
 
 # CLI
 clap = { workspace = true }

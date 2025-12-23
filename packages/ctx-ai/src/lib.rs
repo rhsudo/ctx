@@ -24,8 +24,17 @@
 //! # }
 //! ```
 
+pub mod debug;
+pub mod eval;
+pub mod logs;
+
 pub mod commands;
 
-// Re-export debug types from ctx for convenience
-pub use ctx::debug::{DebugAnalysis, DebugEngine, InvestigationStep, LikelyCause};
-pub use ctx::eval::{EvalMetrics, EvalResult, EvalSample, EvalSet, RagasEvaluator};
+// Re-export debug types
+pub use debug::{DebugAnalysis, DebugEngine, ErrorParser, ErrorType, InvestigationStep, LikelyCause, ParsedError};
+
+// Re-export eval types
+pub use eval::{EvalMetrics, EvalResult, EvalSample, EvalSet, RagasEvaluator};
+
+// Re-export logs types
+pub use logs::{Correlation, LogAnalysis, LogAnalysisEngine, LogEntry, LogLevel, LogParser, LogReference, TimelineEvent};

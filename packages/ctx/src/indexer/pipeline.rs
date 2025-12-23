@@ -13,7 +13,7 @@ use qdrant_client::Qdrant;
 use std::path::Path;
 use std::time::Instant;
 
-use crate::config::Config;
+use ctx_core::config::Config;
 
 use super::{ChunkMetadata, FileDiscovery, IndexingSummary};
 

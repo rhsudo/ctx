@@ -17,8 +17,8 @@ path = "src/bin/ctx-ai.rs"
 # Core library
 ctx-core = { path = "../ctx-core" }
 
-# ctx library (for search and debug engine access)
-ctx = { path = "../ctx" }
+# Search library (for SearchEngine)
+ctx-search = { path = "../ctx-search" }
 
 # CLI
 clap = { workspace = true }
@@ -37,6 +37,20 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 colored = { workspace = true }
+
+# OpenAI / LLM
+async-openai = { workspace = true }
+reqwest = { workspace = true }
+futures = { workspace = true }
+
+# Date/time
+chrono = { workspace = true }
+
+# File walking
+walkdir = { workspace = true }
+
+# Regex for parsing
+regex = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

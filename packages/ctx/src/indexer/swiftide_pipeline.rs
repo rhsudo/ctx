@@ -19,8 +19,8 @@ use swiftide::integrations::treesitter::transformers::{
 use swiftide::integrations::treesitter::CodeSplitter;
 use swiftide::traits::{ChunkerTransformer, EmbeddingModel, Transformer, WithIndexingDefaults};
 
-use crate::config::{Config, EmbeddingProvider};
-use crate::symbols::SymbolExtractor;
+use ctx_core::config::{Config, EmbeddingProvider};
+use ctx_symbols::SymbolExtractor;
 
 use super::content_type::ContentTypeClassifier;
 use super::language_detection::detect_language;
@@ -153,7 +153,7 @@ impl SwiftidePipeline {
             // Then build reverse call index if enabled
             if self.config.symbols.extract_calls && symbols_count > 0 {
                 tracing::info!("📊 Building symbol call graph index...");
-                match crate::symbols::SymbolStore::new(self.config.clone(), index_name).await {
+                match ctx_symbols::SymbolStore::new(self.config.clone(), index_name).await {
                     Ok(store) => match store.build_reverse_call_index().await {
                         Ok(count) => {
                             tracing::info!(

@@ -8,23 +8,32 @@
 //! # Example
 //!
 //! ```no_run
-//! use ctx_git::commands;
+//! use ctx_git::GitRepo;
+//! use std::path::Path;
 //!
-//! # async fn example() -> anyhow::Result<()> {
-//! // Analyze a diff range
-//! let analysis = commands::analyze_diff("HEAD~5..HEAD", "my-project").await?;
+//! # fn example() -> anyhow::Result<()> {
+//! // Open a repository
+//! let repo = GitRepo::open(Path::new("."))?;
 //!
-//! // Search blame for a pattern (sync function)
-//! let results = commands::search_blame("fix auth", None, 20)?;
+//! // Analyze changes
+//! let analysis = repo.diff_analyze("HEAD~5", "HEAD")?;
+//! println!("Changed {} files", analysis.changed_files.len());
 //! # Ok(())
 //! # }
 //! ```
 
+mod blame;
+mod diff;
+mod impact;
+mod repo;
+
 pub mod commands;
 
-// Re-export git types from ctx for convenience
-pub use ctx::git::{
-    BlameEntry, BlameInfo, ChangeType, ChangedFile, ChangedLine, CommitInfo, DiffAnalysis,
-    DiffSummary, FileImpact, FileImpactAnalysis, GitRepo, GitStatus, LineChange, LineChangeType,
-    RiskLevel,
+pub use blame::{BlameEntry, BlameInfo};
+pub use diff::{
+    ChangeType, ChangedFile, ChangedLine, DiffAnalysis, DiffSummary, LineChange, LineChangeType,
 };
+pub use impact::{
+    analyze_diff_impact, analyze_file_impact, FileImpact, FileImpactAnalysis, RiskLevel,
+};
+pub use repo::{CommitInfo, GitRepo, GitStatus};

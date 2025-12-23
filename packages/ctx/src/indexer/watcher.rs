@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 
-use crate::config::IndexingConfig;
+use ctx_core::config::IndexingConfig;
 
 /// Event types for file changes that need processing
 #[derive(Debug, Clone)]

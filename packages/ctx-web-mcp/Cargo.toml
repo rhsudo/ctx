@@ -13,10 +13,7 @@ path = "src/main.rs"
 # Core library (for config)
 ctx-core = { path = "../ctx-core" }
 
-# ctx library (for web access)
-ctx = { path = "../ctx" }
-
-# ctx-web (for high-level commands)
+# ctx-web (for web search/research)
 ctx-web = { path = "../ctx-web" }
 
 # CLI

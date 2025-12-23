@@ -1,11 +1,8 @@
-mod query;
-mod server;
-mod session;
-mod tools;
+//! MCP (Model Context Protocol) server for ctx
+//!
+//! This module provides core MCP tools for code search and file access.
+//! For additional tools, use the domain-specific MCP servers.
 
-pub use query::{CodeReference, QueryEngine, QueryResponse};
+mod server;
+
 pub use server::McpServer;
-pub use session::{
-    FailedAttempt, SearchHistoryEntry, Session, SessionAction, SessionContext, SessionManager,
-    SessionSummary, TriedApproach,
-};

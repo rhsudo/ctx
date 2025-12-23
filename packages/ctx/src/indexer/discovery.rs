@@ -2,7 +2,7 @@ use anyhow::Result;
 use ignore::WalkBuilder;
 use std::path::{Path, PathBuf};
 
-use crate::config::IndexingConfig;
+use ctx_core::config::IndexingConfig;
 
 /// Handles file discovery with glob patterns and ignore rules
 pub struct FileDiscovery {

@@ -24,8 +24,7 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use colored::Colorize;
-use ctx::symbols::{SymbolKind, TypeHierarchyDirection};
-use ctx_symbols::commands;
+use ctx_symbols::{commands, CallGraphNode, Symbol, SymbolKind, TypeHierarchyDirection, TypeHierarchyNode, Visibility};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 /// Symbol analysis plugin for ctx
@@ -580,9 +579,9 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-fn print_symbol(symbol: &ctx::symbols::Symbol, score: f32) {
+fn print_symbol(symbol: &Symbol, score: f32) {
     let kind_str = format!("[{}]", symbol.kind.as_str());
-    let visibility = if symbol.visibility == ctx::symbols::Visibility::Public {
+    let visibility = if symbol.visibility == Visibility::Public {
         "pub ".green()
     } else {
         "".normal()
@@ -613,7 +612,7 @@ fn print_symbol(symbol: &ctx::symbols::Symbol, score: f32) {
     println!();
 }
 
-fn print_call_graph(node: &ctx::symbols::CallGraphNode, indent: usize) {
+fn print_call_graph(node: &CallGraphNode, indent: usize) {
     let prefix = "  ".repeat(indent);
     let marker = if indent == 0 { "" } else { " " };
 
@@ -641,7 +640,7 @@ fn print_call_graph(node: &ctx::symbols::CallGraphNode, indent: usize) {
     }
 }
 
-fn print_type_hierarchy(node: &ctx::symbols::TypeHierarchyNode, indent: usize) {
+fn print_type_hierarchy(node: &TypeHierarchyNode, indent: usize) {
     let prefix = "  ".repeat(indent);
 
     let kind_str = node

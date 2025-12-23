@@ -4,8 +4,8 @@
 //! and MCP server.
 
 use anyhow::Result;
-use ctx::config::Config;
-use ctx::web::{ResearchEngine, ResearchReport, SessionManager, WebSearchAnswer, WebSearchEngine};
+use ctx_core::config::Config;
+use crate::{ResearchEngine, ResearchReport, SessionManager, WebSearchAnswer, WebSearchEngine};
 use serde::{Deserialize, Serialize};
 
 /// Perform a web search and synthesize an answer using AI

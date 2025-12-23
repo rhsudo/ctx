@@ -14,11 +14,14 @@ name = "ctx-docs"
 path = "src/bin/ctx-docs.rs"
 
 [dependencies]
-# Core library
+# Core library (for Config)
 ctx-core = { path = "../ctx-core" }
 
-# ctx library (for docs and docgen access)
-ctx = { path = "../ctx" }
+# Search library (for SearchEngine and rerank)
+ctx-search = { path = "../ctx-search" }
+
+# ctx-web (for Crawl4AIClient)
+ctx-web = { path = "../ctx-web" }
 
 # CLI
 clap = { workspace = true }
@@ -29,12 +32,42 @@ tokio = { workspace = true }
 # HTTP client
 reqwest = { workspace = true }
 
+# OpenAI for LLM summaries
+async-openai = { workspace = true }
+
+# Async utilities
+futures = { workspace = true }
+
+# Vector store
+qdrant-client = { workspace = true }
+
+# Swiftide for indexing
+swiftide = { workspace = true }
+
+# File walking
+ignore = { workspace = true }
+
 # Configuration
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 # Error handling
 anyhow = { workspace = true }
+
+# Async trait
+async-trait = { workspace = true }
+
+# XML parsing for sitemap
+quick-xml = { workspace = true }
+
+# Regex
+regex = { workspace = true }
+
+# Git for docgen
+git2 = { workspace = true }
+
+# UUID
+uuid = { workspace = true }
 
 # Utilities
 tracing = { workspace = true }

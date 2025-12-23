@@ -8,7 +8,7 @@
 //! # Example
 //!
 //! ```no_run
-//! use ctx::config::Config;
+//! use ctx_core::config::Config;
 //! use ctx::indexer::IndexingPipeline;
 //!
 //! # async fn example() -> anyhow::Result<()> {
@@ -27,15 +27,12 @@
 //! ```
 
 pub mod cli;
-pub mod config;
-pub mod debug;
-pub mod docgen;
-pub mod docs;
-pub mod eval;
-pub mod git;
 pub mod indexer;
-pub mod logs;
 pub mod mcp;
-pub mod search;
-pub mod symbols;
-pub mod web;
+
+// Re-export core types from ctx-core for convenience
+pub use ctx_core::config;
+pub use ctx_core::types;
+
+// Re-export search from ctx-search for convenience
+pub use ctx_search as search;

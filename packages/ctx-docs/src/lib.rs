@@ -1,4 +1,4 @@
-//! ctx-docs: Docs plugin for ctx
+//! ctx-docs: Documentation plugin for ctx
 //!
 //! This library provides documentation management capabilities:
 //! - Index documentation from URLs or local paths
@@ -17,18 +17,23 @@
 //!
 //! // Search indexed documentation
 //! let results = commands::search_docs("tokio-docs", "spawn blocking", 10).await?;
-//!
-//! // Generate a summary
-//! let summary = commands::summarize_docs("tokio-docs").await?;
 //! # Ok(())
 //! # }
 //! ```
 
+pub mod crawler;
+mod discovery;
+mod indexer;
+mod models;
+mod search;
+mod summarizer;
+pub mod docgen;
+
 pub mod commands;
 
-// Re-export docs types from ctx for convenience
-pub use ctx::docs::{
-    CrawlProgress, DocPage, DocsCrawler, DocsIndexingPipeline, DocsIndexingSummary, DocsMetadata,
-    DocsSearchEngine, DocsSearchResult, DocsSummarizer, DocsSummary,
-};
-
+pub use crawler::{DocsCrawler, ProgressCallback};
+pub use discovery::{DiscoveryResult, DiscoverySource, DocsDiscovery};
+pub use indexer::{DocsIndexingPipeline, DocsIndexingSummary};
+pub use models::{CrawlProgress, DocPage, DocsMetadata, LlmsTxtEntry, SitemapEntry};
+pub use search::{format_docs_results, DocsCollectionInfo, DocsSearchEngine, DocsSearchResult};
+pub use summarizer::{DocsSummarizer, DocsSummary};

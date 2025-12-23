@@ -33,8 +33,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use ctx::config::Config;
-use ctx::symbols::{SymbolKind, SymbolStore, TypeHierarchyDirection};
+use ctx_core::config::Config;
+use ctx_symbols::{SymbolKind, SymbolStore, TypeHierarchyDirection};
 
 /// MCP server for ctx-symbols - symbol analysis tools
 #[derive(Parser)]

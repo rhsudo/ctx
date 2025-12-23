@@ -14,11 +14,8 @@ name = "ctx-symbols"
 path = "src/bin/ctx-symbols.rs"
 
 [dependencies]
-# Core library
+# Core library (for Config)
 ctx-core = { path = "../ctx-core" }
-
-# ctx library (for search and indexer access)
-ctx = { path = "../ctx" }
 
 # CLI
 clap = { workspace = true }
@@ -37,6 +34,24 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 colored = { workspace = true }
+
+# Vector store
+qdrant-client = { workspace = true }
+
+# Swiftide for indexing pipeline integration
+swiftide = { workspace = true }
+
+# UUID generation
+uuid = { workspace = true }
+
+# Async traits
+async-trait = { workspace = true }
+
+# HTTP client for embedding generation
+reqwest = { workspace = true }
+
+# OpenAI embeddings (needed for generating symbol embeddings)
+async-openai = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

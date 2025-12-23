@@ -4,10 +4,10 @@
 //! and MCP server.
 
 use anyhow::{Context, Result};
-use ctx::config::Config;
-use ctx::debug::{DebugAnalysis, DebugEngine};
-use ctx::eval::{EvalResult, EvalSet, RagasEvaluator};
-use ctx::search::{ReasoningAnswer, ReasoningPipeline, SearchEngine};
+use ctx_core::config::Config;
+use crate::debug::{DebugAnalysis, DebugEngine};
+use crate::eval::{EvalResult, EvalSet, RagasEvaluator};
+use ctx_search::{ReasoningAnswer, ReasoningPipeline, SearchEngine};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::sync::Arc;

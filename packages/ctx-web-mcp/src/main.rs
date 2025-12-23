@@ -33,7 +33,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use ctx::config::Config;
+use ctx_core::config::Config;
 use ctx_web::commands;
 
 /// MCP server for ctx-web - web search and research tools

@@ -4,8 +4,8 @@
 //! and MCP server.
 
 use anyhow::Result;
-use ctx::config::Config;
-use ctx::docs::{
+use ctx_core::config::Config;
+use crate::{
     DocsCrawler, DocsIndexingPipeline, DocsSearchEngine, DocsSearchResult, DocsSummarizer,
     DocsSummary,
 };

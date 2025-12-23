@@ -3,8 +3,8 @@
 //! This module provides a transformer that extracts symbols from node metadata
 //! and stores them in a dedicated symbol collection for code intelligence features.
 
-use crate::config::Config;
-use crate::symbols::{Symbol, SymbolStore};
+use ctx_core::config::Config;
+use ctx_symbols::{Symbol, SymbolStore};
 use anyhow::Result;
 use std::sync::Arc;
 use swiftide::indexing::Node;
@@ -131,7 +131,7 @@ impl Transformer for SymbolStorageTransformer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::symbols::{SymbolKind, SymbolRelations, Visibility};
+    use ctx_symbols::{SymbolKind, SymbolRelations, Visibility};
 
     fn create_test_symbol(name: &str, file_path: &str) -> Symbol {
         Symbol {

@@ -4,11 +4,12 @@
 //! and MCP server.
 
 use anyhow::Result;
-use ctx::config::Config;
-use ctx::git::{
+use ctx_core::config::Config;
+use crate::{
     analyze_diff_impact, analyze_file_impact, BlameEntry, BlameInfo, DiffAnalysis,
     FileImpact, FileImpactAnalysis, GitRepo,
 };
+use ctx_symbols::{CallGraphNode, SymbolStore};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -128,7 +129,7 @@ pub async fn analyze_change_impact(
     // If transitive analysis is requested, get the full impact
     let transitive_impact = if transitive {
         // Get callers at depth 3 for transitive analysis
-        let store = ctx::symbols::SymbolStore::new(config.clone(), index_name).await?;
+        let store = SymbolStore::new(config.clone(), index_name).await?;
         let mut transitive_callers = Vec::new();
 
         for symbol_name in &file_impact.symbols {
@@ -165,7 +166,7 @@ pub struct CallerInfo {
 }
 
 /// Recursively collect all callers from a call graph
-fn collect_all_callers(node: &ctx::symbols::CallGraphNode, callers: &mut Vec<CallerInfo>) {
+fn collect_all_callers(node: &CallGraphNode, callers: &mut Vec<CallerInfo>) {
     for child in &node.children {
         callers.push(CallerInfo {
             name: child.name.clone(),
@@ -178,7 +179,7 @@ fn collect_all_callers(node: &ctx::symbols::CallGraphNode, callers: &mut Vec<Cal
 }
 
 fn collect_all_callers_recursive(
-    node: &ctx::symbols::CallGraphNode,
+    node: &CallGraphNode,
     callers: &mut Vec<CallerInfo>,
     depth: u32,
 ) {

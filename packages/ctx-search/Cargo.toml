@@ -1,0 +1,47 @@
+[package]
+name = "ctx-search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Search module for ctx - semantic and hybrid search over indexed codebases"
+
+[lib]
+name = "ctx_search"
+path = "src/lib.rs"
+
+[dependencies]
+# Core library (for Config)
+ctx-core = { path = "../ctx-core" }
+
+# Async runtime
+tokio = { workspace = true }
+
+# OpenAI for embeddings and chat
+async-openai = { workspace = true }
+
+# HTTP client (for reranking)
+reqwest = { workspace = true }
+
+# Vector store
+qdrant-client = { workspace = true }
+
+# Swiftide for embeddings
+swiftide = { workspace = true }
+
+# Configuration
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Error handling
+anyhow = { workspace = true }
+
+# Utilities
+tracing = { workspace = true }
+futures = { workspace = true }
+regex = { workspace = true }
+
+[features]
+probe_embedded = []
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -4,8 +4,8 @@
 //! and MCP server.
 
 use anyhow::Result;
-use ctx::config::Config;
-use ctx::symbols::{
+use ctx_core::config::Config;
+use crate::{
     CallGraphNode, GenericInstantiation, ImpactAnalysisResult, Symbol, SymbolIndex,
     SymbolIndexStats, SymbolKind, SymbolQuery, SymbolSearchResult, SymbolStore,
     TypeHierarchyDirection, TypeHierarchyNode,
