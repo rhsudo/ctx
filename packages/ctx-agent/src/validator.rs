@@ -145,6 +145,9 @@ impl ValidationResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ValidatorConfig;
+    use std::fs;
+    use tempfile::TempDir;
 
     #[tokio::test]
     async fn test_validator_no_config() {
@@ -160,5 +163,121 @@ mod tests {
             .await
             .unwrap();
         assert!(result.success);
+    }
+
+    #[tokio::test]
+    async fn test_validator_with_real_cargo_check_valid_file() {
+        // Create a temp directory with a valid Rust file
+        let temp_dir = TempDir::new().unwrap();
+        let cargo_toml = temp_dir.path().join("Cargo.toml");
+        let src_dir = temp_dir.path().join("src");
+        fs::create_dir(&src_dir).unwrap();
+        let main_rs = src_dir.join("main.rs");
+
+        // Write minimal Cargo.toml
+        fs::write(
+            &cargo_toml,
+            r#"[package]
+name = "test-pkg"
+version = "0.1.0"
+edition = "2021"
+"#,
+        )
+        .unwrap();
+
+        // Write valid Rust code
+        fs::write(
+            &main_rs,
+            r#"fn main() {
+    println!("Hello, world!");
+}
+"#,
+        )
+        .unwrap();
+
+        // Configure validator with root_dir
+        let mut validators = std::collections::HashMap::new();
+        validators.insert(
+            "rust".to_string(),
+            ValidatorConfig {
+                check: Some("cargo check".to_string()),
+                format_check: None, // Skip format check for simpler test
+            },
+        );
+
+        let config = AgentConfig {
+            validators,
+            root_dir: Some(temp_dir.path().to_path_buf()),
+            ..Default::default()
+        };
+
+        let validator = Validator::new(config);
+        let result = validator.validate(&main_rs).await.unwrap();
+
+        assert!(result.success, "cargo check should pass for valid Rust code");
+        assert!(result.check_output.is_some());
+        assert!(result.check_output.as_ref().unwrap().success);
+    }
+
+    #[tokio::test]
+    async fn test_validator_with_real_cargo_check_invalid_file() {
+        // Create a temp directory with an invalid Rust file
+        let temp_dir = TempDir::new().unwrap();
+        let cargo_toml = temp_dir.path().join("Cargo.toml");
+        let src_dir = temp_dir.path().join("src");
+        fs::create_dir(&src_dir).unwrap();
+        let main_rs = src_dir.join("main.rs");
+
+        // Write minimal Cargo.toml
+        fs::write(
+            &cargo_toml,
+            r#"[package]
+name = "test-pkg"
+version = "0.1.0"
+edition = "2021"
+"#,
+        )
+        .unwrap();
+
+        // Write invalid Rust code (missing semicolon)
+        fs::write(
+            &main_rs,
+            r#"fn main() {
+    let x = 42
+    println!("x = {}", x);
+}
+"#,
+        )
+        .unwrap();
+
+        // Configure validator with root_dir
+        let mut validators = std::collections::HashMap::new();
+        validators.insert(
+            "rust".to_string(),
+            ValidatorConfig {
+                check: Some("cargo check".to_string()),
+                format_check: None,
+            },
+        );
+
+        let config = AgentConfig {
+            validators,
+            root_dir: Some(temp_dir.path().to_path_buf()),
+            ..Default::default()
+        };
+
+        let validator = Validator::new(config);
+        let result = validator.validate(&main_rs).await.unwrap();
+
+        assert!(!result.success, "cargo check should fail for invalid Rust code");
+        assert!(result.check_output.is_some());
+        assert!(!result.check_output.as_ref().unwrap().success);
+        // The error should mention the missing semicolon
+        let stderr = &result.check_output.as_ref().unwrap().stderr;
+        assert!(
+            stderr.contains("expected") || stderr.contains("error"),
+            "stderr should contain error message: {}",
+            stderr
+        );
     }
 }
