@@ -1,0 +1,63 @@
+[package]
+name = "ctx-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AI agent for ctx - autonomous code modifications using MCP tools"
+
+[lib]
+name = "ctx_agent"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ctx-agent"
+path = "src/bin/ctx-agent.rs"
+
+[dependencies]
+# Core library
+ctx-core = { path = "../ctx-core", features = ["observability"] }
+
+# Search library (for search tools)
+ctx-search = { path = "../ctx-search" }
+
+# CLI
+clap = { workspace = true }
+
+# Async runtime
+tokio = { workspace = true }
+
+# Configuration
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+
+# Error handling
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+
+# Utilities
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+colored = { workspace = true }
+
+# OpenAI / LLM
+async-openai = { workspace = true }
+reqwest = { workspace = true }
+futures = { workspace = true }
+
+# Async traits
+async-trait = { workspace = true }
+
+# Regex for @ai comment parsing
+regex = { workspace = true }
+
+# File watching
+notify = { workspace = true }
+notify-debouncer-mini = { workspace = true }
+ctrlc = { workspace = true }
+
+# File walking
+walkdir = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

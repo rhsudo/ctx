@@ -1294,6 +1294,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "ctx-agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-openai 0.29.6",
+ "async-trait",
+ "clap",
+ "colored",
+ "ctrlc",
+ "ctx-core",
+ "ctx-search",
+ "futures",
+ "notify",
+ "notify-debouncer-mini",
+ "regex",
+ "reqwest 0.12.24",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "walkdir",
+]
+
+[[package]]
 name = "ctx-ai"
 version = "0.1.0"
 dependencies = [

@@ -56,6 +56,81 @@ pub struct Config {
 
     #[serde(default)]
     pub observability: ObservabilityConfig,
+
+    #[serde(default)]
+    pub agent: AgentConfig,
+}
+
+/// AI agent configuration for autonomous code modifications
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentConfig {
+    /// Model to use for agent (default: "gpt-4o")
+    #[serde(default = "default_agent_model")]
+    pub model: String,
+
+    /// Maximum number of tool call iterations (default: 20)
+    #[serde(default = "default_agent_max_iterations")]
+    pub max_iterations: usize,
+
+    /// API base URL for OpenAI-compatible endpoints
+    /// If not set, uses the chat config's api_base
+    #[serde(default)]
+    pub base_url: Option<String>,
+
+    /// API key (can also be set via OPENAI_API_KEY env var)
+    /// If not set, uses the chat config's api_key
+    #[serde(default)]
+    pub api_key: Option<String>,
+
+    /// Validator configuration
+    #[serde(default)]
+    pub validators: AgentValidatorsConfig,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            model: default_agent_model(),
+            max_iterations: default_agent_max_iterations(),
+            base_url: None,
+            api_key: None,
+            validators: AgentValidatorsConfig::default(),
+        }
+    }
+}
+
+fn default_agent_model() -> String {
+    "gpt-4o".to_string()
+}
+
+fn default_agent_max_iterations() -> usize {
+    20
+}
+
+/// Validators configuration for different languages
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AgentValidatorsConfig {
+    /// Rust validator settings
+    #[serde(default)]
+    pub rust: Option<LanguageValidatorConfig>,
+
+    /// Python validator settings
+    #[serde(default)]
+    pub python: Option<LanguageValidatorConfig>,
+
+    /// TypeScript validator settings
+    #[serde(default)]
+    pub typescript: Option<LanguageValidatorConfig>,
+}
+
+/// Validator configuration for a specific language
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LanguageValidatorConfig {
+    /// Command to check for errors (e.g., "cargo check")
+    pub check: Option<String>,
+
+    /// Command to check formatting (e.g., "cargo fmt --check")
+    pub format_check: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

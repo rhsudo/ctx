@@ -1,0 +1,475 @@
+//! ctx-agent: AI agent for autonomous code modifications
+//!
+//! # Usage
+//!
+//! ```bash
+//! # Run agent on a file with an instruction
+//! ctx-agent run src/main.rs --instruction "refactor to async"
+//!
+//! # Run agent with validation
+//! ctx-agent run src/main.rs --instruction "add error handling" --validate
+//!
+//! # Watch for @ai comments
+//! ctx-agent watch src/
+//! ```
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use colored::Colorize;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+
+use ctx_agent::{Agent, AgentConfig, AgentWatcher, AgentWatchEvent, CommentParser, OpenAIBackend};
+use ctx_core::config::Config;
+
+#[derive(Parser)]
+#[command(name = "ctx-agent")]
+#[command(about = "AI agent for autonomous code modifications using MCP tools")]
+#[command(version)]
+struct Cli {
+    /// Path to configuration file
+    #[arg(short, long, global = true)]
+    config: Option<PathBuf>,
+
+    /// Enable verbose output
+    #[arg(short, long, global = true)]
+    verbose: bool,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Run the agent on a file with an instruction
+    Run {
+        /// Path to the file to modify
+        file: PathBuf,
+
+        /// Instruction for the agent
+        #[arg(short, long)]
+        instruction: String,
+
+        /// Validate changes before applying (runs cargo check, cargo fmt for Rust)
+        #[arg(long)]
+        validate: bool,
+
+        /// Root directory for the project (defaults to current directory)
+        #[arg(short, long)]
+        root: Option<PathBuf>,
+    },
+
+    /// Process @ai comments in a file
+    Process {
+        /// Path to the file to process
+        file: PathBuf,
+
+        /// Root directory for the project (defaults to current directory)
+        #[arg(short, long)]
+        root: Option<PathBuf>,
+    },
+
+    /// Watch a directory for @ai comments
+    Watch {
+        /// Path to the directory to watch
+        path: PathBuf,
+
+        /// Debounce time in milliseconds (default: 500)
+        #[arg(long, default_value = "500")]
+        debounce: u64,
+
+        /// Process files with @ai comments immediately on startup
+        #[arg(long)]
+        process_existing: bool,
+    },
+
+    /// Scan a directory for files with @ai comments
+    Scan {
+        /// Path to scan
+        path: PathBuf,
+
+        /// Show content of @ai comments
+        #[arg(long)]
+        show_content: bool,
+    },
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+
+    // Initialize logging
+    let filter = if cli.verbose {
+        EnvFilter::new("debug")
+    } else {
+        EnvFilter::new("info")
+    };
+
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_target(false)
+                .with_writer(std::io::stderr),
+        )
+        .init();
+
+    // Load configuration
+    let ctx_config = Config::load(cli.config.as_deref())?;
+
+    match cli.command {
+        Commands::Run {
+            file,
+            instruction,
+            validate,
+            root,
+        } => {
+            run_on_file(&ctx_config, &file, &instruction, validate, root).await?;
+        }
+        Commands::Process { file, root } => {
+            process_file(&ctx_config, &file, root).await?;
+        }
+        Commands::Watch {
+            path,
+            debounce,
+            process_existing,
+        } => {
+            watch_directory(&ctx_config, &path, debounce, process_existing).await?;
+        }
+        Commands::Scan { path, show_content } => {
+            scan_directory(&path, show_content)?;
+        }
+    }
+
+    Ok(())
+}
+
+async fn run_on_file(
+    ctx_config: &Config,
+    file: &Path,
+    instruction: &str,
+    validate: bool,
+    root: Option<PathBuf>,
+) -> Result<()> {
+    let file_path = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+
+    println!(
+        "{} {} on {}",
+        "Running agent".blue().bold(),
+        if validate { "(with validation)" } else { "" },
+        file_path.display()
+    );
+    println!("{} {}\n", "Instruction:".dimmed(), instruction);
+
+    // Build agent config
+    let mut agent_config = AgentConfig::from_ctx_config(ctx_config);
+    if let Some(r) = root {
+        agent_config.root_dir = Some(r);
+    } else {
+        agent_config.root_dir = file_path.parent().map(|p| p.to_path_buf());
+    }
+
+    // Use chat config for agent if available
+    if let Some(ref chat) = ctx_config.chat {
+        agent_config.model = chat.model.clone();
+        agent_config.base_url = chat.api_base.clone();
+        agent_config.api_key = chat.api_key.clone();
+    }
+
+    let backend = OpenAIBackend::new(&agent_config)?;
+    let agent = Agent::new(backend, agent_config);
+
+    let result = if validate {
+        agent
+            .run_on_file_with_validation(file_path.to_str().unwrap(), instruction)
+            .await?
+    } else {
+        agent
+            .run_on_file(file_path.to_str().unwrap(), instruction)
+            .await?
+    };
+
+    // Print results
+    if result.success {
+        println!("{}", "✓ Agent completed successfully".green().bold());
+    } else {
+        println!("{}", "✗ Agent failed".red().bold());
+    }
+
+    println!("Tool calls: {}", result.tool_calls);
+
+    if !result.modified_files.is_empty() {
+        println!("Modified files:");
+        for f in &result.modified_files {
+            println!("  - {}", f.display());
+        }
+    }
+
+    if let Some(ref validation) = result.validation {
+        println!("\n{}", "Validation:".blue());
+        println!("{}", validation.summary());
+    }
+
+    if !result.response.is_empty() {
+        println!("\n{}", "Agent response:".dimmed());
+        println!("{}", result.response);
+    }
+
+    Ok(())
+}
+
+async fn process_file(ctx_config: &Config, file: &Path, root: Option<PathBuf>) -> Result<()> {
+    let file_path = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+
+    println!(
+        "{} {}",
+        "Processing @ai comments in".blue().bold(),
+        file_path.display()
+    );
+
+    // Build agent config
+    let mut agent_config = AgentConfig::from_ctx_config(ctx_config);
+    if let Some(r) = root {
+        agent_config.root_dir = Some(r);
+    } else {
+        agent_config.root_dir = file_path.parent().map(|p| p.to_path_buf());
+    }
+
+    // Use chat config for agent if available
+    if let Some(ref chat) = ctx_config.chat {
+        agent_config.model = chat.model.clone();
+        agent_config.base_url = chat.api_base.clone();
+        agent_config.api_key = chat.api_key.clone();
+    }
+
+    let backend = OpenAIBackend::new(&agent_config)?;
+    let agent = Agent::new(backend, agent_config);
+
+    let result = agent
+        .process_ai_comments(file_path.to_str().unwrap())
+        .await?;
+
+    if result.success {
+        println!("{}", "✓ Processing completed".green().bold());
+    } else {
+        println!("{}", "✗ Processing failed".red().bold());
+    }
+
+    if !result.response.is_empty() && result.response != "No @ai comments found" {
+        println!("{}", result.response);
+    }
+
+    Ok(())
+}
+
+async fn watch_directory(
+    ctx_config: &Config,
+    path: &Path,
+    debounce: u64,
+    process_existing: bool,
+) -> Result<()> {
+    let root = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+
+    println!(
+        "{} {}",
+        "Watching for @ai comments in".blue().bold(),
+        root.display()
+    );
+
+    // Set up graceful shutdown
+    let running = Arc::new(AtomicBool::new(true));
+    let r = running.clone();
+
+    ctrlc::set_handler(move || {
+        println!("\n\n{}", "⏹ Shutting down watcher...".yellow());
+        r.store(false, Ordering::SeqCst);
+    })
+    .expect("Error setting Ctrl-C handler");
+
+    // Build agent config
+    let mut agent_config = AgentConfig::from_ctx_config(ctx_config);
+    agent_config.root_dir = Some(root.clone());
+
+    if let Some(ref chat) = ctx_config.chat {
+        agent_config.model = chat.model.clone();
+        agent_config.base_url = chat.api_base.clone();
+        agent_config.api_key = chat.api_key.clone();
+    }
+
+    // Process existing files if requested
+    if process_existing {
+        println!("{}", "Scanning for existing @ai comments...".dimmed());
+        scan_and_process(&root, &agent_config).await?;
+    }
+
+    // Start watching
+    let watcher = AgentWatcher::new(root.clone(), debounce);
+    let (_debouncer, rx) = watcher.watch()?;
+
+    println!("{}", "👀 Watching for changes... (Ctrl+C to stop)\n".green());
+
+    while running.load(Ordering::SeqCst) {
+        match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+            Ok(event) => match event {
+                AgentWatchEvent::FileWithAiComments(path) => {
+                    println!(
+                        "\n{} {}",
+                        "📝 Found @ai comments in".blue(),
+                        path.display()
+                    );
+
+                    // Process the file
+                    let backend = OpenAIBackend::new(&agent_config)?;
+                    let agent = Agent::new(backend, agent_config.clone());
+
+                    match agent
+                        .process_ai_comments(path.to_str().unwrap())
+                        .await
+                    {
+                        Ok(result) => {
+                            if result.success {
+                                println!("   {}", "✓ Processed successfully".green());
+                            } else {
+                                println!("   {}", "✗ Processing failed".red());
+                            }
+                        }
+                        Err(e) => {
+                            println!("   {} {}", "✗ Error:".red(), e);
+                        }
+                    }
+                }
+                AgentWatchEvent::FileDeleted(path) => {
+                    println!(
+                        "{} {}",
+                        "🗑 Deleted:".dimmed(),
+                        path.display()
+                    );
+                }
+            },
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                tracing::warn!("Watcher channel disconnected");
+                break;
+            }
+        }
+    }
+
+    println!("Watcher stopped.");
+    Ok(())
+}
+
+fn scan_directory(path: &Path, show_content: bool) -> Result<()> {
+    let root = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let parser = CommentParser::new();
+
+    println!(
+        "{} {}",
+        "Scanning for @ai comments in".blue().bold(),
+        root.display()
+    );
+
+    let mut found_count = 0;
+
+    for entry in walkdir::WalkDir::new(&root)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+    {
+        let path = entry.path();
+
+        // Skip common ignore patterns
+        let path_str = path.to_string_lossy();
+        if path_str.contains("/target/")
+            || path_str.contains("/node_modules/")
+            || path_str.contains("/.git/")
+        {
+            continue;
+        }
+
+        // Try to read the file
+        if let Ok(content) = std::fs::read_to_string(path) {
+            let comments = parser.parse_file(&content);
+            if !comments.is_empty() {
+                found_count += comments.len();
+                let rel_path = path.strip_prefix(&root).unwrap_or(path);
+                println!("\n{}", rel_path.display().to_string().green());
+
+                for comment in &comments {
+                    if show_content {
+                        println!(
+                            "  {}:{} {}",
+                            comment.line_number,
+                            ":".dimmed(),
+                            comment.instruction
+                        );
+                    } else {
+                        println!("  Line {}: @ai ...", comment.line_number);
+                    }
+                }
+            }
+        }
+    }
+
+    println!("\n{} {} @ai comment(s)", "Found".bold(), found_count);
+
+    Ok(())
+}
+
+async fn scan_and_process(root: &PathBuf, agent_config: &AgentConfig) -> Result<()> {
+    let parser = CommentParser::new();
+    let mut files_to_process = Vec::new();
+
+    // Collect files with @ai comments
+    for entry in walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+    {
+        let path = entry.path();
+        let path_str = path.to_string_lossy();
+
+        if path_str.contains("/target/")
+            || path_str.contains("/node_modules/")
+            || path_str.contains("/.git/")
+        {
+            continue;
+        }
+
+        if let Ok(content) = std::fs::read_to_string(path) {
+            if parser.has_ai_comments(&content) {
+                files_to_process.push(path.to_path_buf());
+            }
+        }
+    }
+
+    if files_to_process.is_empty() {
+        println!("  No files with @ai comments found");
+        return Ok(());
+    }
+
+    println!("  Found {} file(s) with @ai comments\n", files_to_process.len());
+
+    for path in files_to_process {
+        println!("  Processing: {}", path.display());
+
+        let backend = OpenAIBackend::new(agent_config)?;
+        let agent = Agent::new(backend, agent_config.clone());
+
+        match agent.process_ai_comments(path.to_str().unwrap()).await {
+            Ok(result) => {
+                if result.success {
+                    println!("    {}", "✓ Done".green());
+                } else {
+                    println!("    {}", "✗ Failed".red());
+                }
+            }
+            Err(e) => {
+                println!("    {} {}", "✗ Error:".red(), e);
+            }
+        }
+    }
+
+    Ok(())
+}

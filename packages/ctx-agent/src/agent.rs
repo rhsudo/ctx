@@ -1,0 +1,285 @@
+//! Main agent implementation
+//!
+//! The Agent orchestrates the LLM backend, tool execution, and validation
+//! to perform code modifications.
+
+use anyhow::{Context, Result};
+use std::path::{Path, PathBuf};
+
+use crate::backend::{AgentBackend, AgentResponse, Message};
+use crate::comments::CommentParser;
+use crate::config::AgentConfig;
+use crate::executor::ToolExecutor;
+use crate::tools::ToolConverter;
+use crate::validator::{ValidationResult, Validator};
+
+/// Result of an agent run
+#[derive(Debug)]
+pub struct AgentResult {
+    /// Whether the agent succeeded
+    pub success: bool,
+    /// Final response from the agent
+    pub response: String,
+    /// Number of tool calls made
+    pub tool_calls: usize,
+    /// Validation result (if validation was run)
+    pub validation: Option<ValidationResult>,
+    /// Files that were modified
+    pub modified_files: Vec<PathBuf>,
+}
+
+/// The main AI agent
+pub struct Agent<B: AgentBackend> {
+    backend: B,
+    config: AgentConfig,
+    executor: ToolExecutor,
+    validator: Validator,
+    comment_parser: CommentParser,
+}
+
+impl<B: AgentBackend> Agent<B> {
+    /// Create a new agent with the given backend and config
+    pub fn new(backend: B, config: AgentConfig) -> Self {
+        let root_dir = config
+            .root_dir
+            .clone()
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+
+        let executor = ToolExecutor::new(root_dir);
+        let validator = Validator::new(config.clone());
+        let comment_parser = CommentParser::new();
+
+        Self {
+            backend,
+            config,
+            executor,
+            validator,
+            comment_parser,
+        }
+    }
+
+    /// Run the agent on a file with the given instruction
+    pub async fn run_on_file(&self, file_path: &str, instruction: &str) -> Result<AgentResult> {
+        let path = Path::new(file_path);
+
+        // Read the file content
+        let original_content = tokio::fs::read_to_string(path)
+            .await
+            .with_context(|| format!("Failed to read file: {}", file_path))?;
+
+        // Build the user message
+        let user_message = format!(
+            "File: {}\n\nCurrent content:\n```\n{}\n```\n\nInstruction: {}",
+            file_path, original_content, instruction
+        );
+
+        // Run the agent loop
+        self.run_loop(&user_message, false).await
+    }
+
+    /// Run the agent on a file with the given instruction, then validate
+    pub async fn run_on_file_with_validation(
+        &self,
+        file_path: &str,
+        instruction: &str,
+    ) -> Result<AgentResult> {
+        let path = Path::new(file_path);
+
+        // Read the original content for potential rollback
+        let original_content = tokio::fs::read_to_string(path)
+            .await
+            .with_context(|| format!("Failed to read file: {}", file_path))?;
+
+        // Run the agent
+        let mut result = self.run_on_file(file_path, instruction).await?;
+
+        // Validate if the file was modified
+        if result.modified_files.contains(&path.to_path_buf()) {
+            let validation = self.validator.validate(path).await?;
+
+            if !validation.success {
+                // Rollback the changes
+                tracing::warn!(
+                    "Validation failed, rolling back changes to {}",
+                    file_path
+                );
+                tokio::fs::write(path, &original_content).await?;
+                result.success = false;
+            }
+
+            result.validation = Some(validation);
+        }
+
+        Ok(result)
+    }
+
+    /// Process @ai comments in a file
+    pub async fn process_ai_comments(&self, file_path: &str) -> Result<AgentResult> {
+        let path = Path::new(file_path);
+
+        // Read the file
+        let content = tokio::fs::read_to_string(path)
+            .await
+            .with_context(|| format!("Failed to read file: {}", file_path))?;
+
+        // Parse @ai comments
+        let comments = self.comment_parser.parse_file(&content);
+
+        if comments.is_empty() {
+            return Ok(AgentResult {
+                success: true,
+                response: "No @ai comments found".to_string(),
+                tool_calls: 0,
+                validation: None,
+                modified_files: vec![],
+            });
+        }
+
+        // Batch instructions
+        let instruction = CommentParser::batch_instructions(&comments);
+
+        tracing::info!(
+            "Found {} @ai comment(s) in {}",
+            comments.len(),
+            file_path
+        );
+
+        // Run the agent with the batched instruction
+        let result = self
+            .run_on_file_with_validation(file_path, &instruction)
+            .await?;
+
+        // If successful, remove the @ai comments
+        if result.success {
+            let new_content = tokio::fs::read_to_string(path).await?;
+            let cleaned_content = self.comment_parser.remove_comments(&new_content, &comments);
+
+            // Only write if something changed
+            if cleaned_content != new_content {
+                tokio::fs::write(path, &cleaned_content).await?;
+            }
+        }
+
+        Ok(result)
+    }
+
+    /// Run the agent loop until completion or max iterations
+    async fn run_loop(&self, initial_message: &str, _validate: bool) -> Result<AgentResult> {
+        let tools = ToolConverter::all_tools();
+
+        let mut messages = vec![
+            Message::System(self.config.system_prompt.clone()),
+            Message::User(initial_message.to_string()),
+        ];
+
+        let mut total_tool_calls = 0;
+        let mut modified_files = Vec::new();
+
+        for iteration in 0..self.config.max_iterations {
+            tracing::debug!("Agent iteration {}/{}", iteration + 1, self.config.max_iterations);
+
+            let response = self.backend.chat(&messages, &tools).await?;
+
+            match response {
+                AgentResponse::ToolCalls(tool_calls) => {
+                    total_tool_calls += tool_calls.len();
+
+                    // Add assistant message with tool calls
+                    messages.push(Message::AssistantToolCalls(tool_calls.clone()));
+
+                    // Execute each tool and add results
+                    for tool_call in tool_calls {
+                        tracing::debug!("Executing tool: {}", tool_call.name);
+
+                        let result = self
+                            .executor
+                            .execute(&tool_call.name, &tool_call.arguments)
+                            .await;
+
+                        let result_str = match result {
+                            Ok(r) => {
+                                // Track file modifications
+                                if tool_call.name == "write_file" {
+                                    if let Some(path) = tool_call.arguments.get("path").and_then(|v| v.as_str()) {
+                                        modified_files.push(PathBuf::from(path));
+                                    }
+                                }
+                                r
+                            }
+                            Err(e) => format!("Error: {}", e),
+                        };
+
+                        messages.push(Message::Tool {
+                            tool_call_id: tool_call.id,
+                            content: result_str,
+                        });
+                    }
+                }
+                AgentResponse::FinalResponse(response) => {
+                    return Ok(AgentResult {
+                        success: true,
+                        response,
+                        tool_calls: total_tool_calls,
+                        validation: None,
+                        modified_files,
+                    });
+                }
+            }
+        }
+
+        // Max iterations reached
+        Err(anyhow::anyhow!(
+            "Agent exceeded maximum iterations ({})",
+            self.config.max_iterations
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{AgentBackend, AgentResponse, Message, ToolDefinition};
+    use async_trait::async_trait;
+
+    struct MockBackend {
+        responses: std::sync::Mutex<Vec<AgentResponse>>,
+    }
+
+    impl MockBackend {
+        fn new(responses: Vec<AgentResponse>) -> Self {
+            Self {
+                responses: std::sync::Mutex::new(responses),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl AgentBackend for MockBackend {
+        async fn chat(
+            &self,
+            _messages: &[Message],
+            _tools: &[ToolDefinition],
+        ) -> Result<AgentResponse> {
+            let mut responses = self.responses.lock().unwrap();
+            if responses.is_empty() {
+                Ok(AgentResponse::FinalResponse("Done".to_string()))
+            } else {
+                Ok(responses.remove(0))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_agent_final_response() {
+        let backend = MockBackend::new(vec![AgentResponse::FinalResponse(
+            "Changes applied".to_string(),
+        )]);
+        let config = AgentConfig::default();
+        let agent = Agent::new(backend, config);
+
+        let result = agent.run_loop("test", false).await.unwrap();
+        assert!(result.success);
+        assert_eq!(result.response, "Changes applied");
+        assert_eq!(result.tool_calls, 0);
+    }
+}

@@ -1,0 +1,162 @@
+//! Tool conversion for agent
+//!
+//! Converts MCP tool definitions to OpenAI ChatCompletionTool format.
+
+use crate::backend::ToolDefinition;
+use serde_json::json;
+
+/// Converts MCP tools to agent tool definitions
+pub struct ToolConverter;
+
+impl ToolConverter {
+    /// Create agent tools for file operations
+    pub fn create_file_tools() -> Vec<ToolDefinition> {
+        vec![
+            ToolDefinition {
+                name: "read_file".to_string(),
+                description: "Read the contents of a file".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Path to the file to read"
+                        }
+                    },
+                    "required": ["path"]
+                }),
+            },
+            ToolDefinition {
+                name: "write_file".to_string(),
+                description: "Write content to a file, replacing its contents".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Path to the file to write"
+                        },
+                        "content": {
+                            "type": "string",
+                            "description": "Content to write to the file"
+                        }
+                    },
+                    "required": ["path", "content"]
+                }),
+            },
+            ToolDefinition {
+                name: "list_files".to_string(),
+                description: "List files in a directory".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Path to the directory to list"
+                        },
+                        "pattern": {
+                            "type": "string",
+                            "description": "Optional glob pattern to filter files (e.g., '*.rs')"
+                        }
+                    },
+                    "required": ["path"]
+                }),
+            },
+        ]
+    }
+
+    /// Create agent tools for code search
+    pub fn create_search_tools() -> Vec<ToolDefinition> {
+        vec![
+            ToolDefinition {
+                name: "search_code".to_string(),
+                description: "Search for code matching a query using semantic search".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Search query to find relevant code"
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "Maximum number of results to return (default: 10)"
+                        }
+                    },
+                    "required": ["query"]
+                }),
+            },
+            ToolDefinition {
+                name: "grep_code".to_string(),
+                description: "Search for a pattern in files using grep-like matching".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "pattern": {
+                            "type": "string",
+                            "description": "Pattern to search for (supports regex)"
+                        },
+                        "path": {
+                            "type": "string",
+                            "description": "Path to search in (default: current directory)"
+                        },
+                        "file_pattern": {
+                            "type": "string",
+                            "description": "Glob pattern to filter files (e.g., '*.rs')"
+                        }
+                    },
+                    "required": ["pattern"]
+                }),
+            },
+        ]
+    }
+
+    /// Create agent tools for code structure analysis
+    pub fn create_structure_tools() -> Vec<ToolDefinition> {
+        vec![ToolDefinition {
+            name: "query_structure".to_string(),
+            description: "Query code structure (functions, classes, types) in a file or directory"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Path to the file or directory to analyze"
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Optional query to filter results (e.g., 'function', 'class')"
+                    }
+                },
+                "required": ["path"]
+            }),
+        }]
+    }
+
+    /// Get all available tools for the agent
+    pub fn all_tools() -> Vec<ToolDefinition> {
+        let mut tools = Vec::new();
+        tools.extend(Self::create_file_tools());
+        tools.extend(Self::create_search_tools());
+        tools.extend(Self::create_structure_tools());
+        tools
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_all_tools_have_required_fields() {
+        let tools = ToolConverter::all_tools();
+        assert!(!tools.is_empty());
+
+        for tool in &tools {
+            assert!(!tool.name.is_empty());
+            assert!(!tool.description.is_empty());
+            assert!(tool.parameters.is_object());
+        }
+    }
+}
