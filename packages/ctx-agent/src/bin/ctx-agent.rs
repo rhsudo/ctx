@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use ctx_agent::{Agent, AgentConfig, AgentWatcher, AgentWatchEvent, CommentParser, OpenAIBackend};
+use ctx_agent::{Agent, AgentConfig, AgentWatcher, AgentWatchEvent, CommentParser, OpenAIBackend, TodoStorage, TodoStatus};
 use ctx_core::config::Config;
 
 #[derive(Parser)]
@@ -94,6 +94,56 @@ enum Commands {
         #[arg(long)]
         show_content: bool,
     },
+
+    /// Manage agent todos
+    Todos {
+        #[command(subcommand)]
+        action: TodoActions,
+    },
+}
+
+#[derive(Subcommand)]
+enum TodoActions {
+    /// List all todos
+    List {
+        /// Filter by status (pending, in_progress, completed)
+        #[arg(short, long)]
+        status: Option<String>,
+
+        /// Root directory for todo storage (defaults to current directory)
+        #[arg(short, long)]
+        root: Option<PathBuf>,
+    },
+
+    /// Mark a todo as completed
+    Complete {
+        /// ID of the todo to complete
+        id: String,
+
+        /// Root directory for todo storage (defaults to current directory)
+        #[arg(short, long)]
+        root: Option<PathBuf>,
+    },
+
+    /// Create a new todo
+    Create {
+        /// Content of the todo
+        content: String,
+
+        /// Root directory for todo storage (defaults to current directory)
+        #[arg(short, long)]
+        root: Option<PathBuf>,
+    },
+
+    /// Delete a todo
+    Delete {
+        /// ID of the todo to delete
+        id: String,
+
+        /// Root directory for todo storage (defaults to current directory)
+        #[arg(short, long)]
+        root: Option<PathBuf>,
+    },
 }
 
 #[tokio::main]
@@ -140,6 +190,91 @@ async fn main() -> Result<()> {
         }
         Commands::Scan { path, show_content } => {
             scan_directory(&path, show_content)?;
+        }
+        Commands::Todos { action } => {
+            handle_todos(action).await?;
+        }
+    }
+
+    Ok(())
+}
+
+async fn handle_todos(action: TodoActions) -> Result<()> {
+    let root = match &action {
+        TodoActions::List { root, .. } => root.clone(),
+        TodoActions::Complete { root, .. } => root.clone(),
+        TodoActions::Create { root, .. } => root.clone(),
+        TodoActions::Delete { root, .. } => root.clone(),
+    };
+
+    let root_path = root.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let storage = TodoStorage::new(&root_path);
+
+    match action {
+        TodoActions::List { status, .. } => {
+            let todos = if let Some(status_str) = status {
+                let status: TodoStatus = status_str.parse()?;
+                storage.list_by_status(status).await?
+            } else {
+                storage.list().await?
+            };
+
+            if todos.is_empty() {
+                println!("{}", "No todos found".dimmed());
+                return Ok(());
+            }
+
+            println!("{}", "Todos:".blue().bold());
+            for todo in todos {
+                let status_icon = match todo.status {
+                    TodoStatus::Pending => "○".yellow(),
+                    TodoStatus::InProgress => "◐".blue(),
+                    TodoStatus::Completed => "●".green(),
+                };
+
+                println!(
+                    "  {} {} {}",
+                    status_icon,
+                    format!("[{}]", todo.id).dimmed(),
+                    todo.content
+                );
+
+                if let Some(ref path) = todo.file_path {
+                    let location = if let Some(line) = todo.line_number {
+                        format!("{}:{}", path, line)
+                    } else {
+                        path.clone()
+                    };
+                    println!("      {}", location.dimmed());
+                }
+            }
+        }
+
+        TodoActions::Complete { id, .. } => {
+            let todo = storage.complete(&id).await?;
+            println!(
+                "{} {}",
+                "✓ Completed:".green().bold(),
+                todo.content
+            );
+        }
+
+        TodoActions::Create { content, .. } => {
+            let todo = storage.create(&content).await?;
+            println!(
+                "{} {}",
+                format!("[{}]", todo.id).dimmed(),
+                todo.content
+            );
+            println!("{}", "Todo created".green());
+        }
+
+        TodoActions::Delete { id, .. } => {
+            if storage.delete(&id).await? {
+                println!("{} {}", "✓ Deleted todo".green().bold(), id);
+            } else {
+                println!("{} {}", "Todo not found:".red(), id);
+            }
         }
     }
 

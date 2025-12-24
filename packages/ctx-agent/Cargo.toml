@@ -59,5 +59,11 @@ ctrlc = { workspace = true }
 # File walking
 walkdir = { workspace = true }
 
+# UUID for todo IDs
+uuid = { workspace = true }
+
+# Datetime for todo timestamps
+chrono = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -1300,6 +1300,7 @@ dependencies = [
  "anyhow",
  "async-openai 0.29.6",
  "async-trait",
+ "chrono",
  "clap",
  "colored",
  "ctrlc",
@@ -1318,6 +1319,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "walkdir",
 ]
 

@@ -3,23 +3,28 @@
 //! Executes tool calls by invoking the appropriate handlers.
 
 use anyhow::{Context, Result};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use walkdir::WalkDir;
+
+use crate::todos::{TodoStatus, TodoStorage};
 
 /// Executes tool calls for the agent
 pub struct ToolExecutor {
     root_dir: PathBuf,
     index_name: Option<String>,
+    todo_storage: TodoStorage,
 }
 
 impl ToolExecutor {
     /// Create a new tool executor
     pub fn new(root_dir: PathBuf) -> Self {
+        let todo_storage = TodoStorage::new(&root_dir);
         Self {
             root_dir,
             index_name: None,
+            todo_storage,
         }
     }
 
@@ -38,6 +43,9 @@ impl ToolExecutor {
             "search_code" => self.search_code(arguments).await,
             "grep_code" => self.grep_code(arguments).await,
             "query_structure" => self.query_structure(arguments).await,
+            "create_todo" => self.create_todo(arguments).await,
+            "update_todo" => self.update_todo(arguments).await,
+            "list_todos" => self.list_todos(arguments).await,
             _ => Err(anyhow::anyhow!("Unknown tool: {}", tool_name)),
         }
     }
@@ -248,6 +256,87 @@ impl ToolExecutor {
         } else {
             self.root_dir.join(path)
         }
+    }
+
+    /// Create a new todo
+    async fn create_todo(&self, args: &Value) -> Result<String> {
+        let content = args
+            .get("content")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("content is required"))?;
+
+        let file_path = args.get("file_path").and_then(|v| v.as_str());
+        let line_number = args.get("line_number").and_then(|v| v.as_u64()).map(|n| n as u32);
+
+        let todo = if let (Some(fp), Some(ln)) = (file_path, line_number) {
+            self.todo_storage.create_with_file(content, fp, ln).await?
+        } else {
+            self.todo_storage.create(content).await?
+        };
+
+        Ok(serde_json::to_string_pretty(&json!({
+            "id": todo.id,
+            "content": todo.content,
+            "status": todo.status.to_string(),
+            "created_at": todo.created_at.to_rfc3339()
+        }))?)
+    }
+
+    /// Update an existing todo
+    async fn update_todo(&self, args: &Value) -> Result<String> {
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("id is required"))?;
+
+        let status = args.get("status").and_then(|v| v.as_str());
+        let content = args.get("content").and_then(|v| v.as_str());
+
+        let todo = if let Some(status_str) = status {
+            let status: TodoStatus = status_str.parse()?;
+            self.todo_storage.update_status(id, status).await?
+        } else if let Some(new_content) = content {
+            self.todo_storage.update_content(id, new_content).await?
+        } else {
+            return Err(anyhow::anyhow!("Either status or content must be provided"));
+        };
+
+        Ok(serde_json::to_string_pretty(&json!({
+            "id": todo.id,
+            "content": todo.content,
+            "status": todo.status.to_string(),
+            "updated_at": todo.updated_at.to_rfc3339()
+        }))?)
+    }
+
+    /// List todos
+    async fn list_todos(&self, args: &Value) -> Result<String> {
+        let status_filter = args.get("status").and_then(|v| v.as_str());
+
+        let todos = if let Some(status_str) = status_filter {
+            let status: TodoStatus = status_str.parse()?;
+            self.todo_storage.list_by_status(status).await?
+        } else {
+            self.todo_storage.list().await?
+        };
+
+        if todos.is_empty() {
+            return Ok("No todos found".to_string());
+        }
+
+        let todo_list: Vec<Value> = todos
+            .iter()
+            .map(|t| {
+                json!({
+                    "id": t.id,
+                    "content": t.content,
+                    "status": t.status.to_string(),
+                    "created_at": t.created_at.to_rfc3339()
+                })
+            })
+            .collect();
+
+        Ok(serde_json::to_string_pretty(&todo_list)?)
     }
 }
 

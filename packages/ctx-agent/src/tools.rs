@@ -134,12 +134,78 @@ impl ToolConverter {
         }]
     }
 
+    /// Create agent tools for todo management
+    pub fn create_todo_tools() -> Vec<ToolDefinition> {
+        vec![
+            ToolDefinition {
+                name: "create_todo".to_string(),
+                description: "Create a new todo item to track a task".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "content": {
+                            "type": "string",
+                            "description": "Description of the task to be done"
+                        },
+                        "file_path": {
+                            "type": "string",
+                            "description": "Optional file path this todo is related to"
+                        },
+                        "line_number": {
+                            "type": "integer",
+                            "description": "Optional line number in the file"
+                        }
+                    },
+                    "required": ["content"]
+                }),
+            },
+            ToolDefinition {
+                name: "update_todo".to_string(),
+                description: "Update an existing todo item's status or content".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "type": "string",
+                            "description": "ID of the todo to update"
+                        },
+                        "status": {
+                            "type": "string",
+                            "enum": ["pending", "in_progress", "completed"],
+                            "description": "New status for the todo"
+                        },
+                        "content": {
+                            "type": "string",
+                            "description": "New content/description for the todo"
+                        }
+                    },
+                    "required": ["id"]
+                }),
+            },
+            ToolDefinition {
+                name: "list_todos".to_string(),
+                description: "List all todo items, optionally filtered by status".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "status": {
+                            "type": "string",
+                            "enum": ["pending", "in_progress", "completed"],
+                            "description": "Filter todos by status (optional)"
+                        }
+                    }
+                }),
+            },
+        ]
+    }
+
     /// Get all available tools for the agent
     pub fn all_tools() -> Vec<ToolDefinition> {
         let mut tools = Vec::new();
         tools.extend(Self::create_file_tools());
         tools.extend(Self::create_search_tools());
         tools.extend(Self::create_structure_tools());
+        tools.extend(Self::create_todo_tools());
         tools
     }
 }
