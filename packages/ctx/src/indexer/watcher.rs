@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use ctx_core::config::IndexingConfig;
 
+use super::content_type::{ContentType, ContentTypeClassifier};
+
 /// Event types for file changes that need processing
 #[derive(Debug, Clone)]
 pub enum WatchEvent {
@@ -102,6 +104,14 @@ impl FileWatcher {
         // Check if file matches ignore patterns
         if Self::matches_ignore_patterns(path, config) {
             return None;
+        }
+
+        // Filter out test files if exclude_tests is enabled
+        if config.exclude_tests {
+            let classifier = ContentTypeClassifier::new();
+            if classifier.classify(path) == ContentType::Test {
+                return None;
+            }
         }
 
         // Make path relative to root for consistency

@@ -4,19 +4,26 @@ use std::path::{Path, PathBuf};
 
 use ctx_core::config::IndexingConfig;
 
+use super::content_type::{ContentType, ContentTypeClassifier};
+
 /// Handles file discovery with glob patterns and ignore rules
 pub struct FileDiscovery {
     config: IndexingConfig,
+    content_classifier: ContentTypeClassifier,
 }
 
 impl FileDiscovery {
     pub fn new(config: IndexingConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            content_classifier: ContentTypeClassifier::new(),
+        }
     }
 
     /// Discover all files to index in the given directory
     pub fn discover(&self, root: &Path) -> Result<Vec<PathBuf>> {
         let mut files = Vec::new();
+        let mut test_files_excluded = 0usize;
 
         let walker = WalkBuilder::new(root)
             .hidden(false)
@@ -44,10 +51,27 @@ impl FileDiscovery {
                 continue;
             }
 
+            // Filter out test files if exclude_tests is enabled
+            if self.config.exclude_tests {
+                let content_type = self.content_classifier.classify(path);
+                if content_type == ContentType::Test {
+                    test_files_excluded += 1;
+                    continue;
+                }
+            }
+
             files.push(path.to_path_buf());
         }
 
-        tracing::info!("Discovered {} files to index", files.len());
+        if test_files_excluded > 0 {
+            tracing::info!(
+                "Discovered {} files to index ({} test files excluded)",
+                files.len(),
+                test_files_excluded
+            );
+        } else {
+            tracing::info!("Discovered {} files to index", files.len());
+        }
         Ok(files)
     }
 
@@ -128,5 +152,74 @@ mod tests {
             "/project/node_modules/index.js"
         ));
         assert!(!glob_match("node_modules/", "/project/src/index.js"));
+    }
+
+    #[test]
+    fn test_exclude_tests_default_enabled() {
+        // Default config should have exclude_tests = true
+        let config = IndexingConfig::default();
+        assert!(config.exclude_tests);
+    }
+
+    #[test]
+    fn test_file_discovery_new_creates_classifier() {
+        let config = IndexingConfig::default();
+        let discovery = FileDiscovery::new(config);
+        // Just verify construction succeeds with the new classifier field
+        assert!(discovery.config.exclude_tests);
+    }
+
+    #[test]
+    fn test_file_discovery_excludes_tests_when_enabled() {
+        use std::fs;
+        use tempfile::TempDir;
+
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path();
+
+        // Create a production file
+        let prod_file = root.join("src");
+        fs::create_dir_all(&prod_file).unwrap();
+        fs::write(prod_file.join("main.rs"), "fn main() {}").unwrap();
+
+        // Create a test file (using _test.rs pattern that Probe detects)
+        fs::write(prod_file.join("main_test.rs"), "#[test] fn test_it() {}").unwrap();
+
+        // Test with exclude_tests = true (default)
+        let mut config = IndexingConfig::default();
+        config.exclude_tests = true;
+        let discovery = FileDiscovery::new(config);
+        let files = discovery.discover(root).unwrap();
+
+        // Should only include non-test file
+        assert_eq!(files.len(), 1);
+        assert!(files[0].to_string_lossy().contains("main.rs"));
+        assert!(!files[0].to_string_lossy().contains("test"));
+    }
+
+    #[test]
+    fn test_file_discovery_includes_tests_when_disabled() {
+        use std::fs;
+        use tempfile::TempDir;
+
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path();
+
+        // Create a production file
+        let prod_file = root.join("src");
+        fs::create_dir_all(&prod_file).unwrap();
+        fs::write(prod_file.join("main.rs"), "fn main() {}").unwrap();
+
+        // Create a test file
+        fs::write(prod_file.join("main_test.rs"), "#[test] fn test_it() {}").unwrap();
+
+        // Test with exclude_tests = false
+        let mut config = IndexingConfig::default();
+        config.exclude_tests = false;
+        let discovery = FileDiscovery::new(config);
+        let files = discovery.discover(root).unwrap();
+
+        // Should include both files
+        assert_eq!(files.len(), 2);
     }
 }

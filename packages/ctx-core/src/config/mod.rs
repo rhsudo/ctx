@@ -203,6 +203,12 @@ pub struct IndexingConfig {
     #[serde(default = "default_ignore_patterns")]
     pub ignore_patterns: Vec<String>,
 
+    /// Exclude test files from indexing (default: true)
+    /// When enabled, files classified as tests are not indexed,
+    /// reducing index size and keeping search results focused on production code
+    #[serde(default = "default_true")]
+    pub exclude_tests: bool,
+
     /// Advanced indexing features configuration
     #[serde(default)]
     pub advanced: AdvancedIndexingConfig,
@@ -296,6 +302,7 @@ impl Default for IndexingConfig {
             chunk_overlap: default_chunk_overlap(),
             file_patterns: default_file_patterns(),
             ignore_patterns: default_ignore_patterns(),
+            exclude_tests: true,
             advanced: AdvancedIndexingConfig::default(),
         }
     }

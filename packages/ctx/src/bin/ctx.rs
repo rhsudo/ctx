@@ -49,6 +49,7 @@ async fn main() -> Result<()> {
             pipeline,
             capture_images,
             quiet,
+            exclude_tests,
         } => {
             // Check if embeddings are configured
             ensure_embeddings_configured(&mut config).await?;
@@ -57,6 +58,9 @@ async fn main() -> Result<()> {
             if capture_images {
                 config.pdf.capture_images = true;
             }
+
+            // Apply exclude_tests flag to indexing config
+            config.indexing.exclude_tests = exclude_tests;
 
             let index_name = name.unwrap_or_else(|| {
                 path.file_name()
@@ -322,9 +326,13 @@ async fn main() -> Result<()> {
             debounce,
             pipeline,
             no_initial_sync,
+            exclude_tests,
         } => {
             // Check if embeddings are configured
             ensure_embeddings_configured(&mut config).await?;
+
+            // Apply exclude_tests flag to indexing config
+            config.indexing.exclude_tests = exclude_tests;
 
             let index_name = name.unwrap_or_else(|| {
                 path.file_name()

@@ -58,6 +58,11 @@ pub enum Commands {
         /// Suppress progress output during indexing
         #[arg(short, long)]
         quiet: bool,
+
+        /// Exclude test files from indexing (default: true per config)
+        /// Use --no-exclude-tests to include test files
+        #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
+        exclude_tests: bool,
     },
 
     /// Search the indexed codebase
@@ -179,6 +184,11 @@ pub enum Commands {
         /// Skip initial sync scan (start watching immediately without checking for missed changes)
         #[arg(long)]
         no_initial_sync: bool,
+
+        /// Exclude test files from indexing (default: true per config)
+        /// Use --no-exclude-tests to include test files
+        #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
+        exclude_tests: bool,
     },
 
     /// Manage configuration settings
