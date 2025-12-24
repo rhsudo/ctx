@@ -1254,6 +1254,7 @@ generate_outline = true   # Generate code outlines
 sparse_embeddings = false # Enable hybrid search
 metadata_qa = false       # LLM-generated Q&A pairs (requires LLM at index time)
 metadata_keywords = false # LLM-generated keywords (requires LLM at index time)
+metadata_summary = false  # LLM-generated chunk summaries (requires [chat] config)
 
 # PDF indexing configuration
 [pdf]

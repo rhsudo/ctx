@@ -418,3 +418,146 @@ fn test_watcher_pattern_filtering() {
     // Watcher should be constructable with these patterns
     // Actual filtering is tested in the watcher module's unit tests
 }
+
+/// Integration test for indexing with metadata_summary enabled
+/// Requires Qdrant and an LLM endpoint (OpenAI or compatible)
+/// Run with: `cargo test -- --ignored test_indexing_with_metadata_summary`
+#[test]
+#[ignore]
+fn test_indexing_with_metadata_summary() {
+    use tokio::runtime::Runtime;
+
+    let rt = Runtime::new().expect("Failed to create runtime");
+
+    rt.block_on(async {
+        let temp_dir = create_test_project();
+
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
+        // Enable metadata_summary
+        config.indexing.advanced.metadata_summary = true;
+        config.indexing.advanced.sparse_embeddings = false;
+
+        // Verify chat config is present (required for metadata_summary)
+        if config.chat.is_none() {
+            println!("Skipping test: [chat] configuration required for metadata_summary");
+            return;
+        }
+
+        let pipeline = ctx::indexer::IndexingPipeline::new(config);
+
+        let summary = pipeline
+            .index(temp_dir.path(), "summary_test", true)
+            .await
+            .expect("Indexing with metadata_summary failed");
+
+        assert!(summary.files_processed > 0, "Should process some files");
+        assert!(summary.chunks_created > 0, "Should create some chunks");
+        println!(
+            "Indexed {} files with metadata_summary, created {} chunks in {:.2}s",
+            summary.files_processed, summary.chunks_created, summary.duration_secs
+        );
+    });
+}
+
+/// Integration test to verify summaries appear in search results
+/// Requires Qdrant, an LLM endpoint, and a previously indexed collection with summaries
+/// Run with: `cargo test -- --ignored test_summary_in_search_results`
+#[test]
+#[ignore]
+fn test_summary_in_search_results() {
+    use tokio::runtime::Runtime;
+
+    let rt = Runtime::new().expect("Failed to create runtime");
+
+    rt.block_on(async {
+        let temp_dir = create_test_project();
+
+        let mut config = ctx::config::Config::load(None).unwrap_or_default();
+        config.indexing.advanced.metadata_summary = true;
+        config.indexing.advanced.sparse_embeddings = false;
+
+        // Verify chat config is present
+        if config.chat.is_none() {
+            println!("Skipping test: [chat] configuration required for metadata_summary");
+            return;
+        }
+
+        // First index with metadata_summary enabled
+        let pipeline = ctx::indexer::IndexingPipeline::new(config.clone());
+        pipeline
+            .index(temp_dir.path(), "summary_search_test", true)
+            .await
+            .expect("Indexing failed");
+
+        // Then search and check for summaries
+        let search_engine = ctx::search::SearchEngine::new(config)
+            .await
+            .expect("Failed to create search engine");
+
+        let results = search_engine
+            .search("summary_search_test", "hello world function", 5)
+            .await
+            .expect("Search failed");
+
+        assert!(!results.is_empty(), "Should find some results");
+
+        // Check if any results have summaries
+        let results_with_summary: Vec<_> = results.iter().filter(|r| r.summary.is_some()).collect();
+
+        println!(
+            "Found {} results, {} with summaries",
+            results.len(),
+            results_with_summary.len()
+        );
+
+        for result in &results {
+            println!(
+                "  {} (lines {}-{}) score: {:.3}",
+                result.file_path, result.start_line, result.end_line, result.score
+            );
+            if let Some(ref summary) = result.summary {
+                println!("    Summary: {}", summary);
+            }
+        }
+
+        // At least some results should have summaries when metadata_summary is enabled
+        assert!(
+            !results_with_summary.is_empty(),
+            "Expected at least one result with a summary"
+        );
+    });
+}
+
+/// Test that indexing gracefully handles missing chat config when metadata_summary is enabled
+#[test]
+#[ignore]
+fn test_metadata_summary_graceful_degradation() {
+    use tokio::runtime::Runtime;
+
+    let rt = Runtime::new().expect("Failed to create runtime");
+
+    rt.block_on(async {
+        let temp_dir = create_test_project();
+
+        // Create config with metadata_summary enabled but NO chat config
+        let mut config = ctx::config::Config::default();
+        config.indexing.advanced.metadata_summary = true;
+        config.indexing.advanced.sparse_embeddings = false;
+        config.chat = None; // Explicitly no chat config
+
+        let pipeline = ctx::indexer::IndexingPipeline::new(config);
+
+        // Should still succeed - just skip summary generation
+        let summary = pipeline
+            .index(temp_dir.path(), "graceful_test", true)
+            .await
+            .expect("Indexing should succeed even without chat config");
+
+        assert!(summary.files_processed > 0, "Should process some files");
+        assert!(summary.chunks_created > 0, "Should create some chunks");
+        println!(
+            "Indexed {} files (graceful degradation), created {} chunks",
+            summary.files_processed, summary.chunks_created
+        );
+    });
+}

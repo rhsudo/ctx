@@ -574,7 +574,9 @@ impl SwiftidePipeline {
         // This generates a 1-2 sentence description of each chunk
         let pipeline = if let Some(ref client) = chat_client {
             tracing::debug!("Adding MetadataSummary transformer to pipeline");
-            pipeline.then(MetadataSummary::new(client.clone()).with_concurrency(4))
+            pipeline
+                .then(MetadataSummary::new(client.clone()).with_concurrency(4))
+                .log_errors()
         } else {
             pipeline
         };
