@@ -205,6 +205,12 @@ pub struct AdvancedIndexingConfig {
     /// Extracts searchable keywords from each chunk
     #[serde(default)]
     pub metadata_keywords: bool,
+
+    /// Enable LLM-generated summary as metadata (requires LLM at index time)
+    /// Generates 1-2 sentence natural language summary for each chunk
+    /// Stored as "Summary" in Qdrant payload for enhanced semantic search
+    #[serde(default)]
+    pub metadata_summary: bool,
 }
 
 impl Default for AdvancedIndexingConfig {
@@ -218,6 +224,7 @@ impl Default for AdvancedIndexingConfig {
             sparse_embeddings: true,
             metadata_qa: true,
             metadata_keywords: true,
+            metadata_summary: false, // Default false to control LLM costs
         }
     }
 }
@@ -1482,4 +1489,39 @@ pub fn home_config_path() -> Option<PathBuf> {
 /// Returns the legacy XDG config path: ~/.config/ctx/config.toml
 fn dirs_config_path() -> Option<PathBuf> {
     dirs::config_dir().map(|p| p.join("ctx").join("config.toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_advanced_indexing_config_default() {
+        let config = AdvancedIndexingConfig::default();
+        // metadata_summary should default to false for cost control
+        assert!(!config.metadata_summary);
+        // Other defaults should be enabled
+        assert!(config.code_chunking);
+        assert!(config.metadata_qa);
+        assert!(config.metadata_keywords);
+    }
+
+    #[test]
+    fn test_advanced_indexing_config_parse_with_metadata_summary() {
+        let toml_str = r#"
+            metadata_summary = true
+        "#;
+        let config: AdvancedIndexingConfig = toml::from_str(toml_str).unwrap();
+        assert!(config.metadata_summary);
+    }
+
+    #[test]
+    fn test_advanced_indexing_config_parse_without_metadata_summary() {
+        let toml_str = r#"
+            code_chunking = true
+        "#;
+        let config: AdvancedIndexingConfig = toml::from_str(toml_str).unwrap();
+        // Should default to false when not specified
+        assert!(!config.metadata_summary);
+    }
 }

@@ -761,6 +761,12 @@ impl SwiftideSearchEngine {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
+        // Extract LLM-generated summary if present (from MetadataSummary transformer)
+        let summary = payload
+            .get("Summary")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
         SearchResult {
             file_path,
             start_line,
@@ -773,6 +779,7 @@ impl SwiftideSearchEngine {
             scope_kind,
             match_reason: None,
             image_path,
+            summary,
         }
     }
 }

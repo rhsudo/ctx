@@ -291,6 +291,7 @@ impl ProbeSearchResult {
             scope_kind: self.node_type.clone(),
             match_reason: Some(format!("BM25 lexical match (rank {})", self.rank)),
             image_path: None,
+            summary: None, // Probe results don't have summaries (not from vector store)
         }
     }
 }
@@ -311,6 +312,7 @@ impl ProbeAstMatch {
             scope_kind: Some("ast_match".to_string()),
             match_reason: Some(format!("AST pattern: {}", self.pattern)),
             image_path: None,
+            summary: None, // AST matches don't have summaries (not from vector store)
         }
     }
 }

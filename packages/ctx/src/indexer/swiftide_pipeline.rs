@@ -7,7 +7,7 @@ use std::time::Instant;
 use async_openai::config::OpenAIConfig;
 use swiftide::indexing;
 use swiftide::indexing::loaders::FileLoader;
-use swiftide::indexing::transformers::{ChunkMarkdown, ChunkText, Embed, SparseEmbed};
+use swiftide::indexing::transformers::{ChunkMarkdown, ChunkText, Embed, MetadataSummary, SparseEmbed};
 use swiftide::indexing::{EmbeddedField, IndexingStream, Node};
 use swiftide::integrations::fastembed::FastEmbed;
 use swiftide::integrations::openai::OpenAI;
@@ -263,6 +263,49 @@ impl SwiftidePipeline {
         builder.build()
     }
 
+    /// Build an OpenAI chat client for metadata summary generation
+    /// Returns None if metadata_summary is disabled or chat is not configured
+    fn build_chat_client_for_summary(&self) -> Result<Option<OpenAI>> {
+        if !self.config.indexing.advanced.metadata_summary {
+            return Ok(None);
+        }
+
+        // Check if chat configuration exists
+        let chat_config = match &self.config.chat {
+            Some(config) => config,
+            None => {
+                tracing::warn!(
+                    "metadata_summary is enabled but [chat] section is not configured. \
+                    Skipping summary generation. Add [chat] configuration to enable this feature."
+                );
+                return Ok(None);
+            }
+        };
+
+        // Build OpenAI config for chat
+        let mut openai_config = OpenAIConfig::new();
+
+        if let Some(ref api_base) = chat_config.api_base {
+            openai_config = openai_config.with_api_base(api_base);
+        }
+
+        if let Some(ref api_key) = chat_config.api_key {
+            openai_config = openai_config.with_api_key(api_key);
+        }
+
+        tracing::info!(
+            "📝 Metadata summary enabled using chat model: {}",
+            chat_config.model
+        );
+
+        let openai = OpenAI::builder()
+            .client(async_openai::Client::with_config(openai_config))
+            .default_prompt_model(&chat_config.model)
+            .build()?;
+
+        Ok(Some(openai))
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn run_openai_pipeline(
         &self,
@@ -326,12 +369,16 @@ impl SwiftidePipeline {
             .default_embed_model(&self.config.embedding.model)
             .build()?;
 
+        // Build chat client for metadata summary if enabled
+        let chat_client = self.build_chat_client_for_summary()?;
+
         self.run_pipeline_with_embedder(
             root,
             qdrant,
             chunks_counter,
             openai,
             None,
+            chat_client,
             symbol_collector,
             index_name,
             progress,
@@ -366,12 +413,16 @@ impl SwiftidePipeline {
             None
         };
 
+        // Build chat client for metadata summary if enabled
+        let chat_client = self.build_chat_client_for_summary()?;
+
         self.run_pipeline_with_embedder(
             root,
             qdrant,
             chunks_counter,
             fastembed,
             sparse_fastembed,
+            chat_client,
             symbol_collector,
             index_name,
             progress,
@@ -388,6 +439,7 @@ impl SwiftidePipeline {
         chunks_counter: Arc<AtomicU64>,
         embedder: E,
         sparse_embedder: Option<FastEmbed>,
+        chat_client: Option<OpenAI>,
         symbol_collector: Option<SymbolCollector>,
         index_name: &str,
         progress: IndexingProgress,
@@ -412,6 +464,9 @@ impl SwiftidePipeline {
         }
         if symbols_enabled {
             features.push("symbol indexing");
+        }
+        if chat_client.is_some() {
+            features.push("LLM summaries");
         }
 
         if features.is_empty() {
@@ -511,6 +566,15 @@ impl SwiftidePipeline {
         // Collect extracted symbols for later persistence to the symbol collection
         let pipeline = if let Some(ref collector) = symbol_collector {
             pipeline.then(SymbolStorageTransformer::new(collector.clone()))
+        } else {
+            pipeline
+        };
+
+        // Add LLM-generated summary if chat client is available
+        // This generates a 1-2 sentence description of each chunk
+        let pipeline = if let Some(ref client) = chat_client {
+            tracing::debug!("Adding MetadataSummary transformer to pipeline");
+            pipeline.then(MetadataSummary::new(client.clone()).with_concurrency(4))
         } else {
             pipeline
         };

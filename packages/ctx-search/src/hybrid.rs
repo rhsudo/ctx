@@ -462,6 +462,7 @@ mod tests {
             scope_kind: None,
             match_reason: None,
             image_path: None,
+            summary: None,
         }
     }
 
