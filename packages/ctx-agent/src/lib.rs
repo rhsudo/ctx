@@ -31,6 +31,7 @@ pub mod backend;
 pub mod comments;
 pub mod config;
 pub mod executor;
+pub mod processing;
 pub mod todos;
 pub mod tools;
 pub mod validator;
@@ -42,6 +43,10 @@ pub use backend::{AgentBackend, OpenAIBackend};
 pub use comments::{AiComment, CommentParser};
 pub use config::AgentConfig;
 pub use executor::ToolExecutor;
+pub use processing::{
+    ProcessingConfig, ProcessingPhase, ProcessingState, ProcessingTask, ProcessingTracker,
+    ReasoningCategory, ReasoningEntry, TaskStatus,
+};
 pub use todos::{Todo, TodoStatus, TodoStorage};
 pub use tools::ToolConverter;
 pub use validator::{ValidationResult, Validator};

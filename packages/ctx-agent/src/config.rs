@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::processing::ProcessingConfig;
+
 /// Configuration for the AI agent
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentConfig {
@@ -35,6 +37,10 @@ pub struct AgentConfig {
     /// Root directory for agent operations
     #[serde(default)]
     pub root_dir: Option<PathBuf>,
+
+    /// Processing workflow configuration
+    #[serde(default)]
+    pub processing: ProcessingConfig,
 }
 
 /// Validator configuration for a language
@@ -66,6 +72,7 @@ impl Default for AgentConfig {
             system_prompt: default_system_prompt(),
             validators,
             root_dir: None,
+            processing: ProcessingConfig::default(),
         }
     }
 }
@@ -152,6 +159,14 @@ impl AgentConfig {
             config.chat.as_ref().and_then(|c| c.api_key.clone())
         });
 
+        // Convert processing config
+        let processing = ProcessingConfig {
+            enabled: agent_config.processing.enabled,
+            file_path: PathBuf::from(&agent_config.processing.file_path),
+            archive_dir: PathBuf::from(&agent_config.processing.archive_dir),
+            auto_archive: agent_config.processing.auto_archive,
+        };
+
         Self {
             model: agent_config.model.clone(),
             max_iterations: agent_config.max_iterations,
@@ -160,6 +175,7 @@ impl AgentConfig {
             system_prompt: default_system_prompt(),
             validators,
             root_dir: None,
+            processing,
         }
     }
 

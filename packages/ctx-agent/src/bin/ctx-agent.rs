@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use ctx_agent::{Agent, AgentConfig, AgentWatcher, AgentWatchEvent, CommentParser, OpenAIBackend, TodoStorage, TodoStatus};
+use ctx_agent::{Agent, AgentConfig, AgentWatcher, AgentWatchEvent, CommentParser, OpenAIBackend, ProcessingConfig, ProcessingTracker, TodoStorage, TodoStatus};
 use ctx_core::config::Config;
 
 #[derive(Parser)]
@@ -100,6 +100,12 @@ enum Commands {
         #[command(subcommand)]
         action: TodoActions,
     },
+
+    /// Manage processing workflow state
+    Processing {
+        #[command(subcommand)]
+        action: ProcessingActions,
+    },
 }
 
 #[derive(Subcommand)]
@@ -141,6 +147,30 @@ enum TodoActions {
         id: String,
 
         /// Root directory for todo storage (defaults to current directory)
+        #[arg(short, long)]
+        root: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProcessingActions {
+    /// Show the current processing state
+    Show {
+        /// Root directory for processing file (defaults to current directory)
+        #[arg(short, long)]
+        root: Option<PathBuf>,
+    },
+
+    /// Archive the current processing file to .ai/
+    Archive {
+        /// Root directory for processing file (defaults to current directory)
+        #[arg(short, long)]
+        root: Option<PathBuf>,
+    },
+
+    /// Clear the processing file without archiving
+    Clear {
+        /// Root directory for processing file (defaults to current directory)
         #[arg(short, long)]
         root: Option<PathBuf>,
     },
@@ -193,6 +223,9 @@ async fn main() -> Result<()> {
         }
         Commands::Todos { action } => {
             handle_todos(action).await?;
+        }
+        Commands::Processing { action } => {
+            handle_processing(&ctx_config, action).await?;
         }
     }
 
@@ -602,6 +635,67 @@ async fn scan_and_process(root: &PathBuf, agent_config: &AgentConfig) -> Result<
             }
             Err(e) => {
                 println!("    {} {}", "✗ Error:".red(), e);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+async fn handle_processing(ctx_config: &Config, action: ProcessingActions) -> Result<()> {
+    let root = match &action {
+        ProcessingActions::Show { root } => root.clone(),
+        ProcessingActions::Archive { root } => root.clone(),
+        ProcessingActions::Clear { root } => root.clone(),
+    };
+
+    let root_path = root.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+
+    // Build processing config from ctx config
+    let processing_config = ProcessingConfig {
+        enabled: ctx_config.agent.processing.enabled,
+        file_path: PathBuf::from(&ctx_config.agent.processing.file_path),
+        archive_dir: PathBuf::from(&ctx_config.agent.processing.archive_dir),
+        auto_archive: ctx_config.agent.processing.auto_archive,
+    };
+
+    let mut tracker = ProcessingTracker::new(&root_path, processing_config);
+    let file_path = tracker.file_path();
+
+    match action {
+        ProcessingActions::Show { .. } => {
+            if file_path.exists() {
+                let content = tokio::fs::read_to_string(&file_path).await?;
+                println!("{}", content);
+            } else {
+                println!("{}", "No active processing state".dimmed());
+                println!(
+                    "{}",
+                    format!("  (would be at {})", file_path.display()).dimmed()
+                );
+            }
+        }
+
+        ProcessingActions::Archive { .. } => {
+            if !file_path.exists() {
+                println!("{}", "No active processing state to archive".yellow());
+                return Ok(());
+            }
+
+            // Load existing state (simplified - just check existence and archive)
+            tracker.load().await?;
+            if let Some(archive_path) = tracker.archive().await? {
+                println!("{} {}", "✓ Archived to:".green().bold(), archive_path.display());
+            } else {
+                println!("{}", "No processing file to archive".yellow());
+            }
+        }
+
+        ProcessingActions::Clear { .. } => {
+            if tracker.clear().await? {
+                println!("{}", "✓ Processing file cleared".green().bold());
+            } else {
+                println!("{}", "No processing file to clear".yellow());
             }
         }
     }

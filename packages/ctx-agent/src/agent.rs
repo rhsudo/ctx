@@ -5,11 +5,14 @@
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::sync::Mutex;
 
 use crate::backend::{AgentBackend, AgentResponse, Message};
 use crate::comments::CommentParser;
 use crate::config::AgentConfig;
 use crate::executor::ToolExecutor;
+use crate::processing::{ProcessingPhase, ProcessingTask, ProcessingTracker};
 use crate::tools::ToolConverter;
 use crate::validator::{ValidationResult, Validator};
 
@@ -35,6 +38,7 @@ pub struct Agent<B: AgentBackend> {
     executor: ToolExecutor,
     validator: Validator,
     comment_parser: CommentParser,
+    processing: Arc<Mutex<ProcessingTracker>>,
 }
 
 impl<B: AgentBackend> Agent<B> {
@@ -45,9 +49,10 @@ impl<B: AgentBackend> Agent<B> {
             .clone()
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
 
-        let executor = ToolExecutor::new(root_dir);
+        let executor = ToolExecutor::new(root_dir.clone());
         let validator = Validator::new(config.clone());
         let comment_parser = CommentParser::new();
+        let processing = ProcessingTracker::new(&root_dir, config.processing.clone());
 
         Self {
             backend,
@@ -55,7 +60,13 @@ impl<B: AgentBackend> Agent<B> {
             executor,
             validator,
             comment_parser,
+            processing: Arc::new(Mutex::new(processing)),
         }
+    }
+
+    /// Get access to the processing tracker
+    pub fn processing(&self) -> Arc<Mutex<ProcessingTracker>> {
+        self.processing.clone()
     }
 
     /// Run the agent on a file with the given instruction
@@ -167,6 +178,15 @@ impl<B: AgentBackend> Agent<B> {
     async fn run_loop(&self, initial_message: &str, _validate: bool) -> Result<AgentResult> {
         let tools = ToolConverter::all_tools();
 
+        // Initialize processing tracking
+        {
+            let mut processing = self.processing.lock().await;
+            if processing.is_enabled() {
+                processing.initialize(initial_message).await?;
+                processing.set_phase(ProcessingPhase::Planning).await?;
+            }
+        }
+
         let mut messages = vec![
             Message::System(self.config.system_prompt.clone()),
             Message::User(initial_message.to_string()),
@@ -177,6 +197,24 @@ impl<B: AgentBackend> Agent<B> {
 
         for iteration in 0..self.config.max_iterations {
             tracing::debug!("Agent iteration {}/{}", iteration + 1, self.config.max_iterations);
+
+            // Log iteration progress
+            {
+                let mut processing = self.processing.lock().await;
+                if processing.is_enabled() {
+                    // Move to execution phase after first iteration
+                    if iteration == 1 {
+                        processing.set_phase(ProcessingPhase::Execution).await?;
+                    }
+                    processing
+                        .log_progress(format!(
+                            "Iteration {}/{}",
+                            iteration + 1,
+                            self.config.max_iterations
+                        ))
+                        .await?;
+                }
+            }
 
             let response = self.backend.chat(&messages, &tools).await?;
 
@@ -196,7 +234,7 @@ impl<B: AgentBackend> Agent<B> {
                             .execute(&tool_call.name, &tool_call.arguments)
                             .await;
 
-                        let result_str = match result {
+                        let result_str = match &result {
                             Ok(r) => {
                                 // Track file modifications
                                 if tool_call.name == "write_file" {
@@ -204,10 +242,57 @@ impl<B: AgentBackend> Agent<B> {
                                         modified_files.push(PathBuf::from(path));
                                     }
                                 }
-                                r
+                                r.clone()
                             }
                             Err(e) => format!("Error: {}", e),
                         };
+
+                        // Record tool call in processing log
+                        {
+                            let mut processing = self.processing.lock().await;
+                            if processing.is_enabled() {
+                                // Summarize arguments (handle Value as object or string)
+                                let args_summary = if let Some(obj) = tool_call.arguments.as_object() {
+                                    obj.iter()
+                                        .take(3)
+                                        .map(|(k, v)| {
+                                            let v_str = v.to_string();
+                                            let v_short = if v_str.len() > 50 {
+                                                format!("{}...", &v_str[..50])
+                                            } else {
+                                                v_str
+                                            };
+                                            format!("{}={}", k, v_short)
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                } else {
+                                    let s = tool_call.arguments.to_string();
+                                    if s.len() > 100 {
+                                        format!("{}...", &s[..100])
+                                    } else {
+                                        s
+                                    }
+                                };
+
+                                let key_findings = if result.is_ok() {
+                                    let r = result_str.clone();
+                                    if r.len() > 100 {
+                                        Some(format!("{}...", &r[..100]))
+                                    } else if !r.is_empty() {
+                                        Some(r)
+                                    } else {
+                                        Some("Success".to_string())
+                                    }
+                                } else {
+                                    Some("Failed".to_string())
+                                };
+
+                                processing
+                                    .record_tool_call(&tool_call.name, &args_summary, key_findings)
+                                    .await?;
+                            }
+                        }
 
                         messages.push(Message::Tool {
                             tool_call_id: tool_call.id,
@@ -216,6 +301,24 @@ impl<B: AgentBackend> Agent<B> {
                     }
                 }
                 AgentResponse::FinalResponse(response) => {
+                    // Complete processing with summary
+                    {
+                        let mut processing = self.processing.lock().await;
+                        if processing.is_enabled() {
+                            let summary = format!(
+                                "Completed successfully.\n\n- Tool calls: {}\n- Modified files: {}\n\n{}",
+                                total_tool_calls,
+                                modified_files.len(),
+                                if response.len() > 500 {
+                                    format!("{}...", &response[..500])
+                                } else {
+                                    response.clone()
+                                }
+                            );
+                            processing.complete(summary).await?;
+                        }
+                    }
+
                     return Ok(AgentResult {
                         success: true,
                         response,
@@ -227,11 +330,43 @@ impl<B: AgentBackend> Agent<B> {
             }
         }
 
+        // Max iterations reached - update processing
+        {
+            let mut processing = self.processing.lock().await;
+            if processing.is_enabled() {
+                processing
+                    .set_summary(format!(
+                        "Stopped: exceeded maximum iterations ({})",
+                        self.config.max_iterations
+                    ))
+                    .await?;
+            }
+        }
+
         // Max iterations reached
         Err(anyhow::anyhow!(
             "Agent exceeded maximum iterations ({})",
             self.config.max_iterations
         ))
+    }
+
+    /// Run the agent with explicit task tracking
+    pub async fn run_with_tasks(
+        &self,
+        instruction: &str,
+        tasks: Vec<ProcessingTask>,
+    ) -> Result<AgentResult> {
+        // Initialize processing with tasks
+        {
+            let mut processing = self.processing.lock().await;
+            if processing.is_enabled() {
+                processing.initialize(instruction).await?;
+                processing.set_tasks(tasks).await?;
+                processing.set_phase(ProcessingPhase::Execution).await?;
+            }
+        }
+
+        self.run_loop(instruction, false).await
     }
 }
 

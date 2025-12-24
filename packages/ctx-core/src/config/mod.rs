@@ -85,6 +85,10 @@ pub struct AgentConfig {
     /// Validator configuration
     #[serde(default)]
     pub validators: AgentValidatorsConfig,
+
+    /// Processing workflow configuration
+    #[serde(default)]
+    pub processing: AgentProcessingConfig,
 }
 
 impl Default for AgentConfig {
@@ -95,6 +99,7 @@ impl Default for AgentConfig {
             base_url: None,
             api_key: None,
             validators: AgentValidatorsConfig::default(),
+            processing: AgentProcessingConfig::default(),
         }
     }
 }
@@ -131,6 +136,53 @@ pub struct LanguageValidatorConfig {
 
     /// Command to check formatting (e.g., "cargo fmt --check")
     pub format_check: Option<String>,
+}
+
+/// Processing workflow configuration for agent visibility
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentProcessingConfig {
+    /// Enable processing workflow tracking (default: true)
+    #[serde(default = "default_processing_enabled")]
+    pub enabled: bool,
+
+    /// Path to processing file relative to project root (default: ".ctx/processing.md")
+    #[serde(default = "default_processing_file_path")]
+    pub file_path: String,
+
+    /// Directory for archived processing files (default: ".ai/")
+    #[serde(default = "default_processing_archive_dir")]
+    pub archive_dir: String,
+
+    /// Automatically archive on successful completion (default: true)
+    #[serde(default = "default_processing_auto_archive")]
+    pub auto_archive: bool,
+}
+
+impl Default for AgentProcessingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_processing_enabled(),
+            file_path: default_processing_file_path(),
+            archive_dir: default_processing_archive_dir(),
+            auto_archive: default_processing_auto_archive(),
+        }
+    }
+}
+
+fn default_processing_enabled() -> bool {
+    true
+}
+
+fn default_processing_file_path() -> String {
+    ".ctx/processing.md".to_string()
+}
+
+fn default_processing_archive_dir() -> String {
+    ".ai".to_string()
+}
+
+fn default_processing_auto_archive() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
