@@ -21,9 +21,12 @@ use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Mutex;
 
+use ctx_agent::{ProcessingConfig, ProcessingPhase, ProcessingTask, ProcessingTracker};
 use ctx_core::config::ChatConfig;
 use ctx_core::types::CodeReference;
 use ctx_search::{classify_query_type, QueryContext, SearchEngine, SearchResult};
@@ -103,6 +106,7 @@ pub struct DebugEngine {
     search_engine: Arc<SearchEngine>,
     index_name: String,
     error_parser: ErrorParser,
+    processing: Option<Arc<Mutex<ProcessingTracker>>>,
 }
 
 impl DebugEngine {
@@ -134,7 +138,40 @@ impl DebugEngine {
             search_engine,
             index_name,
             error_parser: ErrorParser::new(),
+            processing: None,
         })
+    }
+
+    /// Create with processing tracking enabled
+    pub fn with_processing(
+        chat_config: ChatConfig,
+        search_engine: Arc<SearchEngine>,
+        index_name: String,
+        root_dir: impl AsRef<Path>,
+    ) -> Result<Self> {
+        let mut engine = Self::new(chat_config, search_engine, index_name)?;
+        let tracker = ProcessingTracker::new(root_dir, ProcessingConfig::default());
+        engine.processing = Some(Arc::new(Mutex::new(tracker)));
+        Ok(engine)
+    }
+
+    /// Create with custom processing configuration
+    pub fn with_processing_config(
+        chat_config: ChatConfig,
+        search_engine: Arc<SearchEngine>,
+        index_name: String,
+        root_dir: impl AsRef<Path>,
+        processing_config: ProcessingConfig,
+    ) -> Result<Self> {
+        let mut engine = Self::new(chat_config, search_engine, index_name)?;
+        let tracker = ProcessingTracker::new(root_dir, processing_config);
+        engine.processing = Some(Arc::new(Mutex::new(tracker)));
+        Ok(engine)
+    }
+
+    /// Get the processing tracker
+    pub fn processing(&self) -> Option<Arc<Mutex<ProcessingTracker>>> {
+        self.processing.clone()
     }
 
     /// Analyze an issue and provide root cause analysis
@@ -160,6 +197,33 @@ impl DebugEngine {
         // Parse the error if provided, otherwise parse the description
         let input_to_parse = error_text.unwrap_or(description);
         let parsed_error = self.error_parser.parse(input_to_parse);
+
+        // Initialize processing if enabled
+        if let Some(ref processing) = self.processing {
+            let mut tracker = processing.lock().await;
+            if tracker.is_enabled() {
+                // Build a request summary for processing
+                let request = if let Some(err) = error_text {
+                    format!("Debug: {}\n\nError: {}", description, err)
+                } else {
+                    format!("Debug: {}", description)
+                };
+                tracker.initialize(request).await?;
+
+                // Set up tasks for the debug workflow
+                let tasks = vec![
+                    ProcessingTask::new("1", "Parse error context", "Parsing error context"),
+                    ProcessingTask::new("2", "Search for relevant code", "Searching for relevant code"),
+                    ProcessingTask::new("3", "Analyze findings", "Analyzing findings"),
+                    ProcessingTask::new("4", "Synthesize root cause", "Synthesizing root cause"),
+                ];
+                tracker.set_tasks(tasks).await?;
+                tracker.set_phase(ProcessingPhase::Planning).await?;
+                tracker.complete_task("1").await?;
+                tracker.set_phase(ProcessingPhase::Execution).await?;
+                tracker.start_task("2").await?;
+            }
+        }
 
         // Build the initial prompt with parsed error context and session context
         let user_message = self.build_user_message_with_session(
@@ -193,6 +257,20 @@ impl DebugEngine {
                     self.config.max_iterations
                 );
                 break;
+            }
+
+            // Log iteration progress
+            if let Some(ref processing) = self.processing {
+                let mut tracker = processing.lock().await;
+                if tracker.is_enabled() {
+                    tracker
+                        .log_progress(format!(
+                            "Iteration {}/{}",
+                            iterations + 1,
+                            self.config.max_iterations
+                        ))
+                        .await?;
+                }
             }
 
             let request = CreateChatCompletionRequestArgs::default()
@@ -253,6 +331,21 @@ impl DebugEngine {
                                 }
                             }
 
+                            // Record tool call in processing
+                            if let Some(ref processing) = self.processing {
+                                let mut tracker = processing.lock().await;
+                                if tracker.is_enabled() {
+                                    let key_findings = if results.is_empty() {
+                                        Some("No results found".to_string())
+                                    } else {
+                                        Some(format!("Found {} results", results.len()))
+                                    };
+                                    tracker
+                                        .record_tool_call("search_code", query, key_findings)
+                                        .await?;
+                                }
+                            }
+
                             self.format_search_results(&results)
                         }
                         "get_file" => {
@@ -263,7 +356,7 @@ impl DebugEngine {
 
                             tracing::debug!("Debug get_file: \"{}\"", path);
 
-                            match self.search_engine.get_file(path, None, None).await {
+                            let result = match self.search_engine.get_file(path, None, None).await {
                                 Ok(file_content) => {
                                     if !related_files.contains(&path.to_string()) {
                                         related_files.push(path.to_string());
@@ -271,7 +364,24 @@ impl DebugEngine {
                                     format!("File: {}\n\n{}", path, file_content.content)
                                 }
                                 Err(e) => format!("Error reading file: {}", e),
+                            };
+
+                            // Record tool call in processing
+                            if let Some(ref processing) = self.processing {
+                                let mut tracker = processing.lock().await;
+                                if tracker.is_enabled() {
+                                    let key_findings = if result.starts_with("Error") {
+                                        Some("Failed to read file".to_string())
+                                    } else {
+                                        Some(format!("Read {} bytes", result.len()))
+                                    };
+                                    tracker
+                                        .record_tool_call("get_file", path, key_findings)
+                                        .await?;
+                                }
                             }
+
+                            result
                         }
                         _ => "Unknown tool".to_string(),
                     };
@@ -300,12 +410,39 @@ impl DebugEngine {
                     .content
                     .unwrap_or_else(|| "Unable to analyze the issue.".to_string());
 
+                // Complete processing
+                if let Some(ref processing) = self.processing {
+                    let mut tracker = processing.lock().await;
+                    if tracker.is_enabled() {
+                        tracker.complete_task("2").await?;
+                        tracker.complete_task("3").await?;
+                        tracker.start_task("4").await?;
+                        let summary = format!(
+                            "Debug analysis complete.\n\n- Iterations: {}\n- Files examined: {}\n- Code references: {}",
+                            iterations + 1,
+                            related_files.len(),
+                            all_references.len()
+                        );
+                        tracker.complete_task("4").await?;
+                        tracker.complete(summary).await?;
+                    }
+                }
+
                 return self.parse_analysis_response(
                     &answer,
                     all_references,
                     related_files,
                     parsed_error,
                 );
+            }
+        }
+
+        // Mark search task as complete before synthesis
+        if let Some(ref processing) = self.processing {
+            let mut tracker = processing.lock().await;
+            if tracker.is_enabled() {
+                tracker.complete_task("2").await?;
+                tracker.start_task("3").await?;
             }
         }
 
@@ -335,6 +472,23 @@ impl DebugEngine {
             .next()
             .and_then(|c| c.message.content)
             .unwrap_or_else(|| "Unable to analyze the issue.".to_string());
+
+        // Complete processing
+        if let Some(ref processing) = self.processing {
+            let mut tracker = processing.lock().await;
+            if tracker.is_enabled() {
+                tracker.complete_task("3").await?;
+                tracker.start_task("4").await?;
+                let summary = format!(
+                    "Debug analysis complete (max iterations reached).\n\n- Iterations: {}\n- Files examined: {}\n- Code references: {}",
+                    iterations,
+                    related_files.len(),
+                    all_references.len()
+                );
+                tracker.complete_task("4").await?;
+                tracker.complete(summary).await?;
+            }
+        }
 
         self.parse_analysis_response(&answer, all_references, related_files, parsed_error)
     }

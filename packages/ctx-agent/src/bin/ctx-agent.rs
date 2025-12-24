@@ -347,7 +347,18 @@ async fn run_on_file(
     }
 
     let backend = OpenAIBackend::new(&agent_config)?;
-    let agent = Agent::new(backend, agent_config);
+    let agent = Agent::new(backend, agent_config.clone());
+
+    // Show processing status if enabled
+    if agent_config.processing.enabled {
+        let root_dir = agent_config.root_dir.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let processing_path = root_dir.join(&agent_config.processing.file_path);
+        println!(
+            "{} {}",
+            "Processing:".dimmed(),
+            processing_path.display()
+        );
+    }
 
     let result = if validate {
         agent
@@ -385,6 +396,19 @@ async fn run_on_file(
         println!("{}", result.response);
     }
 
+    // Show archive location if processing was archived
+    if agent_config.processing.enabled && agent_config.processing.auto_archive {
+        let root_dir = agent_config.root_dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let archive_dir = root_dir.join(&agent_config.processing.archive_dir);
+        if archive_dir.exists() {
+            println!(
+                "\n{} {}",
+                "Processing archived to:".dimmed(),
+                archive_dir.display()
+            );
+        }
+    }
+
     Ok(())
 }
 
@@ -413,7 +437,18 @@ async fn process_file(ctx_config: &Config, file: &Path, root: Option<PathBuf>) -
     }
 
     let backend = OpenAIBackend::new(&agent_config)?;
-    let agent = Agent::new(backend, agent_config);
+    let agent = Agent::new(backend, agent_config.clone());
+
+    // Show processing status if enabled
+    if agent_config.processing.enabled {
+        let root_dir = agent_config.root_dir.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let processing_path = root_dir.join(&agent_config.processing.file_path);
+        println!(
+            "{} {}",
+            "Processing:".dimmed(),
+            processing_path.display()
+        );
+    }
 
     let result = agent
         .process_ai_comments(file_path.to_str().unwrap())
@@ -427,6 +462,19 @@ async fn process_file(ctx_config: &Config, file: &Path, root: Option<PathBuf>) -
 
     if !result.response.is_empty() && result.response != "No @ai comments found" {
         println!("{}", result.response);
+    }
+
+    // Show archive location if processing was archived
+    if agent_config.processing.enabled && agent_config.processing.auto_archive {
+        let root_dir = agent_config.root_dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let archive_dir = root_dir.join(&agent_config.processing.archive_dir);
+        if archive_dir.exists() {
+            println!(
+                "\n{} {}",
+                "Processing archived to:".dimmed(),
+                archive_dir.display()
+            );
+        }
     }
 
     Ok(())

@@ -20,6 +20,9 @@ ctx-core = { path = "../ctx-core", features = ["observability"] }
 # Search library (for SearchEngine)
 ctx-search = { path = "../ctx-search" }
 
+# Agent library (for ProcessingTracker)
+ctx-agent = { path = "../ctx-agent" }
+
 # CLI
 clap = { workspace = true }
 

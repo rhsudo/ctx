@@ -1332,6 +1332,7 @@ dependencies = [
  "chrono",
  "clap",
  "colored",
+ "ctx-agent",
  "ctx-core",
  "ctx-search",
  "futures",
