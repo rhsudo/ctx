@@ -1324,6 +1324,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ctx-agent-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "ctx-agent",
+ "ctx-core",
+ "futures",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "ctx-ai"
 version = "0.1.0"
 dependencies = [

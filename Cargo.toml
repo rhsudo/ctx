@@ -9,6 +9,7 @@ members = [
     "packages/ctx-ai",
     "packages/ctx-ai-mcp",
     "packages/ctx-agent",
+    "packages/ctx-agent-mcp",
     "packages/ctx-git",
     "packages/ctx-git-mcp",
     "packages/ctx-web",

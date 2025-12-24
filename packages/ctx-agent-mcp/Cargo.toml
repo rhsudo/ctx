@@ -1,0 +1,38 @@
+[package]
+name = "ctx-agent-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MCP server for ctx-agent - agent tools for LLM integration"
+
+[[bin]]
+name = "ctx-agent-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# Core library (for config)
+ctx-core = { path = "../ctx-core" }
+
+# ctx-agent (for processing tracker)
+ctx-agent = { path = "../ctx-agent" }
+
+# CLI
+clap = { workspace = true }
+
+# MCP server
+rmcp = { workspace = true }
+
+# Error handling
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Utilities
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
