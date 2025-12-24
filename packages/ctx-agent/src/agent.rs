@@ -176,6 +176,11 @@ impl<B: AgentBackend> Agent<B> {
 
     /// Run the agent loop until completion or max iterations
     async fn run_loop(&self, initial_message: &str, _validate: bool) -> Result<AgentResult> {
+        self.run_loop_with_prompt(initial_message, &self.config.system_prompt).await
+    }
+
+    /// Run the agent loop with a custom system prompt
+    async fn run_loop_with_prompt(&self, initial_message: &str, system_prompt: &str) -> Result<AgentResult> {
         let tools = ToolConverter::all_tools();
 
         // Initialize processing tracking
@@ -188,7 +193,7 @@ impl<B: AgentBackend> Agent<B> {
         }
 
         let mut messages = vec![
-            Message::System(self.config.system_prompt.clone()),
+            Message::System(system_prompt.to_string()),
             Message::User(initial_message.to_string()),
         ];
 
@@ -368,6 +373,79 @@ impl<B: AgentBackend> Agent<B> {
 
         self.run_loop(instruction, false).await
     }
+
+    /// Run the agent with just an instruction (autonomous mode)
+    ///
+    /// The agent will discover and modify files based on the instruction.
+    /// No file path is required - the agent uses search tools to find relevant files.
+    pub async fn run_script(&self, instruction: &str) -> Result<AgentResult> {
+        self.run_script_internal(instruction, false).await
+    }
+
+    /// Run the agent with just an instruction, then validate changes
+    pub async fn run_script_with_validation(&self, instruction: &str) -> Result<AgentResult> {
+        self.run_script_internal(instruction, true).await
+    }
+
+    /// Internal implementation for script mode
+    async fn run_script_internal(&self, instruction: &str, validate: bool) -> Result<AgentResult> {
+        use crate::config::script_system_prompt;
+
+        // Run the agent loop with the script-specific system prompt
+        let mut result = self.run_loop_with_prompt(instruction, &script_system_prompt()).await?;
+
+        // Validate modified files if requested
+        if validate && !result.modified_files.is_empty() {
+            let mut all_valid = true;
+            let mut validations = Vec::new();
+
+            for file_path in &result.modified_files {
+                let validation = self.validator.validate(file_path).await?;
+                if !validation.success {
+                    all_valid = false;
+                    tracing::warn!(
+                        "Validation failed for {}: {}",
+                        file_path.display(),
+                        validation.summary()
+                    );
+                }
+                validations.push((file_path.clone(), validation));
+            }
+
+            if !all_valid {
+                result.success = false;
+                // Combine validation results into a summary
+                if let Some((_, first_validation)) = validations.first() {
+                    result.validation = Some(first_validation.clone());
+                }
+            } else if let Some((_, last_validation)) = validations.last() {
+                result.validation = Some(last_validation.clone());
+            }
+        }
+
+        Ok(result)
+    }
+
+    /// Run the agent in dry-run mode (analyze without making changes)
+    ///
+    /// Returns what changes would be made without actually writing files.
+    pub async fn run_script_dry_run(&self, instruction: &str) -> Result<AgentResult> {
+        use crate::config::script_system_prompt;
+
+        // For dry-run, we use a modified instruction that asks the agent to analyze
+        // and report what changes would be made without actually making them
+        let dry_run_instruction = format!(
+            "ANALYZE ONLY - DO NOT MAKE CHANGES\n\n\
+            Instruction: {}\n\n\
+            Analyze what changes would be needed to accomplish this instruction. \
+            Use the search and read tools to find relevant files and understand the codebase. \
+            Then describe in detail what modifications you would make to each file, \
+            but DO NOT call write_file. Report your analysis of planned changes.",
+            instruction
+        );
+
+        self.run_loop_with_prompt(&dry_run_instruction, &script_system_prompt()).await
+    }
 }
 
 #[cfg(test)]
@@ -416,5 +494,57 @@ mod tests {
         assert!(result.success);
         assert_eq!(result.response, "Changes applied");
         assert_eq!(result.tool_calls, 0);
+    }
+
+    fn test_config() -> AgentConfig {
+        let mut config = AgentConfig::default();
+        // Use a temp dir for the test to avoid file creation issues
+        let temp_dir = std::env::temp_dir().join("ctx-agent-test");
+        let _ = std::fs::create_dir_all(&temp_dir);
+        config.root_dir = Some(temp_dir);
+        // Disable processing to avoid file I/O in tests
+        config.processing.enabled = false;
+        config
+    }
+
+    #[tokio::test]
+    async fn test_run_script_completes_successfully() {
+        let backend = MockBackend::new(vec![AgentResponse::FinalResponse(
+            "Analyzed codebase and made changes".to_string(),
+        )]);
+        let config = test_config();
+        let agent = Agent::new(backend, config);
+
+        let result = agent.run_script("add logging to all error handlers").await.unwrap();
+        assert!(result.success);
+        assert!(result.response.contains("Analyzed codebase"));
+        assert_eq!(result.tool_calls, 0);
+    }
+
+    #[tokio::test]
+    async fn test_run_script_dry_run_does_not_modify() {
+        let backend = MockBackend::new(vec![AgentResponse::FinalResponse(
+            "Would modify 3 files with logging changes".to_string(),
+        )]);
+        let config = test_config();
+        let agent = Agent::new(backend, config);
+
+        let result = agent.run_script_dry_run("add logging everywhere").await.unwrap();
+        assert!(result.success);
+        assert!(result.modified_files.is_empty(), "dry-run should not modify files");
+    }
+
+    #[tokio::test]
+    async fn test_run_script_with_validation() {
+        let backend = MockBackend::new(vec![AgentResponse::FinalResponse(
+            "Applied changes successfully".to_string(),
+        )]);
+        let config = test_config();
+        let agent = Agent::new(backend, config);
+
+        let result = agent.run_script_with_validation("refactor auth module").await.unwrap();
+        assert!(result.success);
+        // No files modified, so no validation should run
+        assert!(result.validation.is_none());
     }
 }

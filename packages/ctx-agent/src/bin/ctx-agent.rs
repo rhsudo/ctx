@@ -106,6 +106,28 @@ enum Commands {
         #[command(subcommand)]
         action: ProcessingActions,
     },
+
+    /// Run an agent with a natural language instruction (autonomous mode)
+    Script {
+        /// Natural language instruction for the agent
+        instruction: String,
+
+        /// Validate changes before applying (runs cargo check, cargo fmt for Rust)
+        #[arg(long)]
+        validate: bool,
+
+        /// Preview changes without applying them (dry run)
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Maximum number of iterations (default: 20)
+        #[arg(long)]
+        max_iterations: Option<usize>,
+
+        /// Root directory for the project (defaults to current directory)
+        #[arg(short, long)]
+        root: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -226,6 +248,15 @@ async fn main() -> Result<()> {
         }
         Commands::Processing { action } => {
             handle_processing(&ctx_config, action).await?;
+        }
+        Commands::Script {
+            instruction,
+            validate,
+            dry_run,
+            max_iterations,
+            root,
+        } => {
+            run_script(&ctx_config, &instruction, validate, dry_run, max_iterations, root).await?;
         }
     }
 
@@ -745,6 +776,113 @@ async fn handle_processing(ctx_config: &Config, action: ProcessingActions) -> Re
             } else {
                 println!("{}", "No processing file to clear".yellow());
             }
+        }
+    }
+
+    Ok(())
+}
+
+async fn run_script(
+    ctx_config: &Config,
+    instruction: &str,
+    validate: bool,
+    dry_run: bool,
+    max_iterations: Option<usize>,
+    root: Option<PathBuf>,
+) -> Result<()> {
+    let root_dir = root.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let root_path = root_dir.canonicalize().unwrap_or(root_dir);
+
+    // Build mode description
+    let mode = if dry_run {
+        "(dry-run)".dimmed()
+    } else if validate {
+        "(with validation)".dimmed()
+    } else {
+        "".dimmed()
+    };
+
+    println!(
+        "{} {}",
+        "Running agent script".blue().bold(),
+        mode
+    );
+    println!("{} {}", "Root:".dimmed(), root_path.display());
+    println!("{} {}\n", "Instruction:".dimmed(), instruction);
+
+    // Build agent config
+    let mut agent_config = AgentConfig::from_ctx_config(ctx_config);
+    agent_config.root_dir = Some(root_path.clone());
+
+    // Override max_iterations if specified
+    if let Some(max) = max_iterations {
+        agent_config.max_iterations = max;
+    }
+
+    // Use chat config for agent if available
+    if let Some(ref chat) = ctx_config.chat {
+        agent_config.model = chat.model.clone();
+        agent_config.base_url = chat.api_base.clone();
+        agent_config.api_key = chat.api_key.clone();
+    }
+
+    let backend = OpenAIBackend::new(&agent_config)?;
+    let agent = Agent::new(backend, agent_config.clone());
+
+    // Show processing status if enabled
+    if agent_config.processing.enabled {
+        let processing_path = root_path.join(&agent_config.processing.file_path);
+        println!(
+            "{} {}",
+            "Processing:".dimmed(),
+            processing_path.display()
+        );
+    }
+
+    // Run the appropriate mode
+    let result = if dry_run {
+        agent.run_script_dry_run(instruction).await?
+    } else if validate {
+        agent.run_script_with_validation(instruction).await?
+    } else {
+        agent.run_script(instruction).await?
+    };
+
+    // Print results
+    if result.success {
+        println!("{}", "✓ Agent completed successfully".green().bold());
+    } else {
+        println!("{}", "✗ Agent failed".red().bold());
+    }
+
+    println!("Tool calls: {}", result.tool_calls);
+
+    if !result.modified_files.is_empty() {
+        println!("\n{}", "Modified files:".blue());
+        for f in &result.modified_files {
+            println!("  - {}", f.display());
+        }
+    }
+
+    if let Some(ref validation) = result.validation {
+        println!("\n{}", "Validation:".blue());
+        println!("{}", validation.summary());
+    }
+
+    if !result.response.is_empty() {
+        println!("\n{}", "Agent response:".dimmed());
+        println!("{}", result.response);
+    }
+
+    // Show archive location if processing was archived
+    if agent_config.processing.enabled && agent_config.processing.auto_archive {
+        let archive_dir = root_path.join(&agent_config.processing.archive_dir);
+        if archive_dir.exists() {
+            println!(
+                "\n{} {}",
+                "Processing archived to:".dimmed(),
+                archive_dir.display()
+            );
         }
     }
 

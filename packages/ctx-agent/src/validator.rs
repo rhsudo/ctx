@@ -10,7 +10,7 @@ use std::process::Command;
 use crate::config::AgentConfig;
 
 /// Result of running validation
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ValidationResult {
     /// Whether all validations passed
     pub success: bool,
@@ -21,7 +21,7 @@ pub struct ValidationResult {
 }
 
 /// Output from a command
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CommandOutput {
     pub command: String,
     pub success: bool,
