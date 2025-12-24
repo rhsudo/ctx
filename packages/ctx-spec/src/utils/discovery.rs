@@ -3,7 +3,7 @@
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
-/// Type of item in the openspec directory.
+/// Type of item in the spec directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemType {
     /// A spec definition
@@ -25,15 +25,22 @@ pub struct DiscoveredItem {
     pub item_type: ItemType,
 }
 
-/// Find the openspec root directory from a starting path.
-pub fn find_openspec_root(start: &Path) -> Option<PathBuf> {
-    // Check if the path itself contains openspec structure
+/// Find the spec root directory from a starting path.
+/// Looks for `.spec/` directory first, with fallback to `openspec/` for backwards compatibility.
+pub fn find_spec_root(start: &Path) -> Option<PathBuf> {
+    // Check if the path itself contains .spec structure (primary)
+    let spec_dir = start.join(".spec");
+    if spec_dir.is_dir() {
+        return Some(spec_dir);
+    }
+
+    // Fallback: check for openspec/ for backwards compatibility
     let openspec_dir = start.join("openspec");
     if openspec_dir.is_dir() {
         return Some(openspec_dir);
     }
 
-    // Check if we're already in an openspec directory
+    // Check if we're already in a spec directory
     if start.join("specs").is_dir() || start.join("changes").is_dir() {
         return Some(start.to_path_buf());
     }
@@ -41,6 +48,13 @@ pub fn find_openspec_root(start: &Path) -> Option<PathBuf> {
     // Walk up the tree
     let mut current = start.to_path_buf();
     while let Some(parent) = current.parent() {
+        // Check for .spec/ first
+        let spec_dir = parent.join(".spec");
+        if spec_dir.is_dir() {
+            return Some(spec_dir);
+        }
+
+        // Fallback to openspec/
         let openspec_dir = parent.join("openspec");
         if openspec_dir.is_dir() {
             return Some(openspec_dir);
@@ -51,9 +65,15 @@ pub fn find_openspec_root(start: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Discover all specs in an openspec directory.
-pub fn discover_specs(openspec_root: &Path) -> Result<Vec<DiscoveredItem>> {
-    let specs_dir = openspec_root.join("specs");
+/// Backwards compatibility alias for find_spec_root.
+#[inline]
+pub fn find_openspec_root(start: &Path) -> Option<PathBuf> {
+    find_spec_root(start)
+}
+
+/// Discover all specs in a spec directory.
+pub fn discover_specs(spec_root: &Path) -> Result<Vec<DiscoveredItem>> {
+    let specs_dir = spec_root.join("specs");
     let mut items = Vec::new();
 
     if specs_dir.is_dir() {
@@ -85,9 +105,9 @@ pub fn discover_specs(openspec_root: &Path) -> Result<Vec<DiscoveredItem>> {
     Ok(items)
 }
 
-/// Discover all changes in an openspec directory.
-pub fn discover_changes(openspec_root: &Path, include_archive: bool) -> Result<Vec<DiscoveredItem>> {
-    let changes_dir = openspec_root.join("changes");
+/// Discover all changes in a spec directory.
+pub fn discover_changes(spec_root: &Path, include_archive: bool) -> Result<Vec<DiscoveredItem>> {
+    let changes_dir = spec_root.join("changes");
     let mut items = Vec::new();
 
     if changes_dir.is_dir() {
@@ -148,27 +168,27 @@ pub fn discover_changes(openspec_root: &Path, include_archive: bool) -> Result<V
 }
 
 /// Find a specific item by name (tries changes first, then specs).
-pub fn find_item(openspec_root: &Path, name: &str) -> Option<DiscoveredItem> {
+pub fn find_item(spec_root: &Path, name: &str) -> Option<DiscoveredItem> {
     // Check changes first
-    let changes = discover_changes(openspec_root, false).ok()?;
+    let changes = discover_changes(spec_root, false).ok()?;
     if let Some(item) = changes.into_iter().find(|i| i.name == name) {
         return Some(item);
     }
 
     // Check specs
-    let specs = discover_specs(openspec_root).ok()?;
+    let specs = discover_specs(spec_root).ok()?;
     specs.into_iter().find(|i| i.name == name)
 }
 
 /// Find a spec by name.
-pub fn find_spec(openspec_root: &Path, name: &str) -> Option<DiscoveredItem> {
-    let specs = discover_specs(openspec_root).ok()?;
+pub fn find_spec(spec_root: &Path, name: &str) -> Option<DiscoveredItem> {
+    let specs = discover_specs(spec_root).ok()?;
     specs.into_iter().find(|i| i.name == name)
 }
 
 /// Find a change by name.
-pub fn find_change(openspec_root: &Path, name: &str) -> Option<DiscoveredItem> {
-    let changes = discover_changes(openspec_root, true).ok()?;
+pub fn find_change(spec_root: &Path, name: &str) -> Option<DiscoveredItem> {
+    let changes = discover_changes(spec_root, true).ok()?;
     changes.into_iter().find(|i| i.name == name || i.name.ends_with(&format!("-{}", name)))
 }
 
@@ -178,14 +198,14 @@ mod tests {
     use tempfile::tempdir;
 
     fn create_test_structure(dir: &Path) {
-        let openspec = dir.join("openspec");
-        std::fs::create_dir_all(openspec.join("specs/auth")).unwrap();
-        std::fs::create_dir_all(openspec.join("changes/add-feature")).unwrap();
-        std::fs::create_dir_all(openspec.join("changes/archive/2024-01-01-old")).unwrap();
+        let spec = dir.join(".spec");
+        std::fs::create_dir_all(spec.join("specs/auth")).unwrap();
+        std::fs::create_dir_all(spec.join("changes/add-feature")).unwrap();
+        std::fs::create_dir_all(spec.join("changes/archive/2024-01-01-old")).unwrap();
 
-        std::fs::write(openspec.join("specs/auth/spec.md"), "# Auth").unwrap();
-        std::fs::write(openspec.join("changes/add-feature/proposal.md"), "# Change").unwrap();
-        std::fs::write(openspec.join("changes/archive/2024-01-01-old/proposal.md"), "# Old").unwrap();
+        std::fs::write(spec.join("specs/auth/spec.md"), "# Auth").unwrap();
+        std::fs::write(spec.join("changes/add-feature/proposal.md"), "# Change").unwrap();
+        std::fs::write(spec.join("changes/archive/2024-01-01-old/proposal.md"), "# Old").unwrap();
     }
 
     #[test]
@@ -193,7 +213,7 @@ mod tests {
         let dir = tempdir().unwrap();
         create_test_structure(dir.path());
 
-        let specs = discover_specs(&dir.path().join("openspec")).unwrap();
+        let specs = discover_specs(&dir.path().join(".spec")).unwrap();
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].name, "auth");
     }
@@ -203,22 +223,22 @@ mod tests {
         let dir = tempdir().unwrap();
         create_test_structure(dir.path());
 
-        let changes = discover_changes(&dir.path().join("openspec"), false).unwrap();
+        let changes = discover_changes(&dir.path().join(".spec"), false).unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].name, "add-feature");
 
         // With archive
-        let all = discover_changes(&dir.path().join("openspec"), true).unwrap();
+        let all = discover_changes(&dir.path().join(".spec"), true).unwrap();
         assert_eq!(all.len(), 2);
     }
 
     #[test]
-    fn test_find_openspec_root() {
+    fn test_find_spec_root() {
         let dir = tempdir().unwrap();
         create_test_structure(dir.path());
 
-        let root = find_openspec_root(dir.path());
+        let root = find_spec_root(dir.path());
         assert!(root.is_some());
-        assert!(root.unwrap().ends_with("openspec"));
+        assert!(root.unwrap().ends_with(".spec"));
     }
 }

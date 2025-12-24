@@ -2,14 +2,14 @@
 
 /// AGENTS.md content.
 pub fn agents_md() -> String {
-    r#"# OpenSpec AI Agent Guidelines
+    r#"# Spec AI Agent Guidelines
 
-This document provides instructions for AI agents working with this project's OpenSpec specification system.
+This document provides instructions for AI agents working with this project's specification system.
 
 ## Directory Structure
 
 ```
-openspec/
+.spec/
 ├── specs/           # Specification documents
 │   └── <name>/
 │       └── spec.md
@@ -26,7 +26,7 @@ openspec/
 ## Working with Changes
 
 ### Creating a New Change (Proposal)
-1. Create a new directory in `openspec/changes/<change-id>/`
+1. Create a new directory in `.spec/changes/<change-id>/`
 2. Create `proposal.md` with Why and What Changes sections
 3. Create `tasks.md` with implementation checklist
 4. Create delta specs in `specs/<spec-name>/spec.md`
@@ -91,20 +91,20 @@ pub fn project_md() -> String {
 
 ## Specs
 
-This project uses OpenSpec for specification-driven development.
+This project uses spec-driven development.
 
 ### Available Specs
 
-- See `openspec/specs/` for all specification documents
+- See `.spec/specs/` for all specification documents
 
 ### Active Changes
 
-- See `openspec/changes/` for proposed changes
+- See `.spec/changes/` for proposed changes
 
 ## Getting Started
 
-1. Review existing specs in `openspec/specs/`
-2. Check active changes in `openspec/changes/`
+1. Review existing specs in `.spec/specs/`
+2. Check active changes in `.spec/changes/`
 3. Use `ctx spec list` to see all items
 4. Use `ctx spec validate --all` to check validity
 "#
@@ -113,9 +113,9 @@ This project uses OpenSpec for specification-driven development.
 
 /// Claude Code proposal command.
 pub fn claude_proposal_command() -> String {
-    r#"Scaffold a new OpenSpec change and validate strictly. (project)
+    r#"Scaffold a new spec change and validate strictly. (project)
 
-Create a new change proposal in `openspec/changes/<change-id>/` with:
+Create a new change proposal in `.spec/changes/<change-id>/` with:
 1. `proposal.md` - Why and What Changes sections
 2. `tasks.md` - Implementation checklist
 3. `specs/<spec-name>/spec.md` - Delta operations
@@ -130,13 +130,13 @@ $ARGUMENTS
 
 /// Claude Code apply command.
 pub fn claude_apply_command() -> String {
-    r#"Implement an approved OpenSpec change and keep tasks in sync. (project)
+    r#"Implement an approved spec change and keep tasks in sync. (project)
 
-<!-- OPENSPEC:START -->
+<!-- SPEC:START -->
 **Guardrails**
 - Favor straightforward, minimal implementations first and add complexity only when it is requested or clearly required.
 - Keep changes tightly scoped to the requested outcome.
-- Refer to `openspec/AGENTS.md` (located inside the `openspec/` directory—run `ls openspec` or `ctx spec update` if you don't see it) if you need additional OpenSpec conventions or clarifications.
+- Refer to `.spec/AGENTS.md` (located inside the `.spec/` directory—run `ls .spec` or `ctx spec update` if you don't see it) if you need additional spec conventions or clarifications.
 
 **Steps**
 Track these steps as TODOs and complete them one by one.
@@ -148,7 +148,7 @@ Track these steps as TODOs and complete them one by one.
 
 **Reference**
 - Use `ctx spec show <id> --json --deltas-only` if you need additional context from the proposal while implementing.
-<!-- OPENSPEC:END -->
+<!-- SPEC:END -->
 
 
 $ARGUMENTS
@@ -158,7 +158,7 @@ $ARGUMENTS
 
 /// Claude Code archive command.
 pub fn claude_archive_command() -> String {
-    r#"Archive a deployed OpenSpec change and update specs. (project)
+    r#"Archive a deployed spec change and update specs. (project)
 
 1. Verify all tasks in `tasks.md` are marked complete
 2. Validate the change: `ctx spec validate <change-id>`
@@ -173,39 +173,39 @@ $ARGUMENTS
 
 /// Copilot instructions section.
 pub fn copilot_instructions() -> String {
-    r#"<!-- OPENSPEC:START -->
-## OpenSpec Workflow
+    r#"<!-- SPEC:START -->
+## Spec Workflow
 
-This project uses OpenSpec for specification-driven development.
+This project uses spec-driven development.
 
 ### Commands
-- `/openspec:proposal <id>` - Create new change proposal
-- `/openspec:apply <id>` - Implement a change
-- `/openspec:archive <id>` - Archive completed change
+- `/spec:proposal <id>` - Create new change proposal
+- `/spec:apply <id>` - Implement a change
+- `/spec:archive <id>` - Archive completed change
 
 ### Structure
-- `openspec/specs/` - Specification documents
-- `openspec/changes/` - Active changes
-- `openspec/AGENTS.md` - Agent guidelines
+- `.spec/specs/` - Specification documents
+- `.spec/changes/` - Active changes
+- `.spec/AGENTS.md` - Agent guidelines
 
 ### Validation
 Run `ctx spec validate --all` to check all items.
-<!-- OPENSPEC:END -->"#
+<!-- SPEC:END -->"#
         .to_string()
 }
 
 /// Codex proposal prompt.
 pub fn codex_proposal_prompt() -> String {
     r#"---
-name: openspec:proposal
-description: Create a new OpenSpec change proposal
+name: spec:proposal
+description: Create a new spec change proposal
 arguments:
   - name: change-id
     description: The ID for the new change
     required: true
 ---
 
-Create a new change proposal in `openspec/changes/{{ change-id }}/` with:
+Create a new change proposal in `.spec/changes/{{ change-id }}/` with:
 
 1. **proposal.md** - Include Why and What Changes sections
 2. **tasks.md** - Create implementation checklist
@@ -220,15 +220,15 @@ Validate with `ctx spec validate {{ change-id }} --strict`.
 /// Codex apply prompt.
 pub fn codex_apply_prompt() -> String {
     r#"---
-name: openspec:apply
-description: Implement an OpenSpec change
+name: spec:apply
+description: Implement a spec change
 arguments:
   - name: change-id
     description: The ID of the change to implement
     required: true
 ---
 
-Implement the change at `openspec/changes/{{ change-id }}/`:
+Implement the change at `.spec/changes/{{ change-id }}/`:
 
 1. Read proposal.md, design.md (if present), and tasks.md
 2. Work through tasks sequentially
@@ -243,15 +243,15 @@ Reference: `ctx spec show {{ change-id }} --json --deltas-only`
 /// Codex archive prompt.
 pub fn codex_archive_prompt() -> String {
     r#"---
-name: openspec:archive
-description: Archive a completed OpenSpec change
+name: spec:archive
+description: Archive a completed spec change
 arguments:
   - name: change-id
     description: The ID of the change to archive
     required: true
 ---
 
-Archive the change at `openspec/changes/{{ change-id }}/`:
+Archive the change at `.spec/changes/{{ change-id }}/`:
 
 1. Verify all tasks are complete
 2. Run `ctx spec validate {{ change-id }}`

@@ -1,4 +1,4 @@
-//! ctx-spec CLI - OpenSpec plugin for spec-driven development workflows.
+//! ctx-spec CLI - Spec-driven development workflows.
 //!
 //! This binary can be invoked directly as `ctx-spec <command>` or via
 //! plugin delegation from the core `ctx` binary as `ctx spec <command>`.

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 /// Arguments for the spec subcommand.
 #[derive(Parser, Debug)]
 #[command(name = "spec")]
-#[command(about = "OpenSpec functionality for spec-driven development workflows")]
+#[command(about = "Spec-driven development workflows")]
 pub struct SpecArgs {
     /// Output as JSON instead of formatted text
     #[arg(long, global = true)]
@@ -26,7 +26,7 @@ pub struct SpecArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum SpecCommand {
-    /// Initialize OpenSpec directory structure
+    /// Initialize .spec/ directory structure
     Init {
         /// Path to initialize (defaults to current directory)
         #[arg(default_value = ".")]
@@ -39,7 +39,7 @@ pub enum SpecCommand {
 
     /// Update AI tool instruction files
     Update {
-        /// Path to openspec directory (defaults to current directory)
+        /// Path to spec directory (defaults to current directory)
         #[arg(default_value = ".")]
         path: PathBuf,
     },
@@ -54,7 +54,7 @@ pub enum SpecCommand {
         #[arg(long)]
         archive: bool,
 
-        /// Path to openspec directory (defaults to current directory)
+        /// Path to spec directory (defaults to current directory)
         #[arg(default_value = ".")]
         path: PathBuf,
     },
@@ -76,7 +76,7 @@ pub enum SpecCommand {
         #[arg(long)]
         requirements: bool,
 
-        /// Path to openspec directory (defaults to current directory)
+        /// Path to spec directory (defaults to current directory)
         #[arg(default_value = ".")]
         path: PathBuf,
     },
@@ -102,7 +102,7 @@ pub enum SpecCommand {
         #[arg(long)]
         strict: bool,
 
-        /// Path to openspec directory (defaults to current directory)
+        /// Path to spec directory (defaults to current directory)
         #[arg(default_value = ".")]
         path: PathBuf,
     },
@@ -120,7 +120,7 @@ pub enum SpecCommand {
         #[arg(long, short)]
         yes: bool,
 
-        /// Path to openspec directory (defaults to current directory)
+        /// Path to spec directory (defaults to current directory)
         #[arg(default_value = ".")]
         path: PathBuf,
     },

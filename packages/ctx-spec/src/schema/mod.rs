@@ -1,4 +1,4 @@
-//! Data models for OpenSpec specs and changes.
+//! Data models for specs and changes.
 
 mod change;
 mod delta;

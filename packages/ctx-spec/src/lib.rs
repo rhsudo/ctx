@@ -1,4 +1,4 @@
-//! OpenSpec implementation for spec-driven development workflows.
+//! Spec-driven development workflows.
 //!
 //! This module provides:
 //! - Parsing of markdown spec and change files

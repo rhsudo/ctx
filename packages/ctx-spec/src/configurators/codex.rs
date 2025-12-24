@@ -33,7 +33,9 @@ impl Configurator for CodexConfigurator {
 
     fn is_installed(&self, _project_root: &Path) -> bool {
         let prompts_dir = Self::prompts_dir();
-        prompts_dir.join("openspec-proposal.md").exists()
+        // Check for new or legacy files
+        prompts_dir.join("spec-proposal.md").exists()
+            || prompts_dir.join("openspec-proposal.md").exists()
     }
 
     fn install(&self, _project_root: &Path) -> Result<()> {
@@ -41,21 +43,26 @@ impl Configurator for CodexConfigurator {
 
         // Create proposal prompt
         write_file(
-            &prompts_dir.join("openspec-proposal.md"),
+            &prompts_dir.join("spec-proposal.md"),
             &templates::codex_proposal_prompt(),
         )?;
 
         // Create apply prompt
         write_file(
-            &prompts_dir.join("openspec-apply.md"),
+            &prompts_dir.join("spec-apply.md"),
             &templates::codex_apply_prompt(),
         )?;
 
         // Create archive prompt
         write_file(
-            &prompts_dir.join("openspec-archive.md"),
+            &prompts_dir.join("spec-archive.md"),
             &templates::codex_archive_prompt(),
         )?;
+
+        // Clean up legacy openspec- files
+        let _ = std::fs::remove_file(prompts_dir.join("openspec-proposal.md"));
+        let _ = std::fs::remove_file(prompts_dir.join("openspec-apply.md"));
+        let _ = std::fs::remove_file(prompts_dir.join("openspec-archive.md"));
 
         Ok(())
     }
@@ -63,7 +70,12 @@ impl Configurator for CodexConfigurator {
     fn uninstall(&self, _project_root: &Path) -> Result<()> {
         let prompts_dir = Self::prompts_dir();
 
-        // Remove OpenSpec prompts
+        // Remove spec prompts
+        let _ = std::fs::remove_file(prompts_dir.join("spec-proposal.md"));
+        let _ = std::fs::remove_file(prompts_dir.join("spec-apply.md"));
+        let _ = std::fs::remove_file(prompts_dir.join("spec-archive.md"));
+
+        // Also remove legacy openspec- files if present
         let _ = std::fs::remove_file(prompts_dir.join("openspec-proposal.md"));
         let _ = std::fs::remove_file(prompts_dir.join("openspec-apply.md"));
         let _ = std::fs::remove_file(prompts_dir.join("openspec-archive.md"));

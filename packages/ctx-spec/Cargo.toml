@@ -2,7 +2,7 @@
 name = "ctx-spec"
 version.workspace = true
 edition.workspace = true
-description = "OpenSpec plugin for spec-driven development workflows"
+description = "Spec-driven development workflows"
 license.workspace = true
 
 [[bin]]
