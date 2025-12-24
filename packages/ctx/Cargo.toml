@@ -13,7 +13,7 @@ path = "src/bin/ctx.rs"
 # Core library
 ctx-core = { path = "../ctx-core", features = ["observability"] }
 ctx-search = { path = "../ctx-search" }
-ctx-symbols = { path = "../ctx-symbols" }
+ctx-symbols = { path = "../ctx-symbols", optional = true }
 probe-code = { path = "../probe-code" }
 ctx-spec = { path = "../ctx-spec" }
 
@@ -88,7 +88,9 @@ rayon = { workspace = true }
 
 # probe_embedded is set dynamically by build.rs when probe binary is found
 [features]
+default = ["symbols"]
 probe_embedded = []
+symbols = ["dep:ctx-symbols"]
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -175,6 +175,7 @@ Options:
   -p, --pipeline <TYPE>   Pipeline to use: swiftide (streaming) or primitive (line-based)
                           Default: swiftide
       --capture-images    Capture PDF page images during indexing (requires pdf-images feature)
+      --with-symbols      Enable symbol extraction (function/class definitions, call graphs)
   -c, --config <FILE>     Path to configuration file
   -v, --verbose           Enable verbose output
 ```
@@ -182,6 +183,21 @@ Options:
 **Pipeline Options:**
 - `swiftide` (default): Uses Swiftide for streaming, memory-efficient indexing
 - `primitive`: Uses the line-based chunking implementation
+
+**Symbol Extraction:**
+
+Symbol extraction (function definitions, call graphs, type hierarchies) is disabled by default. Enable it with:
+
+```bash
+# Via command line flag
+ctx index /path/to/code --with-symbols
+
+# Or via config
+[symbols]
+enabled = true
+extract_calls = true
+extract_types = true
+```
 
 **PDF Support:**
 

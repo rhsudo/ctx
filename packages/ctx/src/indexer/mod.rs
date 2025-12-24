@@ -7,6 +7,7 @@ mod pipeline;
 pub mod probe_chunker;
 pub mod progress;
 mod swiftide_pipeline;
+#[cfg(feature = "symbols")]
 pub mod symbol_storage;
 pub mod test_detection;
 mod watcher;
@@ -22,6 +23,7 @@ pub use pipeline::IndexingPipeline;
 pub use probe_chunker::{ChunkInfo, ProbeChunker};
 pub use progress::{IndexingProgress, ProgressConfig};
 pub use swiftide_pipeline::SwiftidePipeline;
+#[cfg(feature = "symbols")]
 pub use symbol_storage::{SymbolCollector, SymbolStorageTransformer};
 pub use test_detection::{is_test_file, is_test_file_str};
 pub use watcher::{FileWatcher, WatchEvent};

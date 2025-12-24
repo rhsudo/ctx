@@ -337,9 +337,10 @@ fn test_symbols_config_defaults() {
 
     let config = SymbolsConfig::default();
 
-    assert!(config.enabled);
-    assert!(config.extract_calls);
-    assert!(config.extract_types);
+    // Symbols are disabled by default - users must explicitly enable
+    assert!(!config.enabled);
+    assert!(!config.extract_calls);
+    assert!(!config.extract_types);
     assert_eq!(config.collection_suffix, "symbols");
 }
 

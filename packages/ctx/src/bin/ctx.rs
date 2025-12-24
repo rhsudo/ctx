@@ -50,6 +50,7 @@ async fn main() -> Result<()> {
             capture_images,
             quiet,
             exclude_tests,
+            with_symbols,
         } => {
             // Check if embeddings are configured
             ensure_embeddings_configured(&mut config).await?;
@@ -61,6 +62,24 @@ async fn main() -> Result<()> {
 
             // Apply exclude_tests flag to indexing config
             config.indexing.exclude_tests = exclude_tests;
+
+            // Apply --with-symbols flag to enable symbol extraction
+            if with_symbols {
+                #[cfg(feature = "symbols")]
+                {
+                    config.symbols.enabled = true;
+                    config.symbols.extract_calls = true;
+                    config.symbols.extract_types = true;
+                    tracing::info!("Symbol extraction enabled via --with-symbols flag");
+                }
+                #[cfg(not(feature = "symbols"))]
+                {
+                    tracing::warn!(
+                        "--with-symbols flag used but ctx was compiled without the 'symbols' feature. \
+                        Rebuild with 'cargo build --features symbols' to enable symbol extraction."
+                    );
+                }
+            }
 
             let index_name = name.unwrap_or_else(|| {
                 path.file_name()
@@ -327,12 +346,31 @@ async fn main() -> Result<()> {
             pipeline,
             no_initial_sync,
             exclude_tests,
+            with_symbols,
         } => {
             // Check if embeddings are configured
             ensure_embeddings_configured(&mut config).await?;
 
             // Apply exclude_tests flag to indexing config
             config.indexing.exclude_tests = exclude_tests;
+
+            // Apply --with-symbols flag to enable symbol extraction
+            if with_symbols {
+                #[cfg(feature = "symbols")]
+                {
+                    config.symbols.enabled = true;
+                    config.symbols.extract_calls = true;
+                    config.symbols.extract_types = true;
+                    tracing::info!("Symbol extraction enabled via --with-symbols flag");
+                }
+                #[cfg(not(feature = "symbols"))]
+                {
+                    tracing::warn!(
+                        "--with-symbols flag used but ctx was compiled without the 'symbols' feature. \
+                        Rebuild with 'cargo build --features symbols' to enable symbol extraction."
+                    );
+                }
+            }
 
             let index_name = name.unwrap_or_else(|| {
                 path.file_name()

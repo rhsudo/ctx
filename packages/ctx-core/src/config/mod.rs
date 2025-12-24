@@ -1084,15 +1084,15 @@ pub enum SymbolBackend {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SymbolsConfig {
     /// Enable symbol extraction during indexing
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub enabled: bool,
 
     /// Extract function/method call relationships (Phase 2)
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub extract_calls: bool,
 
     /// Extract type hierarchy relationships (Phase 4)
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub extract_types: bool,
 
     /// Collection suffix for symbol indexes
@@ -1108,9 +1108,9 @@ pub struct SymbolsConfig {
 impl Default for SymbolsConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
-            extract_calls: true,
-            extract_types: true,
+            enabled: false,
+            extract_calls: false,
+            extract_types: false,
             collection_suffix: default_symbols_collection_suffix(),
             backend: SymbolBackend::default(),
         }

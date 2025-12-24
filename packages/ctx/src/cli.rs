@@ -63,6 +63,11 @@ pub enum Commands {
         /// Use --no-exclude-tests to include test files
         #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
         exclude_tests: bool,
+
+        /// Enable symbol extraction during indexing (requires ctx compiled with 'symbols' feature)
+        /// Extracts function/class definitions, call relationships, and type hierarchies
+        #[arg(long)]
+        with_symbols: bool,
     },
 
     /// Search the indexed codebase
@@ -189,6 +194,11 @@ pub enum Commands {
         /// Use --no-exclude-tests to include test files
         #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
         exclude_tests: bool,
+
+        /// Enable symbol extraction during indexing (requires ctx compiled with 'symbols' feature)
+        /// Extracts function/class definitions, call relationships, and type hierarchies
+        #[arg(long)]
+        with_symbols: bool,
     },
 
     /// Manage configuration settings

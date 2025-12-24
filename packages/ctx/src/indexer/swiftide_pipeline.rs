@@ -20,12 +20,14 @@ use swiftide::traits::{ChunkerTransformer, EmbeddingModel, Transformer, WithInde
 
 use ctx_core::config::{Config, EmbeddingProvider};
 use ctx_core::observability::{SpanKind, TracingContext};
+#[cfg(feature = "symbols")]
 use ctx_symbols::SymbolExtractor;
 
 use super::content_type::ContentTypeClassifier;
 use super::language_detection::detect_language;
 use super::pdf::{PdfExtractionConfig, PdfExtractor};
 use super::progress::{IndexingProgress, ProgressConfig};
+#[cfg(feature = "symbols")]
 use super::symbol_storage::{SymbolCollector, SymbolStorageTransformer};
 use super::{FileDiscovery, IndexingSummary};
 
@@ -131,12 +133,15 @@ impl SwiftidePipeline {
 
         let files_count = files.len();
 
-        // Create symbol collector if symbols are enabled
+        // Create symbol collector if symbols are enabled and the feature is compiled in
+        #[cfg(feature = "symbols")]
         let symbol_collector = if self.config.symbols.enabled {
             Some(SymbolCollector::new(self.config.clone(), index_name))
         } else {
             None
         };
+        #[cfg(not(feature = "symbols"))]
+        let symbol_collector: Option<()> = None;
 
         // Create pipeline based on embedding provider
         let result = match self.config.embedding.provider {
@@ -182,6 +187,7 @@ impl SwiftidePipeline {
         );
 
         // Persist collected symbols and build reverse call index
+        #[cfg(feature = "symbols")]
         let symbols_updated = if let Some(collector) = symbol_collector {
             // First persist all collected symbols
             let symbols_count = match collector.persist().await {
@@ -223,6 +229,8 @@ impl SwiftidePipeline {
         } else {
             0
         };
+        #[cfg(not(feature = "symbols"))]
+        let symbols_updated = 0u64;
 
         let final_errors = errors.lock().unwrap().clone();
 
@@ -313,7 +321,8 @@ impl SwiftidePipeline {
         qdrant: Qdrant,
         chunks_counter: Arc<AtomicU64>,
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
-        symbol_collector: Option<SymbolCollector>,
+        #[cfg(feature = "symbols")] symbol_collector: Option<SymbolCollector>,
+        #[cfg(not(feature = "symbols"))] _symbol_collector: Option<()>,
         index_name: &str,
         progress: IndexingProgress,
     ) -> Result<()> {
@@ -372,6 +381,11 @@ impl SwiftidePipeline {
         // Build chat client for metadata summary if enabled
         let chat_client = self.build_chat_client_for_summary()?;
 
+        #[cfg(feature = "symbols")]
+        let sc = symbol_collector;
+        #[cfg(not(feature = "symbols"))]
+        let sc: Option<()> = None;
+
         self.run_pipeline_with_embedder(
             root,
             qdrant,
@@ -379,7 +393,7 @@ impl SwiftidePipeline {
             openai,
             None,
             chat_client,
-            symbol_collector,
+            sc,
             index_name,
             progress,
         )
@@ -393,7 +407,8 @@ impl SwiftidePipeline {
         qdrant: Qdrant,
         chunks_counter: Arc<AtomicU64>,
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
-        symbol_collector: Option<SymbolCollector>,
+        #[cfg(feature = "symbols")] symbol_collector: Option<SymbolCollector>,
+        #[cfg(not(feature = "symbols"))] _symbol_collector: Option<()>,
         index_name: &str,
         progress: IndexingProgress,
     ) -> Result<()> {
@@ -416,6 +431,11 @@ impl SwiftidePipeline {
         // Build chat client for metadata summary if enabled
         let chat_client = self.build_chat_client_for_summary()?;
 
+        #[cfg(feature = "symbols")]
+        let sc = symbol_collector;
+        #[cfg(not(feature = "symbols"))]
+        let sc: Option<()> = None;
+
         self.run_pipeline_with_embedder(
             root,
             qdrant,
@@ -423,7 +443,7 @@ impl SwiftidePipeline {
             fastembed,
             sparse_fastembed,
             chat_client,
-            symbol_collector,
+            sc,
             index_name,
             progress,
         )
@@ -440,13 +460,17 @@ impl SwiftidePipeline {
         embedder: E,
         sparse_embedder: Option<FastEmbed>,
         chat_client: Option<OpenAI>,
-        symbol_collector: Option<SymbolCollector>,
+        #[cfg(feature = "symbols")] symbol_collector: Option<SymbolCollector>,
+        #[cfg(not(feature = "symbols"))] _symbol_collector: Option<()>,
         index_name: &str,
         progress: IndexingProgress,
     ) -> Result<()> {
         let advanced = &self.config.indexing.advanced;
         let chunk_size = self.config.indexing.chunk_size;
+        #[cfg(feature = "symbols")]
         let symbols_enabled = self.config.symbols.enabled;
+        #[cfg(not(feature = "symbols"))]
+        let symbols_enabled = false;
 
         // Build a list of enabled features for cleaner logging
         let mut features = Vec::new();
@@ -557,6 +581,7 @@ impl SwiftidePipeline {
         };
 
         // Add symbol extraction if enabled (Phase 1 code intelligence)
+        #[cfg(feature = "symbols")]
         let pipeline = if symbols_enabled {
             pipeline.then(SymbolExtractor::new())
         } else {
@@ -564,6 +589,7 @@ impl SwiftidePipeline {
         };
 
         // Collect extracted symbols for later persistence to the symbol collection
+        #[cfg(feature = "symbols")]
         let pipeline = if let Some(ref collector) = symbol_collector {
             pipeline.then(SymbolStorageTransformer::new(collector.clone()))
         } else {
