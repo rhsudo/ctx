@@ -56,6 +56,9 @@ notify = { workspace = true }
 notify-debouncer-mini = { workspace = true }
 ctrlc = { workspace = true }
 
+# Hashing for file content change detection
+sha2 = { workspace = true }
+
 # File walking
 walkdir = { workspace = true }
 

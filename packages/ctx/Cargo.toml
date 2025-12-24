@@ -80,6 +80,12 @@ dialoguer = { workspace = true }
 urlencoding = { workspace = true }
 quick-xml = { workspace = true }
 
+# CPU detection for parallelization
+num_cpus = { workspace = true }
+
+# Parallel processing
+rayon = { workspace = true }
+
 # probe_embedded is set dynamically by build.rs when probe binary is found
 [features]
 probe_embedded = []

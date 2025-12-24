@@ -206,13 +206,14 @@ impl IndexingPipeline {
         Ok(())
     }
 
-    async fn process_file(
+    /// Result of processing a file, including chunk IDs for tracking
+    async fn process_file_with_ids(
         &self,
         path: &Path,
         openai: &Client<OpenAIConfig>,
         qdrant: &Qdrant,
         collection_name: &str,
-    ) -> Result<u64> {
+    ) -> Result<(u64, Vec<String>)> {
         // Read file content
         let content = tokio::fs::read_to_string(path).await?;
         let lines: Vec<&str> = content.lines().collect();
@@ -239,11 +240,12 @@ impl IndexingPipeline {
         let chunks = self.chunk_content(&content, &lines);
 
         if chunks.is_empty() {
-            return Ok(0);
+            return Ok((0, vec![]));
         }
 
         // Generate embeddings in batches
         let mut points = Vec::new();
+        let mut chunk_ids = Vec::new();
         let chunk_texts: Vec<String> = chunks.iter().map(|(text, _, _)| text.clone()).collect();
 
         // Generate embeddings for all chunks at once (more efficient)
@@ -262,9 +264,13 @@ impl IndexingPipeline {
                 scope_kind: None,
             };
 
+            // Generate UUID for this chunk
+            let chunk_id = uuid::Uuid::new_v4().to_string();
+            chunk_ids.push(chunk_id.clone());
+
             // Create point
             let point = PointStruct::new(
-                uuid::Uuid::new_v4().to_string(),
+                chunk_id,
                 embedding,
                 serde_json::to_value(&metadata)?
                     .as_object()
@@ -281,7 +287,20 @@ impl IndexingPipeline {
                 .await?;
         }
 
-        Ok(points.len() as u64)
+        Ok((points.len() as u64, chunk_ids))
+    }
+
+    async fn process_file(
+        &self,
+        path: &Path,
+        openai: &Client<OpenAIConfig>,
+        qdrant: &Qdrant,
+        collection_name: &str,
+    ) -> Result<u64> {
+        let (count, _) = self
+            .process_file_with_ids(path, openai, qdrant, collection_name)
+            .await?;
+        Ok(count)
     }
 
     /// Delete all chunks for a specific file from the index
@@ -313,8 +332,62 @@ impl IndexingPipeline {
         Ok(1) // We don't get the count of deleted points back, return 1 to indicate success
     }
 
+    /// Delete specific chunks by their IDs (more efficient than filter-based deletion)
+    pub async fn delete_chunks_by_ids(
+        &self,
+        chunk_ids: &[String],
+        index_name: &str,
+    ) -> Result<u64> {
+        if chunk_ids.is_empty() {
+            return Ok(0);
+        }
+
+        let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
+        let qdrant_client = Qdrant::from_url(&self.config.qdrant.url).build()?;
+
+        // Check if collection exists
+        let collections = qdrant_client.list_collections().await?;
+        let exists = collections
+            .collections
+            .iter()
+            .any(|c| c.name == collection_name);
+
+        if !exists {
+            return Ok(0);
+        }
+
+        tracing::debug!("Deleting {} chunks by ID", chunk_ids.len());
+
+        // Convert string IDs to PointIds
+        use qdrant_client::qdrant::PointId;
+        let point_ids: Vec<PointId> = chunk_ids
+            .iter()
+            .map(|id| PointId::from(id.clone()))
+            .collect();
+
+        qdrant_client
+            .delete_points(DeletePointsBuilder::new(&collection_name).points(point_ids))
+            .await?;
+
+        Ok(chunk_ids.len() as u64)
+    }
+
     /// Re-index a single file (delete old chunks then insert new)
     pub async fn index_single_file(&self, file_path: &Path, index_name: &str) -> Result<u64> {
+        let (count, _) = self
+            .index_single_file_with_ids(file_path, index_name, None)
+            .await?;
+        Ok(count)
+    }
+
+    /// Re-index a single file and return chunk IDs for tracking
+    /// If old_chunk_ids is provided, delete those specific chunks first (more efficient)
+    pub async fn index_single_file_with_ids(
+        &self,
+        file_path: &Path,
+        index_name: &str,
+        old_chunk_ids: Option<&[String]>,
+    ) -> Result<(u64, Vec<String>)> {
         let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
         let qdrant_client = Qdrant::from_url(&self.config.qdrant.url).build()?;
 
@@ -322,15 +395,21 @@ impl IndexingPipeline {
         self.ensure_collection(&qdrant_client, &collection_name, false)
             .await?;
 
-        // Delete existing chunks for this file
-        self.delete_file_chunks(file_path, index_name).await?;
+        // Delete existing chunks - use IDs if available, otherwise fall back to file path filter
+        if let Some(ids) = old_chunk_ids {
+            if !ids.is_empty() {
+                self.delete_chunks_by_ids(ids, index_name).await?;
+            }
+        } else {
+            self.delete_file_chunks(file_path, index_name).await?;
+        }
 
         // Create OpenAI client
         let openai_client = self.create_openai_client();
 
-        // Process the file
-        let chunks_created = self
-            .process_file(file_path, &openai_client, &qdrant_client, &collection_name)
+        // Process the file and get chunk IDs
+        let (chunks_created, chunk_ids) = self
+            .process_file_with_ids(file_path, &openai_client, &qdrant_client, &collection_name)
             .await?;
 
         tracing::info!(
@@ -339,13 +418,24 @@ impl IndexingPipeline {
             chunks_created
         );
 
-        Ok(chunks_created)
+        Ok((chunks_created, chunk_ids))
     }
 
     /// Remove a file from the index (for deletion events)
     pub async fn remove_file_from_index(&self, file_path: &Path, index_name: &str) -> Result<()> {
         self.delete_file_chunks(file_path, index_name).await?;
         tracing::info!("Removed {} from index", file_path.display());
+        Ok(())
+    }
+
+    /// Remove a file from the index using stored chunk IDs (more efficient)
+    pub async fn remove_file_by_chunk_ids(
+        &self,
+        chunk_ids: &[String],
+        index_name: &str,
+    ) -> Result<()> {
+        self.delete_chunks_by_ids(chunk_ids, index_name).await?;
+        tracing::info!("Removed {} chunks from index", chunk_ids.len());
         Ok(())
     }
 

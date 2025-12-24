@@ -1,5 +1,6 @@
 pub mod content_type;
 mod discovery;
+pub mod index_state;
 pub mod language_detection;
 pub mod pdf;
 mod pipeline;
@@ -12,6 +13,10 @@ mod watcher;
 
 pub use content_type::{ContentType, ContentTypeClassifier};
 pub use discovery::FileDiscovery;
+pub use index_state::{
+    compute_file_hash, compute_file_hashes_parallel, FileState, IndexState, IndexStateStorage,
+    JsonFileStorage,
+};
 pub use pdf::{PdfExtractionConfig, PdfExtractor, PdfPageChunk};
 pub use pipeline::IndexingPipeline;
 pub use probe_chunker::{ChunkInfo, ProbeChunker};

@@ -175,6 +175,10 @@ pub enum Commands {
         /// Pipeline implementation to use (swiftide: streaming, primitive: line-based)
         #[arg(short = 'P', long, value_enum, default_value = "swiftide")]
         pipeline: PipelineType,
+
+        /// Skip initial sync scan (start watching immediately without checking for missed changes)
+        #[arg(long)]
+        no_initial_sync: bool,
     },
 
     /// Manage configuration settings

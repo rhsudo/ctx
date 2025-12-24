@@ -3,7 +3,10 @@ use clap::Parser;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 use ctx::cli::{Cli, Commands, ConfigAction, PipelineType};
-use ctx::indexer::{FileWatcher, IndexingPipeline, SwiftidePipeline, WatchEvent};
+use ctx::indexer::{
+    compute_file_hash, compute_file_hashes_parallel, FileDiscovery, FileWatcher, IndexState,
+    IndexingPipeline, IndexStateStorage, JsonFileStorage, SwiftidePipeline, WatchEvent,
+};
 use ctx::mcp::McpServer;
 use ctx::search::{
     format_results, group_results_by_file, HybridSearch, QueryContext, SearchEngine, SearchFilter,
@@ -318,6 +321,7 @@ async fn main() -> Result<()> {
             force,
             debounce,
             pipeline,
+            no_initial_sync,
         } => {
             // Check if embeddings are configured
             ensure_embeddings_configured(&mut config).await?;
@@ -341,6 +345,23 @@ async fn main() -> Result<()> {
                 root.display(),
                 index_name,
                 pipeline_name
+            );
+
+            // Load or create index state for delta detection
+            let collection_name = format!("{}_{}", config.qdrant.collection_prefix, &index_name);
+            let state_storage = JsonFileStorage::for_project(&root, &collection_name);
+            let mut index_state = if force {
+                // Force flag: start fresh
+                IndexState::new(&collection_name)
+            } else {
+                state_storage.load().unwrap_or_else(|e| {
+                    tracing::warn!("Failed to load index state: {}, starting fresh", e);
+                    IndexState::new(&collection_name)
+                })
+            };
+            tracing::info!(
+                "Loaded index state with {} tracked files",
+                index_state.file_count()
             );
 
             // Perform initial indexing and set up pipeline for watch events
@@ -380,6 +401,126 @@ async fn main() -> Result<()> {
             })
             .expect("Error setting Ctrl-C handler");
 
+            // Statistics for watch session
+            let mut files_indexed = 0u64;
+            let mut files_skipped = 0u64;
+            let mut files_deleted = 0u64;
+            let mut state_dirty = false;
+
+            // Initial sync: scan for files that changed while watcher was not running
+            if !no_initial_sync && !force {
+                println!("\n🔍 Scanning for changes since last run...");
+                let discovery = FileDiscovery::new(config.indexing.clone());
+                match discovery.discover(&root) {
+                    Ok(current_files) => {
+                        let mut sync_needed = Vec::new();
+                        let mut removed_files = Vec::new();
+
+                        // Compute hashes in parallel for better performance on large codebases
+                        let hash_results = compute_file_hashes_parallel(&current_files);
+
+                        // Check current files against stored state
+                        for (file, hash_result) in hash_results {
+                            let rel_path = file
+                                .strip_prefix(&root)
+                                .unwrap_or(&file)
+                                .to_string_lossy()
+                                .to_string();
+
+                            match hash_result {
+                                Ok(hash) => {
+                                    if index_state.needs_indexing(&rel_path, &hash) {
+                                        sync_needed.push((file.clone(), rel_path, hash));
+                                    }
+                                }
+                                Err(e) => {
+                                    tracing::warn!("Failed to hash {}: {}", rel_path, e);
+                                }
+                            }
+                        }
+
+                        // Check for deleted files (in state but not on disk)
+                        let current_rel_paths: std::collections::HashSet<String> = current_files
+                            .iter()
+                            .filter_map(|f| {
+                                f.strip_prefix(&root)
+                                    .ok()
+                                    .map(|p| p.to_string_lossy().to_string())
+                            })
+                            .collect();
+
+                        for indexed_path in index_state.indexed_files() {
+                            if !current_rel_paths.contains(indexed_path) {
+                                removed_files.push(indexed_path.to_string());
+                            }
+                        }
+
+                        // Process files that need syncing
+                        if !sync_needed.is_empty() || !removed_files.is_empty() {
+                            println!(
+                                "   Found {} changed, {} removed files",
+                                sync_needed.len(),
+                                removed_files.len()
+                            );
+
+                            // Index changed files
+                            for (file_path, rel_path, hash) in sync_needed {
+                                println!("📝 Syncing: {}", rel_path);
+                                let old_chunk_ids = index_state.get_chunk_ids(&rel_path);
+
+                                match primitive_pipeline
+                                    .index_single_file_with_ids(&file_path, &index_name, old_chunk_ids)
+                                    .await
+                                {
+                                    Ok((chunks, chunk_ids)) => {
+                                        println!("   ✓ {} chunks", chunks);
+                                        index_state.update_file(&rel_path, hash, chunk_ids);
+                                        files_indexed += 1;
+                                        state_dirty = true;
+                                    }
+                                    Err(e) => {
+                                        println!("   ✗ Error: {}", e);
+                                    }
+                                }
+                            }
+
+                            // Remove deleted files
+                            for rel_path in removed_files {
+                                println!("🗑 Removing: {}", rel_path);
+                                if let Some(chunk_ids) = index_state.get_chunk_ids(&rel_path) {
+                                    if !chunk_ids.is_empty() {
+                                        if let Err(e) = primitive_pipeline
+                                            .remove_file_by_chunk_ids(chunk_ids, &index_name)
+                                            .await
+                                        {
+                                            println!("   ✗ Error: {}", e);
+                                            continue;
+                                        }
+                                    }
+                                }
+                                index_state.remove_file(&rel_path);
+                                files_deleted += 1;
+                                state_dirty = true;
+                            }
+
+                            // Save state after sync
+                            if let Err(e) = state_storage.save(&index_state) {
+                                tracing::warn!("Failed to save index state after sync: {}", e);
+                            } else {
+                                state_dirty = false;
+                            }
+
+                            println!("   ✓ Initial sync complete");
+                        } else {
+                            println!("   ✓ No changes detected");
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("Failed to discover files for initial sync: {}", e);
+                    }
+                }
+            }
+
             // Start file watcher
             let watcher = FileWatcher::new(config.indexing.clone(), root.clone(), debounce);
             let (_debouncer, rx) = watcher.watch()?;
@@ -392,22 +533,110 @@ async fn main() -> Result<()> {
                 match rx.recv_timeout(std::time::Duration::from_millis(100)) {
                     Ok(event) => {
                         match event {
-                            WatchEvent::Modified(path) => {
-                                // Get path relative to root
-                                let rel_path = path.strip_prefix(&root).unwrap_or(&path);
-                                println!("📝 Re-indexing: {}", rel_path.display());
+                            WatchEvent::Modified(file_path) => {
+                                // Get path relative to root for state tracking
+                                let rel_path = file_path
+                                    .strip_prefix(&root)
+                                    .unwrap_or(&file_path)
+                                    .to_string_lossy()
+                                    .to_string();
 
-                                // Re-index by running the full pipeline on just this file
-                                // Note: This is a workaround since we don't have single-file indexing
-                                println!("   ⚠ Full re-index needed for file updates");
+                                // Compute hash to check if content actually changed
+                                match compute_file_hash(&file_path) {
+                                    Ok(hash) => {
+                                        if !index_state.needs_indexing(&rel_path, &hash) {
+                                            // Hash unchanged - file was touched but not modified
+                                            tracing::debug!(
+                                                "Skipping {} (hash unchanged)",
+                                                rel_path
+                                            );
+                                            files_skipped += 1;
+                                            continue;
+                                        }
+
+                                        // Content changed - re-index
+                                        println!("📝 Re-indexing: {}", rel_path);
+
+                                        // Get old chunk IDs for efficient deletion
+                                        let old_chunk_ids = index_state.get_chunk_ids(&rel_path);
+
+                                        match primitive_pipeline
+                                            .index_single_file_with_ids(
+                                                &file_path,
+                                                &index_name,
+                                                old_chunk_ids,
+                                            )
+                                            .await
+                                        {
+                                            Ok((chunks, chunk_ids)) => {
+                                                println!("   ✓ {} chunks created", chunks);
+                                                // Update state with new chunk IDs
+                                                index_state.update_file(&rel_path, hash, chunk_ids);
+                                                files_indexed += 1;
+                                                state_dirty = true;
+                                            }
+                                            Err(e) => {
+                                                println!("   ✗ Error: {}", e);
+                                            }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!(
+                                            "Failed to hash {}: {}",
+                                            rel_path,
+                                            e
+                                        );
+                                    }
+                                }
                             }
-                            WatchEvent::Deleted(path) => {
-                                // For now, just notify - deletion support requires tracking chunks by file
-                                let rel_path = path.strip_prefix(&root).unwrap_or(&path);
-                                println!(
-                                    "🗑 Detected deletion: {} (re-index to sync)",
-                                    rel_path.display()
-                                );
+                            WatchEvent::Deleted(file_path) => {
+                                let rel_path = file_path
+                                    .strip_prefix(&root)
+                                    .unwrap_or(&file_path)
+                                    .to_string_lossy()
+                                    .to_string();
+
+                                println!("🗑 Removing from index: {}", rel_path);
+
+                                // Use stored chunk IDs for efficient deletion if available
+                                let result = if let Some(chunk_ids) =
+                                    index_state.get_chunk_ids(&rel_path)
+                                {
+                                    if !chunk_ids.is_empty() {
+                                        primitive_pipeline
+                                            .remove_file_by_chunk_ids(chunk_ids, &index_name)
+                                            .await
+                                    } else {
+                                        primitive_pipeline
+                                            .remove_file_from_index(&file_path, &index_name)
+                                            .await
+                                    }
+                                } else {
+                                    primitive_pipeline
+                                        .remove_file_from_index(&file_path, &index_name)
+                                        .await
+                                };
+
+                                match result {
+                                    Ok(()) => {
+                                        println!("   ✓ Removed");
+                                        index_state.remove_file(&rel_path);
+                                        files_deleted += 1;
+                                        state_dirty = true;
+                                    }
+                                    Err(e) => {
+                                        println!("   ✗ Error: {}", e);
+                                    }
+                                }
+                            }
+                        }
+
+                        // Save state periodically (every 10 changes)
+                        if state_dirty && (files_indexed + files_deleted).is_multiple_of(10) {
+                            if let Err(e) = state_storage.save(&index_state) {
+                                tracing::warn!("Failed to save index state: {}", e);
+                            } else {
+                                state_dirty = false;
                             }
                         }
                     }
@@ -422,7 +651,20 @@ async fn main() -> Result<()> {
                 }
             }
 
-            println!("Watcher stopped.");
+            // Save final state on shutdown
+            if state_dirty {
+                if let Err(e) = state_storage.save(&index_state) {
+                    tracing::warn!("Failed to save index state on shutdown: {}", e);
+                } else {
+                    tracing::info!("Index state saved");
+                }
+            }
+
+            println!("\nWatcher stopped.");
+            println!(
+                "  Files indexed: {}, skipped: {}, deleted: {}",
+                files_indexed, files_skipped, files_deleted
+            );
         }
 
         Commands::Config { action } => {

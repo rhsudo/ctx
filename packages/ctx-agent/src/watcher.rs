@@ -1,17 +1,40 @@
 //! File watcher for @ai comments
 //!
 //! Monitors directories for file changes and automatically processes
-//! files containing @ai comments.
+//! files containing @ai comments. Uses hash-based caching to avoid
+//! re-parsing unchanged files.
 
 use anyhow::Result;
 use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebouncedEvent, Debouncer};
-use std::collections::HashSet;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::comments::CommentParser;
+
+/// Cache entry for file hash and @ai comment presence
+#[derive(Clone)]
+struct CacheEntry {
+    hash: String,
+    /// Whether this file has @ai comments (stored for future cache retrieval)
+    #[allow(dead_code)]
+    has_ai_comments: bool,
+}
+
+/// Shared cache for file hashes and @ai comment detection
+type FileCache = Arc<Mutex<HashMap<PathBuf, CacheEntry>>>;
+
+/// Compute SHA256 hash of content
+fn compute_hash(content: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(content.as_bytes());
+    let hash = hasher.finalize();
+    format!("{:x}", hash)
+}
 
 /// Events from the agent watcher
 #[derive(Debug)]
@@ -27,6 +50,8 @@ pub struct AgentWatcher {
     root: PathBuf,
     debounce_ms: u64,
     ignore_patterns: Vec<String>,
+    /// Cache of file hashes to avoid re-parsing unchanged files
+    file_cache: FileCache,
 }
 
 impl AgentWatcher {
@@ -36,7 +61,18 @@ impl AgentWatcher {
             root,
             debounce_ms,
             ignore_patterns: default_ignore_patterns(),
+            file_cache: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Get number of cached files (for debugging/testing)
+    pub fn cache_size(&self) -> usize {
+        self.file_cache.lock().unwrap().len()
+    }
+
+    /// Clear the file cache
+    pub fn clear_cache(&self) {
+        self.file_cache.lock().unwrap().clear();
     }
 
     /// Start watching and return a receiver for events
@@ -52,6 +88,7 @@ impl AgentWatcher {
         let _root = self.root.clone();
         let ignore_patterns = self.ignore_patterns.clone();
         let comment_parser = CommentParser::new();
+        let file_cache = Arc::clone(&self.file_cache);
 
         // Spawn a thread to process debounced events
         std::thread::spawn(move || {
@@ -81,15 +118,50 @@ impl AgentWatcher {
 
                     // Check if file still exists
                     if !path.exists() {
+                        // Remove from cache on deletion
+                        if let Ok(mut cache) = file_cache.lock() {
+                            cache.remove(&path);
+                        }
                         let _ = tx.send(AgentWatchEvent::FileDeleted(path));
                         continue;
                     }
 
-                    // Check if file contains @ai comments
-                    if let Ok(content) = std::fs::read_to_string(&path) {
-                        if comment_parser.has_ai_comments(&content) {
-                            let _ = tx.send(AgentWatchEvent::FileWithAiComments(path));
+                    // Read file content
+                    let content = match std::fs::read_to_string(&path) {
+                        Ok(c) => c,
+                        Err(_) => continue,
+                    };
+
+                    // Compute hash to check if content actually changed
+                    let hash = compute_hash(&content);
+
+                    // Check cache to see if we need to re-parse
+                    let should_notify = {
+                        let mut cache = file_cache.lock().unwrap();
+                        match cache.get(&path) {
+                            Some(entry) if entry.hash == hash => {
+                                // Hash unchanged - use cached result
+                                // Only notify if we previously found @ai comments
+                                // (file was touched but not modified)
+                                false // Skip notification - content unchanged
+                            }
+                            _ => {
+                                // New file or content changed - parse for @ai comments
+                                let has_ai = comment_parser.has_ai_comments(&content);
+                                cache.insert(
+                                    path.clone(),
+                                    CacheEntry {
+                                        hash,
+                                        has_ai_comments: has_ai,
+                                    },
+                                );
+                                has_ai
+                            }
                         }
+                    };
+
+                    if should_notify {
+                        let _ = tx.send(AgentWatchEvent::FileWithAiComments(path));
                     }
                 }
             }
