@@ -18,7 +18,8 @@
 //! let summary = pipeline.index(
 //!     std::path::Path::new("./my-project"),
 //!     "my-project",
-//!     false,
+//!     false, // force
+//!     false, // quiet
 //! ).await?;
 //!
 //! println!("Indexed {} files", summary.files_processed);

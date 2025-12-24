@@ -4,7 +4,6 @@ use async_openai::{
     types::{CreateEmbeddingRequestArgs, EmbeddingInput},
     Client,
 };
-use indicatif::{ProgressBar, ProgressStyle};
 use qdrant_client::qdrant::{
     Condition, CreateCollectionBuilder, DeletePointsBuilder, Distance, Filter, PointStruct,
     UpsertPointsBuilder, VectorParamsBuilder,
@@ -16,6 +15,7 @@ use std::time::Instant;
 use ctx_core::config::Config;
 use ctx_core::observability::{SpanKind, TracingContext};
 
+use super::progress::{IndexingProgress, ProgressConfig};
 use super::{ChunkMetadata, FileDiscovery, IndexingSummary};
 
 /// Handles the indexing pipeline
@@ -46,11 +46,18 @@ impl IndexingPipeline {
     }
 
     /// Index a directory and store vectors in Qdrant
+    ///
+    /// # Arguments
+    /// * `root` - Directory to index
+    /// * `index_name` - Name of the index
+    /// * `force` - Whether to recreate the collection
+    /// * `quiet` - Suppress progress output
     pub async fn index(
         &self,
         root: &Path,
         index_name: &str,
         force: bool,
+        quiet: bool,
     ) -> Result<IndexingSummary> {
         let start = Instant::now();
 
@@ -92,13 +99,15 @@ impl IndexingPipeline {
 
         root_span.set_attribute("files_count", files.len() as i64);
 
-        // Set up progress bar
-        let progress = ProgressBar::new(files.len() as u64);
-        progress.set_style(
-            ProgressStyle::default_bar()
-                .template("{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} files ({eta})")?
-                .progress_chars("#>-"),
+        // Set up progress tracking with chunk-level granularity
+        let progress = IndexingProgress::new(
+            files.len() as u64,
+            ProgressConfig {
+                quiet,
+                update_interval: 10,
+            },
         );
+        progress.set_phase("Discovering files...");
 
         // Set up Qdrant client
         let collection_name = format!("{}_{}", self.config.qdrant.collection_prefix, index_name);
@@ -121,24 +130,30 @@ impl IndexingPipeline {
             self.config.embedding.vector_size
         );
 
-        // Process files
+        // Process files with chunk-level progress tracking
         let mut errors = Vec::new();
         let mut chunks_created = 0u64;
+
+        progress.set_phase("Processing files...");
 
         for file in &files {
             match self
                 .process_file(file, &openai_client, &qdrant_client, &collection_name)
                 .await
             {
-                Ok(count) => chunks_created += count,
+                Ok(count) => {
+                    chunks_created += count;
+                    // Update chunk progress for this file's chunks
+                    progress.inc_chunks(count);
+                }
                 Err(e) => {
                     errors.push(format!("{}: {}", file.display(), e));
                 }
             }
-            progress.inc(1);
+            progress.inc_file();
         }
 
-        progress.finish_with_message("Indexing complete");
+        progress.finish("Indexing complete");
 
         // Record final metrics and close span
         root_span.set_attribute("chunks_created", chunks_created as i64);

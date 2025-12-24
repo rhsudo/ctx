@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_openai::config::OpenAIConfig;
-use indicatif::{ProgressBar, ProgressStyle};
 use swiftide::indexing;
 use swiftide::indexing::loaders::FileLoader;
 use swiftide::indexing::transformers::{ChunkMarkdown, ChunkText, Embed, SparseEmbed};
@@ -26,6 +25,7 @@ use ctx_symbols::SymbolExtractor;
 use super::content_type::ContentTypeClassifier;
 use super::language_detection::detect_language;
 use super::pdf::{PdfExtractionConfig, PdfExtractor};
+use super::progress::{IndexingProgress, ProgressConfig};
 use super::symbol_storage::{SymbolCollector, SymbolStorageTransformer};
 use super::{FileDiscovery, IndexingSummary};
 
@@ -40,11 +40,18 @@ impl SwiftidePipeline {
     }
 
     /// Index a directory using Swiftide's streaming pipeline
+    ///
+    /// # Arguments
+    /// * `root` - Directory to index
+    /// * `index_name` - Name of the index
+    /// * `force` - Whether to recreate the collection
+    /// * `quiet` - Suppress progress output
     pub async fn index(
         &self,
         root: &Path,
         index_name: &str,
         force: bool,
+        quiet: bool,
     ) -> Result<IndexingSummary> {
         let start = Instant::now();
 
@@ -105,6 +112,16 @@ impl SwiftidePipeline {
         // Build Qdrant storage with optional sparse vector support
         let qdrant = self.build_qdrant_storage(&collection_name)?;
 
+        // Set up progress tracking with chunk-level granularity
+        let progress = IndexingProgress::new(
+            files.len() as u64,
+            ProgressConfig {
+                quiet,
+                update_interval: 25, // Update every 25 chunks for Swiftide
+            },
+        );
+        progress.set_phase("Initializing pipeline...");
+
         // Track progress
         let chunks_created = Arc::new(AtomicU64::new(0));
         let chunks_counter = chunks_created.clone();
@@ -131,6 +148,7 @@ impl SwiftidePipeline {
                     errors_clone,
                     symbol_collector.clone(),
                     index_name,
+                    progress.clone(),
                 )
                 .await
             }
@@ -142,6 +160,7 @@ impl SwiftidePipeline {
                     errors_clone,
                     symbol_collector.clone(),
                     index_name,
+                    progress.clone(),
                 )
                 .await
             }
@@ -150,6 +169,9 @@ impl SwiftidePipeline {
         if let Err(e) = result {
             let mut errs = errors.lock().unwrap();
             errs.push(format!("Pipeline error: {}", e));
+            progress.finish_with_error(&format!("Pipeline error: {}", e));
+        } else {
+            progress.finish("Pipeline complete");
         }
 
         let chunks_count = chunks_created.load(Ordering::Relaxed);
@@ -241,6 +263,7 @@ impl SwiftidePipeline {
         builder.build()
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_openai_pipeline(
         &self,
         root: &Path,
@@ -249,6 +272,7 @@ impl SwiftidePipeline {
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
         symbol_collector: Option<SymbolCollector>,
         index_name: &str,
+        progress: IndexingProgress,
     ) -> Result<()> {
         // Validate configuration: sparse embeddings are not supported with OpenAI provider
         if self.config.indexing.advanced.sparse_embeddings {
@@ -310,10 +334,12 @@ impl SwiftidePipeline {
             None,
             symbol_collector,
             index_name,
+            progress,
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_fastembed_pipeline(
         &self,
         root: &Path,
@@ -322,6 +348,7 @@ impl SwiftidePipeline {
         _errors: Arc<std::sync::Mutex<Vec<String>>>,
         symbol_collector: Option<SymbolCollector>,
         index_name: &str,
+        progress: IndexingProgress,
     ) -> Result<()> {
         tracing::info!(
             "🔢 Using FastEmbed for local embeddings (batch size: {})",
@@ -347,6 +374,7 @@ impl SwiftidePipeline {
             sparse_fastembed,
             symbol_collector,
             index_name,
+            progress,
         )
         .await
     }
@@ -362,6 +390,7 @@ impl SwiftidePipeline {
         sparse_embedder: Option<FastEmbed>,
         symbol_collector: Option<SymbolCollector>,
         index_name: &str,
+        progress: IndexingProgress,
     ) -> Result<()> {
         let advanced = &self.config.indexing.advanced;
         let chunk_size = self.config.indexing.chunk_size;
@@ -407,16 +436,6 @@ impl SwiftidePipeline {
             // when they become available, or implement custom LLM-based transformers
         }
 
-        // Set up progress bar for visual feedback during indexing
-        let progress = ProgressBar::new_spinner();
-        progress.set_style(
-            ProgressStyle::default_spinner()
-                .template("{spinner:.green} [{elapsed_precise}] {msg}")
-                .expect("Invalid progress bar template"),
-        );
-        progress.enable_steady_tick(std::time::Duration::from_millis(100));
-        progress.set_message("Starting pipeline...");
-
         // Start with file loader
         let pipeline = indexing::Pipeline::from_loader(FileLoader::new(root));
 
@@ -428,7 +447,7 @@ impl SwiftidePipeline {
             pipeline
         };
 
-        progress.set_message("Chunking code...");
+        progress.set_phase("Chunking → code...");
 
         // Build PDF extraction config if PDF indexing is enabled
         let pdf_config = if self.config.pdf.enabled {
@@ -469,16 +488,9 @@ impl SwiftidePipeline {
 
         // Track chunks and update progress during execution
         let progress_clone = progress.clone();
-        let last_update = Arc::new(AtomicU64::new(0));
-        let last_update_clone = last_update.clone();
         let pipeline = pipeline.then(move |node| {
-            let count = chunks_counter.fetch_add(1, Ordering::Relaxed) + 1;
-            let last = last_update_clone.load(Ordering::Relaxed);
-            // Update progress every 25 chunks
-            if count - last >= 25 {
-                last_update_clone.store(count, Ordering::Relaxed);
-                progress_clone.set_message(format!("Chunking... {} chunks", count));
-            }
+            chunks_counter.fetch_add(1, Ordering::Relaxed);
+            progress_clone.inc_chunk();
             Ok(node)
         });
 
@@ -504,17 +516,13 @@ impl SwiftidePipeline {
         };
 
         // Track when we're entering the embedding phase
-        // The message shows immediately when the first chunk enters this stage
+        // The phase shows immediately when the first chunk enters this stage
         let progress_clone2 = progress.clone();
-        let embedding_count = Arc::new(AtomicU64::new(0));
-        let embedding_count_clone = embedding_count.clone();
+        let embedding_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let embedding_started_clone = embedding_started.clone();
         let pipeline = pipeline.then(move |node| {
-            let count = embedding_count_clone.fetch_add(1, Ordering::Relaxed) + 1;
-            if count == 1 {
-                progress_clone2.set_message("Generating embeddings (this takes the longest)...");
-            } else if count.is_multiple_of(100) {
-                progress_clone2
-                    .set_message(format!("Generating embeddings... {} chunks queued", count));
+            if !embedding_started_clone.swap(true, Ordering::Relaxed) {
+                progress_clone2.set_phase("Embedding → generating vectors...");
             }
             Ok(node)
         });
@@ -532,21 +540,19 @@ impl SwiftidePipeline {
             pipeline
         };
 
-        // Log when we start storing (after embedding completes)
+        // Update phase when we start storing (after embedding completes)
         let progress_clone3 = progress.clone();
-        let storing_logged = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let storing_logged_clone = storing_logged.clone();
+        let storing_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let storing_started_clone = storing_started.clone();
         let pipeline = pipeline.then(move |node| {
-            if !storing_logged_clone.swap(true, Ordering::Relaxed) {
-                progress_clone3.set_message("Storing vectors in Qdrant...");
+            if !storing_started_clone.swap(true, Ordering::Relaxed) {
+                progress_clone3.set_phase("Storing → saving to Qdrant...");
             }
             Ok(node)
         });
 
         // Store in Qdrant
         pipeline.then_store_with(qdrant).run().await?;
-
-        progress.finish_with_message("✅ Pipeline complete");
 
         Ok(())
     }
@@ -566,6 +572,15 @@ impl SwiftidePipeline {
         // Get parent directory for the file loader
         let parent = file_path.parent().unwrap_or(file_path);
 
+        // Use quiet progress for single file indexing
+        let progress = IndexingProgress::new(
+            1,
+            ProgressConfig {
+                quiet: true,
+                update_interval: 10,
+            },
+        );
+
         // Single file indexing doesn't collect symbols (full index handles that)
         let result = match self.config.embedding.provider {
             EmbeddingProvider::OpenAI => {
@@ -576,6 +591,7 @@ impl SwiftidePipeline {
                     errors.clone(),
                     None,
                     index_name,
+                    progress,
                 )
                 .await
             }
@@ -587,6 +603,7 @@ impl SwiftidePipeline {
                     errors.clone(),
                     None,
                     index_name,
+                    progress,
                 )
                 .await
             }

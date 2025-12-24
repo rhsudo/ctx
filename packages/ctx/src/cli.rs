@@ -54,6 +54,10 @@ pub enum Commands {
         /// Capture PDF page images during indexing (for visual reference)
         #[arg(long)]
         capture_images: bool,
+
+        /// Suppress progress output during indexing
+        #[arg(short, long)]
+        quiet: bool,
     },
 
     /// Search the indexed codebase

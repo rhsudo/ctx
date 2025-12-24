@@ -45,6 +45,7 @@ async fn main() -> Result<()> {
             force,
             pipeline,
             capture_images,
+            quiet,
         } => {
             // Check if embeddings are configured
             ensure_embeddings_configured(&mut config).await?;
@@ -75,11 +76,11 @@ async fn main() -> Result<()> {
             let summary = match pipeline {
                 PipelineType::Swiftide => {
                     let swiftide = SwiftidePipeline::new(config);
-                    swiftide.index(&path, &index_name, force).await?
+                    swiftide.index(&path, &index_name, force, quiet).await?
                 }
                 PipelineType::Primitive => {
                     let primitive = IndexingPipeline::new(config);
-                    primitive.index(&path, &index_name, force).await?
+                    primitive.index(&path, &index_name, force, quiet).await?
                 }
             };
 
@@ -350,10 +351,10 @@ async fn main() -> Result<()> {
             let summary = match pipeline {
                 PipelineType::Swiftide => {
                     let swiftide = SwiftidePipeline::new(config.clone());
-                    swiftide.index(&root, &index_name, force).await?
+                    swiftide.index(&root, &index_name, force, false).await?
                 }
                 PipelineType::Primitive => {
-                    primitive_pipeline.index(&root, &index_name, force).await?
+                    primitive_pipeline.index(&root, &index_name, force, false).await?
                 }
             };
 
