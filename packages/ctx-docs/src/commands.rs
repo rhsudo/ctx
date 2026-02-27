@@ -4,12 +4,15 @@
 //! and MCP server.
 
 use crate::{
+    docgen::{DocgenEngine, EnhancedSection, GeneratedSection},
     DocsCrawler, DocsIndexingPipeline, DocsSearchEngine, DocsSearchResult, DocsSummarizer,
     DocsSummary,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ctx_core::config::Config;
+use ctx_search::SearchEngine;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// Index documentation from a URL or local path
 pub async fn index_docs(source: &str, collection_name: &str) -> Result<IndexDocsResult> {
@@ -124,4 +127,53 @@ pub struct ListDocsResult {
 pub struct SummarizeDocsResult {
     pub collection_name: String,
     pub summary: DocsSummary,
+}
+
+/// Generate documentation for an indexed codebase
+pub async fn generate_docs(
+    index: &str,
+    output: &str,
+    sections: Option<Vec<String>>,
+    force: bool,
+    dry_run: bool,
+    verbose: bool,
+) -> Result<GenerateDocsResult> {
+    let config = Config::load(None)?;
+
+    let chat_config = config
+        .chat
+        .clone()
+        .context("generate_docs requires a [chat] section in config")?;
+
+    let search_engine = SearchEngine::new(config).await?;
+    let search_engine = Arc::new(search_engine);
+
+    let mut engine = DocgenEngine::new(
+        chat_config,
+        search_engine,
+        index.to_string(),
+        verbose,
+        force,
+        dry_run,
+    )?;
+
+    let result = engine.generate(output, sections).await?;
+
+    Ok(GenerateDocsResult {
+        output_path: result.output_path,
+        sections_generated: result.sections_generated,
+        sections_enhanced: result.sections_enhanced,
+        total_word_count: result.total_word_count,
+        dry_run,
+    })
+}
+
+/// Result from generating documentation
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenerateDocsResult {
+    pub output_path: String,
+    pub sections_generated: Vec<GeneratedSection>,
+    pub sections_enhanced: Vec<EnhancedSection>,
+    pub total_word_count: usize,
+    pub dry_run: bool,
 }

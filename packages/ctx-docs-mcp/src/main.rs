@@ -156,11 +156,21 @@ fn create_schema(schema: Value) -> Map<String, Value> {
 struct DocsMcpHandler {
     #[allow(dead_code)]
     config: Config,
+    index_name: String,
 }
 
 impl DocsMcpHandler {
-    async fn new(config: Config, _index_name: Option<String>) -> Result<Self> {
-        Ok(Self { config })
+    async fn new(config: Config, index_name: Option<String>) -> Result<Self> {
+        let index_name = index_name.unwrap_or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                .unwrap_or_else(|| "default".to_string())
+        });
+        Ok(Self {
+            config,
+            index_name,
+        })
     }
 
     fn create_tools() -> Vec<Tool> {
@@ -255,6 +265,44 @@ impl DocsMcpHandler {
                 icons: None,
                 meta: None,
             },
+            Tool {
+                name: Cow::Borrowed("generate_docs"),
+                title: Some("Generate Documentation".to_string()),
+                description: Some(Cow::Borrowed(
+                    "Generate mdbook-compatible documentation for an indexed codebase using AI. \
+                     Analyzes code structure and produces comprehensive documentation sections.",
+                )),
+                input_schema: Arc::new(create_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "output": {
+                            "type": "string",
+                            "description": "Output directory for generated documentation (default: ./docs)"
+                        },
+                        "index": {
+                            "type": "string",
+                            "description": "Index name to generate documentation for (defaults to current index)"
+                        },
+                        "sections": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Specific sections to generate (e.g., ['overview', 'getting-started']). Generates all if not specified."
+                        },
+                        "force": {
+                            "type": "boolean",
+                            "description": "Force regeneration of all sections even if they exist (default: false)"
+                        },
+                        "dry_run": {
+                            "type": "boolean",
+                            "description": "Show plan without writing files (default: false)"
+                        }
+                    }
+                }))),
+                output_schema: None,
+                annotations: None,
+                icons: None,
+                meta: None,
+            },
         ]
     }
 
@@ -343,6 +391,54 @@ impl DocsMcpHandler {
             })).collect::<Vec<_>>()
         }))
     }
+
+    async fn handle_generate_docs(&self, args: &Value) -> Result<Value, McpError> {
+        let output = args
+            .get("output")
+            .and_then(|v| v.as_str())
+            .unwrap_or("./docs");
+
+        let index = args
+            .get("index")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&self.index_name);
+
+        let sections: Option<Vec<String>> = args
+            .get("sections")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            });
+
+        let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+        let dry_run = args
+            .get("dry_run")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let result = commands::generate_docs(index, output, sections, force, dry_run, false)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(json!({
+            "success": true,
+            "output_path": result.output_path,
+            "sections_generated": result.sections_generated.iter().map(|s| json!({
+                "name": s.name,
+                "path": s.path,
+                "word_count": s.word_count
+            })).collect::<Vec<_>>(),
+            "sections_enhanced": result.sections_enhanced.iter().map(|s| json!({
+                "name": s.name,
+                "path": s.path,
+                "words_added": s.words_added
+            })).collect::<Vec<_>>(),
+            "total_word_count": result.total_word_count,
+            "dry_run": dry_run
+        }))
+    }
 }
 
 impl ServerHandler for DocsMcpHandler {
@@ -396,6 +492,7 @@ impl ServerHandler for DocsMcpHandler {
             "search_docs" => self.handle_search_docs(&args_value).await,
             "list_docs" => self.handle_list_docs().await,
             "summarize_docs" => self.handle_summarize_docs(&args_value).await,
+            "generate_docs" => self.handle_generate_docs(&args_value).await,
             _ => Err(McpError::invalid_params(
                 format!("Unknown tool: {}", request.name),
                 None,

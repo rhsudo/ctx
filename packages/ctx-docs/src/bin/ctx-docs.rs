@@ -22,6 +22,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use colored::Colorize;
 use ctx_docs::commands;
+use ctx_docs::docgen::{GitReview, GitStatus};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 /// Documentation plugin for ctx
@@ -86,6 +87,38 @@ enum Commands {
     Summarize {
         /// Collection name to summarize
         collection: String,
+
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Generate mdbook documentation from an indexed codebase
+    #[command(alias = "dg")]
+    Docgen {
+        /// Output directory for generated documentation
+        #[arg(short, long, default_value = "./docs")]
+        output: String,
+
+        /// Index name to generate documentation for (defaults to current directory)
+        #[arg(short, long)]
+        index: Option<String>,
+
+        /// Specific sections to generate (comma-separated: overview,api,architecture,getting-started,examples)
+        #[arg(short, long, value_delimiter = ',')]
+        sections: Option<Vec<String>>,
+
+        /// Force regeneration of all sections even if they exist
+        #[arg(short, long)]
+        force: bool,
+
+        /// Show plan without writing files
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Skip git review workflow (changes made directly)
+        #[arg(long)]
+        autoaccept: bool,
 
         /// Output as JSON
         #[arg(long)]
@@ -197,6 +230,126 @@ async fn main() -> Result<()> {
                         println!("  Chunks: {}", collection.page_count.to_string().yellow());
                     }
                 }
+            }
+        }
+
+        Commands::Docgen {
+            output,
+            index,
+            sections,
+            force,
+            dry_run,
+            autoaccept,
+            json,
+        } => {
+            let index_name = index.unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "default".to_string())
+            });
+
+            // Git review workflow (unless --autoaccept or --dry-run)
+            let use_git_review = !autoaccept && !dry_run;
+            let git_review = if use_git_review {
+                let cwd = std::env::current_dir()?;
+                match GitReview::check_status(&cwd) {
+                    GitStatus::Clean => {
+                        match GitReview::new(&cwd, &output) {
+                            Ok(review) => {
+                                review.create_preview_branch()?;
+                                Some(review)
+                            }
+                            Err(e) => {
+                                eprintln!(
+                                    "{}: Git review unavailable ({}), proceeding without it",
+                                    "Warning".yellow(),
+                                    e
+                                );
+                                None
+                            }
+                        }
+                    }
+                    GitStatus::Dirty(files) => {
+                        eprintln!(
+                            "{}: Working directory has uncommitted changes ({} files). Commit or stash them first, or use --autoaccept.",
+                            "Error".red().bold(),
+                            files.len()
+                        );
+                        std::process::exit(1);
+                    }
+                    GitStatus::NotARepo => {
+                        if !autoaccept {
+                            eprintln!(
+                                "{}: Not a git repository, proceeding without review workflow",
+                                "Warning".yellow()
+                            );
+                        }
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+
+            if !json {
+                println!(
+                    "{} documentation for '{}' into '{}'...",
+                    "Generating".bold().green(),
+                    index_name.cyan(),
+                    output.cyan()
+                );
+            }
+
+            let result = commands::generate_docs(
+                &index_name,
+                &output,
+                sections,
+                force,
+                dry_run,
+                cli.verbose,
+            )
+            .await?;
+
+            // Git review approval flow
+            if let Some(review) = git_review {
+                review.commit_changes("docgen: preview changes")?;
+                let summary = review.get_change_summary()?;
+
+                if summary.is_empty() {
+                    println!("{}", "No changes generated.".yellow());
+                    review.reject()?;
+                } else if review.prompt_approval(&summary)? {
+                    review.approve()?;
+                } else {
+                    review.reject()?;
+                }
+            } else if json {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            } else {
+                println!("\n{}", "Documentation Generation Complete".bold().green());
+                println!("{}", "=".repeat(50));
+                println!("Output: {}", result.output_path.cyan());
+                println!(
+                    "Sections generated: {}",
+                    result.sections_generated.len().to_string().yellow()
+                );
+                for s in &result.sections_generated {
+                    println!("  + {} ({} words)", s.name, s.word_count);
+                }
+                if !result.sections_enhanced.is_empty() {
+                    println!(
+                        "Sections enhanced: {}",
+                        result.sections_enhanced.len().to_string().yellow()
+                    );
+                    for s in &result.sections_enhanced {
+                        println!("  ~ {} (+{} words)", s.name, s.words_added);
+                    }
+                }
+                println!(
+                    "Total words: {}",
+                    result.total_word_count.to_string().yellow()
+                );
             }
         }
 
