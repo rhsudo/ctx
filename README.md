@@ -32,8 +32,8 @@ A fast, efficient codebase indexing tool with MCP server for LLM integration.
 ### 1. Setup
 
 ```bash
-# Build and start Qdrant
-make setup
+# Build and start services (Qdrant, SearXNG, Crawl4AI)
+just setup
 ```
 
 ### 2. Configure Embeddings
@@ -56,22 +56,29 @@ vector_size = 384
 ```bash
 # Start Ollama and pull an embedding model
 ollama pull nomic-embed-text
+```
 
-# Create config for local embeddings
-make config-ollama
+```toml
+# ctx.toml
+[embedding]
+provider = "openai"
+api_base = "http://localhost:11434/v1"
+api_key = "ollama"
+model = "nomic-embed-text"
+vector_size = 768
 ```
 
 ### 3. Index & Search
 
 ```bash
 # Index a project
-make index PATH_TO_INDEX=/path/to/your/project
+just index /path/to/your/project
 
 # Search
-make search QUERY="function that handles user authentication"
+just search "function that handles user authentication"
 
 # Start MCP server
-make serve
+just serve
 ```
 
 ## Installation
@@ -81,7 +88,7 @@ make serve
 cargo install --path packages/ctx
 
 # Or build everything
-make release
+just release
 ```
 
 ### Plugins
@@ -95,6 +102,9 @@ ctx uses a modular plugin architecture. The core `ctx` binary provides indexing,
 | `ctx-ai` | AI-powered analysis: ask, debug, evaluate | `ask`, `debug`, `analyze`, `eval`, `session` |
 | `ctx-web` | Web research: search, multi-iteration research | `search`, `research` |
 | `ctx-docs` | Documentation indexing and search | `index`, `search`, `list`, `summarize` |
+| `ctx-agent` | Autonomous code modifications with validation | `run`, `validate` |
+
+Discover installed plugins with `ctx list-plugins`.
 
 Install plugins as needed:
 
@@ -104,6 +114,7 @@ cargo install --path packages/ctx-git
 cargo install --path packages/ctx-ai
 cargo install --path packages/ctx-web
 cargo install --path packages/ctx-docs
+cargo install --path packages/ctx-agent
 ```
 
 ### MCP Servers
@@ -112,17 +123,17 @@ Each plugin has a corresponding MCP server for LLM integration:
 
 | Server | Tools |
 |--------|-------|
-| `ctx-mcp` | `search_code`, `list_files`, `get_file`, `list_indexes` |
+| `ctx serve` | `search_code`, `list_files`, `get_file`, `list_indexes` |
 | `ctx-symbols-mcp` | `find_symbol`, `find_definition`, `find_references`, `call_graph`, `find_implementations`, `type_hierarchy`, `impact_analysis`, `find_generic_instantiations` |
 | `ctx-git-mcp` | `diff_analyze`, `blame_search`, `change_impact` |
 | `ctx-ai-mcp` | `ask_codebase`, `debug_issue`, `analyze_logs`, `get_session_summary`, `record_attempt` |
 | `ctx-web-mcp` | `web_search`, `web_research` |
 | `ctx-docs-mcp` | `index_docs`, `search_docs`, `list_docs`, `summarize_docs` |
+| `ctx-agent-mcp` | `run_agent`, `validate_changes` |
 
 Install MCP servers:
 
 ```bash
-cargo install --path packages/ctx-mcp
 cargo install --path packages/ctx-symbols-mcp
 # etc.
 ```
@@ -154,7 +165,7 @@ cargo run --example file_discovery -- /path/to/scan
 **Run examples with Qdrant:**
 
 ```bash
-make qdrant-start  # Start Qdrant first
+just qdrant-start  # Start Qdrant first
 cargo run --example basic_usage -- /path/to/index
 cargo run --example multi_collection_search
 ```
@@ -176,6 +187,8 @@ Options:
                           Default: swiftide
       --capture-images    Capture PDF page images during indexing (requires pdf-images feature)
       --with-symbols      Enable symbol extraction (function/class definitions, call graphs)
+      --exclude-tests    Exclude test files from indexing
+  -q, --quiet             Suppress progress output
   -c, --config <FILE>     Path to configuration file
   -v, --verbose           Enable verbose output
 ```
@@ -237,6 +250,7 @@ Options:
   -i, --index <NAME>        Index name to search
       --fastembed           Use FastEmbed for local embedding generation
       --hybrid              Use hybrid search (dense + sparse vectors)
+      --no-rerank          Disable result reranking
       --content-type <TYPE> Filter by content type (code, test, docs, config, generated, data)
                             Can be specified multiple times
       --exclude-type <TYPE> Exclude content types from results
@@ -246,6 +260,7 @@ Options:
       --pattern <GLOB>      Include files matching glob patterns
       --exclude <GLOB>      Exclude files matching glob patterns
       --synthesize          Include LLM-generated synthesis with summary and key findings
+      --terse               Show compact output
       --group-by-file       Group results by file with aggregated metadata
       --json                Output as JSON
   -c, --config <FILE>       Path to configuration file
@@ -296,10 +311,47 @@ ctx serve [OPTIONS]
 Options:
       --stdio          Use stdio transport (default)
       --sse            Use SSE transport
+      --host <HOST>    Host for SSE server (default: 0.0.0.0)
       --port <PORT>    Port for SSE server (default: 8080)
   -i, --index <NAME>   Index name to serve
+  -r, --root <PATH>    Root path for file access
   -c, --config <FILE>  Path to configuration file
   -v, --verbose        Enable verbose output
+```
+
+### Watch Command
+
+Watch a directory for file changes and incrementally re-index modified files.
+
+```bash
+ctx watch <PATH> [OPTIONS]
+
+Arguments:
+  <PATH>  Path to the directory to watch
+
+Options:
+  -n, --name <NAME>       Name for this index (defaults to directory name)
+  -f, --force             Force re-index on start
+  -P, --pipeline <TYPE>   Pipeline to use: swiftide or primitive (default: swiftide)
+      --debounce <MS>     Debounce interval in milliseconds (default: 1000)
+      --no-initial-sync   Skip initial full sync on startup
+      --exclude-tests     Exclude test files from indexing
+      --with-symbols      Enable symbol extraction
+  -c, --config <FILE>     Path to configuration file
+  -v, --verbose           Enable verbose output
+```
+
+**Examples:**
+
+```bash
+# Watch and incrementally index a project
+ctx watch /path/to/project
+
+# Watch without initial sync (assumes already indexed)
+ctx watch /path/to/project --no-initial-sync
+
+# Watch with symbol extraction
+ctx watch /path/to/project --with-symbols
 ```
 
 ### Ask Command
@@ -1206,12 +1258,12 @@ ctx session show auth-debug
 
 ## Configuration
 
-Create an `ctx.toml` file or run `make config`:
+Create a `ctx.toml` file or run `just config`:
 
 ```toml
 [indexing]
-chunk_size = 1000
-chunk_overlap = 200
+chunk_size = 4000
+chunk_overlap = 512
 file_patterns = ["*.rs", "*.py", "*.ts", "*.js", "*.go"]
 ignore_patterns = ["target/", "node_modules/", ".git/"]
 
@@ -1221,7 +1273,7 @@ provider = "openai"
 
 # OpenAI configuration (default)
 model = "text-embedding-3-small"
-vector_size = 1536
+vector_size = 4096
 
 # For local OpenAI-compatible endpoint (e.g., Ollama, LM Studio, vLLM):
 # api_base = "http://localhost:11434/v1"
@@ -1247,7 +1299,7 @@ sse_port = 8080
 model = "gpt-4o-mini"
 # api_base = "http://localhost:11434/v1"  # For Ollama
 # api_key = "ollama"
-max_iterations = 3
+max_iterations = 5
 
 # Advanced query transformations (Phase 3)
 [query.advanced]
@@ -1455,33 +1507,21 @@ ctx init --quiet --embedding-api-base http://localhost:11434/v1 --embedding-mode
 
 ```bash
 # Start Qdrant
-make qdrant-start
+just qdrant-start
 
 # Check status
-make qdrant-status
+just qdrant-status
 
 # View logs
-make qdrant-logs
+just qdrant-logs
 
 # Stop
-make qdrant-stop
+just qdrant-stop
 ```
 
 Or manually:
 ```bash
 docker compose up -d qdrant
-```
-
-### Ollama (Optional)
-
-For local embeddings without OpenAI:
-
-```bash
-# Start Ollama
-docker compose up -d ollama
-
-# Pull embedding model
-docker exec -it ctx-ollama ollama pull nomic-embed-text
 ```
 
 ## MCP Tools
@@ -1973,33 +2013,47 @@ Add to your Claude Desktop configuration (`claude_desktop_config.json`):
 
 Configure in Cursor MCP settings to use the ctx binary with stdio transport.
 
-## Makefile Targets
+## Justfile Targets
 
 ```bash
-make help          # Show all available targets
+just --list              # Show all available targets
 
 # Build
-make build         # Debug build
-make release       # Release build
-make install       # Install to ~/.cargo/bin
+just build               # Debug build
+just release             # Release build
+just install             # Install to ~/.cargo/bin
+just clean               # Clean build artifacts
 
 # Development
-make test          # Run tests
-make fmt           # Format code
-make lint          # Run clippy
+just test                # Run unit tests
+just test-all            # All tests including integration
+just test-integration    # Integration tests only
+just check               # Type-check without building
+just fmt                 # Format code
+just lint                # Run clippy
+just tidy                # Format + lint
+just ci                  # Full CI pipeline
 
 # Docker
-make qdrant-start  # Start Qdrant
-make qdrant-stop   # Stop Qdrant
-make ollama-start  # Start Ollama (optional)
+just docker-start        # Start all services (Qdrant + SearXNG + Crawl4AI)
+just docker-stop         # Stop all services
+just docker-status       # Check status of all services
+just qdrant-start        # Start Qdrant only
+just qdrant-stop         # Stop Qdrant
+just searxng-start       # Start SearXNG only
+just crawl4ai-start      # Start Crawl4AI only
+
+# Probe
+just probe-check         # Check if probe is installed
+just probe-fetch         # Install probe
 
 # Workflow
-make setup         # Full setup (build + qdrant)
-make config        # Create example config
-make config-ollama # Create Ollama config
-make index PATH_TO_INDEX=./project
-make search QUERY="your query"
-make serve         # Start MCP server
+just setup               # Full setup (release build + start services)
+just config              # Create example config
+just index /path/to/project
+just search "your query"
+just serve               # Start MCP server (stdio)
+just serve-sse 8080      # Start MCP server (SSE mode)
 ```
 
 ## Architecture
@@ -2082,93 +2136,6 @@ The symbol index provides structural code understanding beyond text similarity:
 
 4. **Session Memory**: In-memory session state with optional file persistence tracks search history, discovered symbols, and debugging context across tool calls.
 
-## Migration from indexer
-
-If you're upgrading from the previous `indexer` binary to `ctx`:
-
-### Binary Name Change
-
-The binary has been renamed from `indexer` to `ctx` for brevity and clarity. Update your commands:
-
-```bash
-# Old
-indexer search "query"
-
-# New
-ctx search "query"
-```
-
-### Configuration Files
-
-Configuration files have been renamed:
-
-- `~/.indexer.toml` → `~/.ctx.toml`
-- `indexer.toml` → `ctx.toml`
-- `~/.config/indexer/config.toml` → `~/.config/ctx/config.toml`
-
-The `ctx` binary will not automatically read old config files. You'll need to either:
-1. Rename your config file: `mv ~/.indexer.toml ~/.ctx.toml`
-2. Or recreate it: `ctx init`
-
-### Data Directories
-
-Data directories have been renamed:
-
-- `~/.indexer/pdf_images` → `~/.ctx/pdf_images`
-- `~/.indexer/sessions` → `~/.ctx/sessions`
-
-If you want to preserve existing PDF images or sessions, rename the directories:
-
-```bash
-mv ~/.indexer ~/.ctx
-```
-
-### Collection Prefixes
-
-The default Qdrant collection prefix has changed from `indexer` to `ctx`. Existing collections will not be automatically migrated. You have two options:
-
-**Option 1: Re-index (Recommended)**
-```bash
-ctx index /path/to/project
-```
-
-**Option 2: Update config to use old prefix**
-```toml
-# ctx.toml
-[qdrant]
-collection_prefix = "indexer"  # Keep using old collections
-```
-
-### Environment Variables
-
-Environment variables have been renamed:
-
-- `INDEXER_EMBEDDING_API_BASE` → `CTX_EMBEDDING_API_BASE`
-- `INDEXER_EMBEDDING_MODEL` → `CTX_EMBEDDING_MODEL`
-- `INDEXER_EMBEDDING_API_KEY` → `CTX_EMBEDDING_API_KEY`
-- `INDEXER_QDRANT_URL` → `CTX_QDRANT_URL`
-- `INDEXER_QDRANT_COLLECTION_PREFIX` → `CTX_QDRANT_COLLECTION_PREFIX`
-- `INDEXER_CHAT_API_BASE` → `CTX_CHAT_API_BASE`
-- `INDEXER_CHAT_MODEL` → `CTX_CHAT_MODEL`
-- `INDEXER_CHAT_API_KEY` → `CTX_CHAT_API_KEY`
-
-Update your shell profile or CI/CD configuration accordingly.
-
-### MCP Integration
-
-Update your Claude Desktop or Cursor configuration:
-
-```json
-{
-  "mcpServers": {
-    "ctx": {
-      "command": "ctx",
-      "args": ["serve", "--stdio", "--index", "my-project"]
-    }
-  }
-}
-```
-
 ## License
 
-MIT
+Apache-2.0
